@@ -19,6 +19,7 @@ const Frame=preload("res://scripts/battle_frame.gd")
 const OrderPreview=preload("res://scripts/three_d/order_preview.gd")
 const RangeIndicator=preload("res://scripts/three_d/range_indicator.gd")
 var order_preview: OrderPreview
+var march_destination_preview: OrderPreview
 var range_indicator: RangeIndicator
 var gesture: Dictionary={}
 var gesture_cursor:=Vector2.ZERO
@@ -33,6 +34,7 @@ var live_scenario: String="ai-player"
 var live_dynamics: bool=true
 var live_seed: int=17
 var custom_recipe: String=""
+var setup_from_menu := false
 var report_shown: bool=false
 var order_notice: String=""
 var order_notice_left: float=0
@@ -57,8 +59,14 @@ var mission_panel: Label
 var mission_overlay: MeshInstance3D
 var screenshot_path: String=""
 var screenshot_written: bool=false
+var unit_update_samples: Array=[]
 var benchmark_frames: int=0
 var benchmark_output: String=""
+var advance_samples: Array=[]
+var first_sample_tick: int=-1
+var benchmark_fixed_fps: int=0
+var benchmark_limit_ms: float=0
+var sampled_ms: float=0
 var warmup: int=60
 var timings: Array=[]
 var updates: Array=[]
@@ -85,6 +93,7 @@ func _ready() -> void:
     deployment_overlay=DeploymentOverlay.new();deployment_overlay.visible=false;world.add_child(deployment_overlay)
     units=Units.new();world.add_child(units);effects=Effects.new();world.add_child(effects)
     order_preview=OrderPreview.new();world.add_child(order_preview);range_indicator=RangeIndicator.new();world.add_child(range_indicator)
+    march_destination_preview=OrderPreview.new();march_destination_preview.committed=true;world.add_child(march_destination_preview)
     rig=Rig.new();rig.settings=rig.settings.duplicate(true);world.add_child(rig)
     var overlay:=CanvasLayer.new();viewport.add_child(overlay);markers=Markers.new();overlay.add_child(markers);markers.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);markers.renderer=units;markers.camera=rig.camera
     rig.selection_requested.connect(select_at)
@@ -97,16 +106,32 @@ func _ready() -> void:
     mission_overlay=preload("res://scripts/three_d/mission_overlay.gd").new();world.add_child(mission_overlay)
     hud.action_requested.connect(action);hud.recording_selected.connect(load_recording);hud.seek_requested.connect(seek)
     viewport.size_changed.connect(rig.viewport_resized);viewport.size_changed.connect(flat_view.viewport_resized)
+    hud.setup_dialog.back_requested.connect(func():
+        if setup_from_menu:action("menu")
+        else:hud.setup_dialog.hide())
+    hud.setup_dialog.visibility_changed.connect(func():
+        var in_setup: bool=hud.setup_dialog.visible
+        container.visible=not in_setup
+        viewport.render_target_update_mode=SubViewport.UPDATE_DISABLED if in_setup else SubViewport.UPDATE_ALWAYS)
     var path: String="res://recordings/combined-arms/metadata.json";var paused:=false;var at: float=-1
     var projection_override: Variant=null
     var campaign_stage:=0
+    var campaign_branch:="rescue"
+    var config_path:=""
+    var export_scenario:=""
     var start_live_mode: bool=false;var march: bool=false;var combat_argument: String="";var pre_roll: int=0;var live_speed: float=1
     for arg in OS.get_cmdline_user_args():
         if arg.begins_with("--campaign-stage="):campaign_stage=int(arg.trim_prefix("--campaign-stage="))
+        elif arg.begins_with("--campaign-branch="):campaign_branch=arg.trim_prefix("--campaign-branch=")
+        elif arg.begins_with("--battle-config="):config_path=arg.trim_prefix("--battle-config=")
+        elif arg.begins_with("--benchmark-export-scenario="):export_scenario=arg.trim_prefix("--benchmark-export-scenario=")
         elif arg.begins_with("--recording="):path=arg.trim_prefix("--recording=")
         elif arg=="--paused":paused=true
         elif arg.begins_with("--seek="):at=float(arg.trim_prefix("--seek="))
         elif arg.begins_with("--screenshot="):screenshot_path=arg.trim_prefix("--screenshot=")
+        elif arg.begins_with("--benchmark-warmup-frames="):warmup=maxi(1,int(arg.trim_prefix("--benchmark-warmup-frames=")))
+        elif arg.begins_with("--benchmark-max-seconds="):benchmark_limit_ms=maxf(0,float(arg.trim_prefix("--benchmark-max-seconds=")))*1000.0
+        elif arg.begins_with("--benchmark-fixed-fps="):benchmark_fixed_fps=clampi(int(arg.trim_prefix("--benchmark-fixed-fps=")),1,1000)
         elif arg.begins_with("--benchmark-frames="):benchmark_frames=int(arg.trim_prefix("--benchmark-frames="))
         elif arg.begins_with("--benchmark-output="):benchmark_output=arg.trim_prefix("--benchmark-output=")
         elif arg=="--perspective":projection_override=true
@@ -120,17 +145,36 @@ func _ready() -> void:
         elif arg=="--march":march=true;live_scenario="movement"
         elif arg.begins_with("--live-count="):live_count=clampi(int(arg.trim_prefix("--live-count=")),2,256);live_scenario="movement"
         elif arg.begins_with("--combat-scenario="):combat_argument=arg.trim_prefix("--combat-scenario=");start_live_mode=true
-        elif arg.begins_with("--figures="):presentation.figures_per_regiment=clampi(int(arg.trim_prefix("--figures=")),1,64)
+        elif arg.begins_with("--figures="):
+            presentation.figures_per_regiment=clampi(int(arg.trim_prefix("--figures=")),1,64)
+            presentation.cap_shared_march=true
     await get_tree().process_frame # Container has established the 3D viewport aspect.
     if combat_argument!="":live_scenario=combat_argument
     if campaign_stage>0:
-        var lab=load("res://scripts/simulation_adapter/CampaignBridge.cs").new();lab.PrepareLaboratory(campaign_stage,"1796","rescue");lab.free()
-        live_scenario="campaign";start_live();playback.backend.StartDeployedBattle();playback.synchronize()
+        var lab=load("res://scripts/simulation_adapter/CampaignBridge.cs").new()
+        if not lab.PrepareLaboratory(campaign_stage,"1796",campaign_branch,"--starting-roster" not in OS.get_cmdline_user_args()):
+            push_error(lab.Error);lab.free();get_tree().quit(1);return
+        lab.free()
+        live_scenario="campaign"
+        if not start_live() or not playback.start_deployed_battle():
+            push_error("Could not start campaign laboratory: "+load_error);get_tree().quit(1);return
+        playback.synchronize()
+    elif config_path!="":
+        custom_recipe=FileAccess.get_file_as_string(config_path)
+        live_scenario="custom"
+        if custom_recipe.is_empty() or not start_live() or not playback.start_deployed_battle():
+            push_error("Could not start battle configuration: "+config_path+" "+load_error);get_tree().quit(1);return
+        playback.synchronize()
     elif start_live_mode:start_live(march)
-    else:load_recording(path)
+    elif get_tree().root.get_meta("menu_mode","")!="custom":load_recording(path)
     if "--setup" in OS.get_cmdline_user_args():action("setup")
     if playback!=null:
         if is_live:
+            if export_scenario!="":
+                var file:=FileAccess.open(export_scenario,FileAccess.WRITE)
+                if file==null:push_error("Cannot export benchmark scenario");get_tree().quit(1);return
+                file.store_string(playback.backend.GetScenarioDefinitionJson())
+                file.close()
             if pre_roll>0:playback.warm_start(pre_roll);last_process=Time.get_ticks_usec()
             playback.speed=live_speed
             var index: int=[.25,.5,1.,2.,4.,10.].find(live_speed)
@@ -153,7 +197,8 @@ func _ready() -> void:
         var menu_mode: String=get_tree().root.get_meta("menu_mode");get_tree().root.remove_meta("menu_mode")
         if menu_mode=="campaign":live_scenario="campaign";start_live();playback.playing=false
         elif menu_mode=="live":start_live()
-        elif menu_mode=="custom":action("setup")
+        elif menu_mode=="custom":setup_from_menu=true;action("setup")
+        elif menu_mode=="unit-test":action("unit-test")
     if benchmark_frames>0:
         Engine.max_fps=0
         if DisplayServer.get_name()!="headless":DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
@@ -171,15 +216,25 @@ func start_live(march: bool=false) -> bool:
         load_error=next.error;hud.status.text=load_error;hud.mode_selector.select(1 if is_live else 0);return false
     playback=next;is_live=true;install_presentation()
     load_ms=(Time.get_ticks_usec()-start)/1000.;refresh_frame();refresh_ui();return true
+const TerrainTrial = preload("res://scripts/three_d/terrain3d_trial.gd")
+var trial_ground: Node3D
+
 func install_presentation() -> void:
     rig.cancel_secondary()
     var source=playback.source
     report_shown=false;hud.results_dialog.hide();load_error="";order_notice="";order_notice_left=0;surface=Surface.new();surface.configure(source.terrain,presentation.terrain_spacing,presentation.terrain_vertex_budget)
     terrain_view.configure(surface);forests.configure(surface,presentation);units.configure(surface,presentation,source.armies);units.selected=-1;effects.surface=surface
-    environmental_view.configure(surface,source.terrain.environment,atmosphere,sunlight)
+    if is_instance_valid(trial_ground):
+        trial_ground.queue_free()
+        trial_ground = null
+    if "--terrain3d-trial" in OS.get_cmdline_user_args() and is_live and (live_scenario == "environment-vistula" or playback.backend.GetScenarioName() == "Defence of the Vistula"):
+        trial_ground = TerrainTrial.create(surface, terrain_view, rig.camera)
+        if trial_ground != null:terrain_view.mesh_instance.hide()
+    environmental_view.configure(surface,source.terrain.environment,atmosphere,sunlight,trial_ground != null)
     deployment_overlay.configure(surface,playback.backend.GetDeploymentZones() if is_live else [])
     flat_view.deployment_zones=playback.backend.GetDeploymentZones() if is_live else []
     flat_view.configure(source.terrain,source.armies)
+    flat_view.units_view.shared_march_figure_limit=presentation.figures_per_regiment if presentation.cap_shared_march else 0
     if view_2d:flat_view.activate(true)
     hud.crossing_choice.clear();hud.crossing_choice.add_item("Route: Auto");hud.crossing_choice.set_item_metadata(0,"")
     for crossing in source.terrain.environment.get("crossings",[]):
@@ -187,7 +242,9 @@ func install_presentation() -> void:
     hud.crossing_choice.visible=is_live and hud.crossing_choice.item_count>1
     rig.configure(surface);hud.set_live(is_live,("terrain-march" if live_terrain else "movement") if is_live and live_scenario=="movement" else live_scenario,is_live and playback.combat_enabled,is_live and playback.morale_enabled,playback.choices if is_live else [])
     viewport.get_parent().offset_bottom=-130 if is_live and playback.morale_enabled else -96
-    if is_live and playback.backend.IsCampaign():hud.mode_selector.disabled=true;hud.scenario_selector.disabled=true
+    var campaign_battle: bool=is_live and playback.backend.IsCampaign()
+    hud.test_button.visible=not campaign_battle
+    if campaign_battle:hud.mode_selector.disabled=true;hud.scenario_selector.disabled=true
     if not is_live:hud.bind_range(source.times[0],source.times[-1])
     hud.speeds.select(2)
     last_process=Time.get_ticks_usec() # Loading/setup time is not live battle time.
@@ -253,12 +310,18 @@ func update_order_preview() -> void:
                 var delta: Vector2=World.horizontal(hit)-gesture.destination
                 if delta.length()>.0001:gesture.facing=delta.angle()
     var facing: float=gesture.default_facing if gesture.facing==null else gesture.facing
-    var validation_key: Array=[playback.current,facing,u.formation]
+    var flexible: bool=not u.march_positions.is_empty()
+    if flexible and march_destination_preview.active:march_destination_preview.hide_preview()
+    var validation_key: Array=[facing,u.formation] if flexible else [playback.current,facing,u.formation]
     if gesture.get("validation_key",[])!=validation_key:
         gesture.validation_key=validation_key
-        gesture.validation_reason=playback.backend.CheckDeployment(gesture.unit,gesture.destination,facing,u.formation) if gesture.deployment else playback.backend.CheckMoveDestination(gesture.unit,gesture.destination)
+        if flexible:
+            gesture.slots=playback.backend.GetFlexibleMarchSlots(gesture.unit,gesture.destination,facing)
+            gesture.validation_reason="Destination has no room to reform." if gesture.slots.is_empty() else ""
+        else:
+            gesture.validation_reason=playback.backend.CheckDeployment(gesture.unit,gesture.destination,facing,u.formation) if gesture.deployment else playback.backend.CheckMoveDestination(gesture.unit,gesture.destination)
     var reason: String=gesture.validation_reason
-    order_preview.display(u,gesture.destination,facing,reason=="",reason,units)
+    order_preview.display(u,gesture.destination,facing,reason=="",reason,units,gesture.get("slots",PackedVector2Array()))
 func finish_order(pixel: Vector2) -> void:
     if gesture.is_empty():return
     gesture_cursor=pixel;update_order_preview()
@@ -274,17 +337,29 @@ func finish_order(pixel: Vector2) -> void:
         accepted=playback.edit_deployment(pending.unit,pending.destination,pending.default_facing if pending.facing==null else pending.facing,u.formation)
         order_notice="Deployment updated" if accepted else playback.backend.SetupError
     else:
-        accepted=playback.issue_move(pending.unit,pending.destination,pending.facing)
+        var facing: Variant=pending.facing
+        if facing==null and not u.march_positions.is_empty():facing=pending.default_facing
+        accepted=playback.issue_move(pending.unit,pending.destination,facing)
         order_notice="Move queued"+(" with arrival facing" if pending.facing!=null else "") if accepted else "Movement unavailable"
+        if not accepted and not u.march_positions.is_empty():order_notice=playback.backend.SetupError
     order_notice_left=5;refresh_frame();refresh_ui()
 func seek(time: float) -> void:
     if playback==null or is_live:return
+    units.reset_falls()
     if not playback.seek(time):load_error=playback.source.error
     refresh_frame();refresh_ui()
 func action(key: String) -> void:
     if key.begins_with("route:") and is_live:playback.preferred_crossing=key.trim_prefix("route:");return
-    if key in ["restart","rematch","deploy:start","deploy:reset","setup","menu","2d"]:rig.cancel_secondary();flat_view.cancel_secondary()
+    if key in ["restart","rematch","deploy:start","deploy:reset","setup","unit-test","menu","2d"]:rig.cancel_secondary();flat_view.cancel_secondary()
     if key=="menu":get_tree().change_scene_to_file("res://scenes/main_menu.tscn");return
+    if key=="unit-test":
+        if is_live and playback.backend.IsCampaign():return
+        if playback!=null:playback.playing=false
+        var catalog_script: Script=load("res://scripts/simulation_adapter/LiveSimulationBridge.cs")
+        if catalog_script==null or not catalog_script.can_instantiate():
+            hud.status.text="Unit testing requires the built Godot .NET simulation.";return
+        var catalog_bridge: Object=catalog_script.new()
+        hud.test_picker.open_test_picker(catalog_bridge.GetArchetypes());return
     if key=="setup" or key=="deploy:save":
         if playback!=null:playback.playing=false
         var native: Object=playback.backend if is_live else null
@@ -298,6 +373,7 @@ func action(key: String) -> void:
     if key.begins_with("custom:"):
         var next:=Live.new()
         if not next.attach(8,false,false,"custom",true,live_seed,key.trim_prefix("custom:")):hud.setup_dialog.message.text=next.error;return
+        setup_from_menu=false
         custom_recipe=next.backend.GetConfiguration();hud.setup_dialog.hide();playback=next;is_live=true;live_scenario="custom";playback.playing=false;install_presentation();refresh_frame();refresh_ui();return
     if is_live and playback.backend.IsCampaign():
         if key=="campaign:continue":
@@ -305,6 +381,7 @@ func action(key: String) -> void:
             return
         if key in ["restart","rematch","setup"] or key.begins_with("historical:") or key.begins_with("army_commander:"):return
     if key=="results" and is_live:
+        if playback.backend.IsDeployment():return
         playback.playing=false;hud.results_dialog.open_report(playback.backend.GetBattleReportJson());hud.results_dialog.set_campaign(playback.backend.IsCampaign(),playback.result!="");return
     if key=="rematch" and is_live:
         live_seed=playback.backend.GetSeed()+1;playback.backend.Rematch(live_seed);playback.seed=live_seed;playback.source.seed_text=str(live_seed);playback.cached_tick=-1;playback.refresh();playback.playing=false;report_shown=false;refresh_frame();refresh_ui();return
@@ -316,7 +393,7 @@ func action(key: String) -> void:
         refresh_frame();refresh_ui();return
     if key.begins_with("deploy:") and is_live:
         if key=="deploy:start":
-            if playback.backend.StartDeployedBattle():playback.playing=true;last_process=Time.get_ticks_usec()
+            if playback.start_deployed_battle():playback.playing=true;last_process=Time.get_ticks_usec()
         elif key=="deploy:reset":playback.backend.ResetDeployment();playback.synchronize();playback.playing=false
         elif key=="deploy:rotate" and units.selected>=0:
             var u: Object=playback.current.units[units.selected]
@@ -349,7 +426,10 @@ func action(key: String) -> void:
     if key.begins_with("scenario:"):
         live_scenario=key.trim_prefix("scenario:");live_terrain=live_scenario=="terrain-march"
         if live_terrain:live_scenario="movement"
-        start_live();return
+        if live_scenario.begins_with("scythemen-test:"):live_dynamics=true
+        if start_live() and live_scenario.begins_with("scythemen-test:"):
+            playback.playing=false;units.selected=0;refresh_frame();refresh_ui()
+        return
     if playback==null:return
     match key:
         "pause":
@@ -374,37 +454,57 @@ func action(key: String) -> void:
                 if order=="step":
                     if not playback.playing:playback.single_step()
                 elif units.selected>=0:
-                    if playback.backend.IsDeployment() and order in ["line","column","skirmish"]:
+                    if playback.backend.IsDeployment() and order in ["line","column","skirmish","square"]:
                         var u: Object=playback.current.units[units.selected]
                         var ok: bool=playback.edit_deployment(units.selected,u.position,u.facing,order)
                         order_notice="Formation placed" if ok else playback.backend.SetupError;order_notice_left=5;refresh_frame();refresh_ui();return
                     var accepted: bool=false
                     if order=="hold":accepted=playback.issue_hold(units.selected)
+                    elif order=="about_turn":accepted=playback.issue_about_turn(units.selected)
                     elif order=="advance":accepted=playback.issue_advance(units.selected)
+                    elif order=="formed_advance":
+                        var selected_unit: Object=playback.following.units.get(units.selected)
+                        if selected_unit!=null:
+                            accepted=playback.backend.IssueAdvanceInFormation(units.selected,not selected_unit.advance_in_formation)
                     elif order=="charge":accepted=playback.issue_charge(units.selected)
+                    elif order in ["walk", "trot", "gallop"]:accepted=playback.backend.IssueCavalryGait(units.selected,order)
                     elif order=="pursue":accepted=playback.issue_pursue(units.selected)
                     elif order=="disengage":accepted=playback.issue_disengage(units.selected)
                     elif order=="reform":accepted=playback.issue_reform(units.selected)
-                    elif order=="cease":accepted=playback.issue_fire_control(units.selected,true)
+                    elif order in ["cease", "artillery_fire"]:
+                        var battery: Object=playback.following.units.get(units.selected)
+                        if battery!=null and battery.info.category=="artillery":
+                            accepted=playback.issue_fire_control(units.selected,not battery.hold_fire)
+                            order="fire at will" if battery.hold_fire else "hold fire"
+                        elif order=="cease":
+                            accepted=playback.issue_fire_control(units.selected,true)
                     elif order=="fire":accepted=playback.issue_fire_control(units.selected,false)
+                    elif order.begins_with("ammo_"):
+                        order=order.trim_prefix("ammo_")
+                        accepted=playback.backend.IssueArtilleryAmmunition(units.selected,order)
                     elif order=="auto":accepted=playback.issue_autonomy(units.selected,true)
                     elif order=="ordered":accepted=playback.issue_autonomy(units.selected,false)
                     elif order=="skirmish_order":accepted=playback.issue_skirmish(units.selected)
                     else:accepted=playback.issue_formation(units.selected,order)
-                    order_notice=("Order queued: "+order) if accepted else "Order unavailable for this unit or while changing formation."
+                    order_notice=("Order queued: "+order.replace("_"," ")) if accepted else "Order unavailable for this unit or while changing formation."
                     order_notice_left=4
     refresh_frame();refresh_ui()
 func refresh_frame() -> void:
     if playback==null:return
     deployment_overlay.visible=is_live and playback.backend.IsDeployment()
+    if units.selected>=0 and (not playback.current.units.has(units.selected) or not playback.current.units[units.selected].observed):units.selected=-1
+    var march: Frame.UnitState=playback.following.units.get(units.selected)
+    if march!=null and march.march_target!=null and gesture.is_empty():
+        march_destination_preview.display(march,march.march_target,march.march_target_facing,true,"",units,march.march_slots)
+    else:
+        march_destination_preview.hide_preview()
     if view_2d:
-        flat_view.ghost=order_preview;flat_view.deployment=is_live and playback.backend.IsDeployment()
+        flat_view.ghost=order_preview;flat_view.march_goal=march_destination_preview;flat_view.deployment=is_live and playback.backend.IsDeployment()
         flat_view.display(playback.current,playback.following,playback.alpha,playback.time,playback.events,units.selected)
         if is_live:update_order_preview()
         return
-    if units.selected>=0 and playback.current.units.has(units.selected) and not playback.current.units[units.selected].observed:units.selected=-1
     units.display(playback.current,playback.following,playback.alpha,playback.time,rig.span)
-    if is_live and effects.debug_enabled:environmental_view.crossing_owners=playback.backend.GetEnvironmentMetrics().owners
+    if is_live and effects.debug_enabled:environmental_view.crossing_occupants=playback.backend.GetEnvironmentMetrics().occupants
     environmental_view.display(playback.current,rig,effects.debug_enabled)
     effects.selected_id=units.selected
     effects.display(playback.current,playback.following,playback.alpha,playback.time,playback.events)
@@ -442,10 +542,11 @@ func refresh_ui() -> void:
         hud.clock_label.text="Live %.1f s · %.0f×" % [playback.time,playback.speed]
         var selected=frame.units.get(units.selected)
         var target: Variant=frame.units.get(selected.target) if selected!=null else null
-        hud.update_live_commands(playback.formations.get(units.selected,[]),selected!=null and selected.transition_left>0,selected!=null and selected.info.army==0 and selected.effective and playback.result=="",playback.playing,selected!=null and selected.combat_capable,selected!=null and selected.info.category=="cavalry" and playback.cavalry_enabled,target!=null and target.active and target.state=="routing")
-        if playback.backend.IsDeployment():
-            for key in hud.order_buttons:
-                hud.order_buttons[key].disabled=key not in ["line","column","skirmish"] or selected==null or key not in playback.formations.get(units.selected,[])
+        hud.update_live_commands(selected,playback.formations.get(units.selected,[]),target,
+            playback.playing,playback.backend.IsDeployment(),playback.result!="",playback.cavalry_enabled)
+        var controls_height := -152 if hud.cavalry_orders.visible else -96
+        viewport.get_parent().offset_bottom=controls_height
+        hud.side_panel.offset_bottom=controls_height
         if playback.backend.IsDeployment():hud.play_button.text="Start battle [Space]"
         elif playback.result!="":hud.play_button.text="Finished · Campaign results" if playback.backend.IsCampaign() else "Finished · Reset [R]"
     else:
@@ -456,7 +557,7 @@ func refresh_ui() -> void:
     for event in playback.events:
         if event.message!="":text=event.message
     if is_live:
-        if playback.backend.IsDeployment():text="DEPLOYMENT · Click either army · Right click: place · Rotate selected / L J K: formation · AI: commander abilities · Start battle when ready"
+        if playback.backend.IsDeployment():text="DEPLOYMENT · Enemy AI positions hidden · Right click: place · Rotate selected / L J K: formation · Start battle when ready"
         elif playback.result!="":text="Battle complete: "+playback.result+" · "+playback.completion_rule+" · R to reset"
         elif order_notice_left>0:text=order_notice
         elif effects.debug_enabled:
@@ -465,7 +566,7 @@ func refresh_ui() -> void:
                 if summary.size()>=6:break
                 summary.append("#%d E %.2f b%d" % [p.id,p.energy,p.bounces])
             text="Ballistics debug · %d active · " % playback.following.shots.size()+", ".join(summary)
-        elif playback.events.is_empty():text="Right click: attack/move · B: charge · U: pursue · X: disengage · G: reform · Morale/routing active" if playback.morale_enabled else "Right click enemy: attack · ground: move · H: hold/fire · V: advance · No morale, cavalry combat or artillery fire" if playback.combat_enabled else "Movement sandbox · Right click: move · L/J/K: formation · H: hold · .: step paused"
+        elif playback.events.is_empty():text="Right click: attack/move · B: infantry charge · 5/6/7: cavalry gait · U: pursue · X: disengage · G: reform · Morale/routing active" if playback.morale_enabled else "Right click enemy: attack · ground: move · H: hold/fire · V: advance · No morale, cavalry combat or artillery fire" if playback.combat_enabled else "Movement sandbox · Right click: move · L/J/K: formation · H: hold · .: step paused"
     hud.configure_ai(is_live and playback.ai_enabled if is_live else false,playback.tick==0 and not playback.backend.IsCampaign() if is_live else false,frame.units.get(units.selected),playback.backend if is_live else null)
     if is_live:playback.rules["simulation_time"]=playback.time
     if order_preview.active:
@@ -473,7 +574,7 @@ func refresh_ui() -> void:
     hud.notices.text=text;hud.inspect_unit(frame.units.get(units.selected),frame.units,playback.rules if is_live else {})
 func _process(delta: float) -> void:
     var now:=Time.get_ticks_usec();var wall: float=(now-last_process)/1000.0 if last_process else 0;last_process=now
-    if playback==null:return
+    if playback==null or hud.setup_dialog.visible:return
     if is_live and playback.result!="" and not report_shown:
         if playback.backend.IsCampaign():playback.backend.CompleteCampaign()
         report_shown=true;action("results")
@@ -483,7 +584,12 @@ func _process(delta: float) -> void:
     var real_delta: float=wall/1000.0 if is_processing() and wall>0 else delta
     order_notice_left=maxf(0,order_notice_left-delta)
     var start:=Time.get_ticks_usec()
-    if not playback.advance(real_delta if is_live else delta):load_error=playback.source.error
+    var sample: bool=benchmark_frames>0 and warmup<=0
+    if sample and is_live and first_sample_tick<0:first_sample_tick=playback.tick
+    var playback_delta: float=real_delta if is_live else delta
+    if benchmark_frames>0 and benchmark_fixed_fps>0:playback_delta=1.0/benchmark_fixed_fps
+    if not playback.advance(playback_delta):load_error=playback.source.error
+    if sample:advance_samples.append((Time.get_ticks_usec()-start)/1000.0)
     rig.navigation_enabled=not view_2d and not hud.blocked()
     flat_view.navigation_enabled=view_2d and not hud.blocked()
     var move:=Vector2.ZERO;var turn:=0.0;var fast:=false
@@ -501,12 +607,14 @@ func _process(delta: float) -> void:
     update_ms=(Time.get_ticks_usec()-start)/1000.0
     ui_elapsed+=delta
     if ui_elapsed>=.1:refresh_ui();ui_elapsed=0
-    if screenshot_path!="" and not screenshot_written:screenshot_written=true;save_screenshot.call_deferred()
+    if screenshot_path!="" and not screenshot_written and (benchmark_frames<=0 or warmup<=0):screenshot_written=true;save_screenshot.call_deferred()
     if benchmark_frames>0:
+        if warmup<=0: unit_update_samples.append(units.update_ms)
         if warmup>0:warmup-=1
         else:
             timings.append(wall);updates.append(update_ms)
-            if timings.size()>=benchmark_frames:finish_benchmark()
+            sampled_ms+=wall
+            if timings.size()>=benchmark_frames or (benchmark_limit_ms>0 and sampled_ms>=benchmark_limit_ms):finish_benchmark()
 func _input(event: InputEvent) -> void:
     if event is InputEventKey:_handle_key(event)
     if event is InputEventMouseButton and not event.pressed and view_2d:
@@ -524,7 +632,7 @@ func _handle_key(event: InputEvent) -> void:
     if event is InputEventKey:
         if is_live:
             if event.keycode==KEY_F8:effects.debug_enabled=not effects.debug_enabled;refresh_frame();get_viewport().set_input_as_handled();return
-            var live_keys: Dictionary={KEY_L:"line",KEY_J:"column",KEY_K:"skirmish",KEY_H:"hold",KEY_V:"advance",KEY_PERIOD:"step",KEY_B:"charge",KEY_U:"pursue",KEY_X:"disengage",KEY_G:"reform",KEY_Y:"cease",KEY_I:"fire",KEY_O:"skirmish_order"}
+            var live_keys: Dictionary={KEY_L:"line",KEY_J:"column",KEY_K:"skirmish",KEY_M:"square",KEY_H:"hold",KEY_Z:"about_turn",KEY_V:"advance",KEY_N:"formed_advance",KEY_PERIOD:"step",KEY_B:"charge",KEY_U:"pursue",KEY_X:"disengage",KEY_G:"reform",KEY_Y:"cease",KEY_I:"fire",KEY_O:"skirmish_order",KEY_5:"walk",KEY_6:"trot",KEY_7:"gallop",KEY_F9:"ammo_automatic",KEY_F10:"ammo_round_shot",KEY_F11:"ammo_canister"}
             if live_keys.has(event.keycode):action("live:"+live_keys[event.keycode]);return
         if event.keycode==KEY_SPACE:action("pause")
         elif event.keycode==KEY_R:action("restart")
@@ -542,10 +650,14 @@ func save_screenshot() -> void:
 func stats(values: Array) -> Dictionary:
     values.sort();var total:=0.0
     for v in values:total+=v
-    return {"mean_ms":total/values.size(),"median_ms":values[values.size()/2],"p95_ms":values[mini(values.size()-1,int(values.size()*.95))]}
+    return {"mean_ms":total/values.size(),"median_ms":values[values.size()/2],"p95_ms":values[mini(values.size()-1,int(values.size()*.95))],"p99_ms":values[mini(values.size()-1,int(values.size()*.99))],"max_ms":values[-1]}
 func finish_benchmark() -> void:
     benchmark_frames=0
     var result: Dictionary={"viewer":"3d","source":"live-csharp" if is_live else "recording","mode":DisplayServer.get_name(),"godot":Engine.get_version_info().string,"units":playback.current.units.size(),"frames":timings.size(),"frame":stats(timings),"presentation_cpu":stats(updates),"load_ms":load_ms,"terrain_build_ms":terrain_view.build_ms,"terrain_vertices":surface.heights.size(),"terrain_builds":terrain_view.builds,"trees":forests.count,"visible_figures":units.visible_figures,"figures_per_regiment":presentation.figures_per_regiment,"projection":"perspective" if rig.perspective else "orthographic","shadows":presentation.shadows,"snapshot_cache":playback.source.frame_cache.size()}
+    result["unit_presentation_cpu"]=stats(unit_update_samples)
+    result["playback_advance_cpu"]=stats(advance_samples)
+    result["first_sample_tick"]=first_sample_tick
+    result["benchmark_fixed_fps"]=benchmark_fixed_fps
     if is_live:
         result["simulation_tick"]=playback.tick;result["last_tick_ms"]=playback.tick_ms;result["retained_debt_seconds"]=playback.backlog
         result["combat_metrics"]=playback.backend.GetMetrics();result["combat_scenario"]=live_scenario

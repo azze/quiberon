@@ -15,6 +15,91 @@ public static class MovementSystem
         double turn = Math.Clamp(Vec2.AngleDelta(unit.Facing, facing), -limit, limit);
         unit.Facing += turn; unit.Cohesion = Math.Max(0, unit.Cohesion - Math.Abs(turn) * .6 * SpecialistSystem.Manoeuvre(unit));
     }
+    public static bool CanAboutTurn(Regiment unit) =>
+        unit.Effective && !unit.NonCombatant && unit.TransitionLeft<=0 && unit.AboutTurnTicks==0 &&
+        unit.CombatState!=CombatState.Melee;
+
+    internal static int AboutTurnDuration(Regiment unit)
+    {
+        double wheelSeconds=Math.PI/(unit.Archetype.TurnRate*Formations.Get(unit.Formation).Turn);
+        return (int)Math.Ceiling(Math.Min(3,wheelSeconds*.4)/Rules.Dt);
+    }
+
+    internal static void BeginAboutTurn(Regiment unit) => unit.AboutTurnTicks=AboutTurnDuration(unit)+1;
+
+    internal static bool TryAboutTurnTowards(Regiment unit, double heading, BattleEnvironment environment)
+    {
+        double angle=Math.Abs(Vec2.AngleDelta(unit.Facing,heading));
+        if(angle<=Math.PI/2)return false;
+        double turnPerTick=unit.Archetype.TurnRate*Formations.Get(unit.Formation).Turn*Rules.Dt;
+        double remaining=Math.PI-angle;
+        int aboutTurnTicks=AboutTurnDuration(unit);
+        if(aboutTurnTicks+Math.Ceiling(remaining/turnPerTick)>=Math.Ceiling(angle/turnPerTick))return false;
+
+        var reversed=new OrientedRect(unit.Position,unit.Facing+Math.PI,unit.Width,unit.Depth);
+        var aligned=new OrientedRect(unit.Position,heading,unit.Width,unit.Depth);
+        if(!environment.Swept(reversed,aligned,unit.Archetype.Category))return false;
+
+        // This movement tick already counts as the first stationary tick.
+        unit.AboutTurnTicks=aboutTurnTicks;
+        return true;
+    }
+
+    internal static void UpdateAboutTurn(Regiment unit)
+    {
+        if(--unit.AboutTurnTicks>0)return;
+        // Rear and front ranks exchange roles. The centred rectangular footprint
+        // is identical, so there is no angular sweep to test on a narrow deck.
+        unit.Facing=Vec2.AngleDelta(0,unit.Facing+Math.PI);
+        if(unit.Order.Kind==OrderKind.AboutTurn)
+        {
+            unit.Order=new(OrderKind.Hold,Facing:unit.Facing);
+            unit.Autonomy=AutonomyMode.Hold;
+            unit.AiIntention="Holding after about-turn";
+        }
+    }
+
+    internal static void AdvanceFormationTransition(Regiment unit)
+    {
+        unit.TransitionLeft = Math.Max(0, unit.TransitionLeft - Rules.Dt);
+        if (unit.TransitionLeft > 0) return;
+        if (unit.TransitTarget is { } compact)
+        {
+            unit.TransitCompact = compact;
+            unit.TransitTarget = null;
+        }
+        else if (unit.NextFormation is { } next)
+        {
+            unit.Formation = next;
+            unit.NextFormation = null;
+        }
+    }
+
+    internal static bool AdvanceBatteryTransit(Regiment unit, TerrainMap terrain, bool travelling)
+    {
+        if (!travelling)
+        {
+            unit.LimberLeft = 0;
+            if (terrain.Environment.CrossingAt(unit.Position)?.Definition.Kind == CrossingKind.Bridge)
+            {
+                unit.Limbered = true;
+                return false;
+            }
+            unit.SetupLeft = Math.Max(0, unit.SetupLeft - Rules.Dt);
+            if (unit.SetupLeft == 0) unit.Limbered = false;
+            return true;
+        }
+
+        if (!unit.Limbered)
+        {
+            unit.Limbered = true;
+            unit.LimberLeft = unit.Archetype.LimberSeconds * CommanderSystem.Redeploy(unit);
+        }
+        unit.SetupLeft = unit.Archetype.SetupSeconds * CommanderSystem.Redeploy(unit);
+        unit.LimberLeft = Math.Max(0, unit.LimberLeft - Rules.Dt);
+        return unit.LimberLeft <= 0;
+    }
+
     public static void Move(Regiment unit, Vec2? destination, Rules rules, TerrainMap terrain, double? arrivalFacing,
         double? speedCap=null,double? acceleration=null,double turnMultiplier=1,double? followSpeed=null)
     {
@@ -27,25 +112,15 @@ public static class MovementSystem
         }
         if (unit.TransitionLeft > 0)
         {
-            unit.TransitionLeft = Math.Max(0, unit.TransitionLeft - Rules.Dt);
-            if (unit.TransitionLeft == 0) {if(unit.TransitTarget is { } compact){unit.TransitCompact=compact;unit.TransitTarget=null;}else if(unit.NextFormation is { } next){unit.Formation=next;unit.NextFormation=null;} }
+            AdvanceFormationTransition(unit);
             return;
         }
-        if (unit.Archetype.Category == UnitCategory.Artillery)
-        {
-            bool travelling = destination is { } dest && (dest - unit.Position).Length >= 1;
-            if (travelling)
-            {
-                if (!unit.Limbered) { unit.Limbered = true; unit.LimberLeft = unit.Archetype.LimberSeconds*CommanderSystem.Redeploy(unit); }
-                unit.SetupLeft = unit.Archetype.SetupSeconds*CommanderSystem.Redeploy(unit);
-                unit.LimberLeft = Math.Max(0, unit.LimberLeft - Rules.Dt);
-                if (unit.LimberLeft > 0) return;
-            }
-            else { unit.LimberLeft = 0; unit.SetupLeft = Math.Max(0, unit.SetupLeft - Rules.Dt); if (unit.SetupLeft == 0) unit.Limbered = false; }
-        }
+        if(unit.AboutTurnTicks>0)return;
+        if (unit.Archetype.Category == UnitCategory.Artillery &&
+            !AdvanceBatteryTransit(unit, terrain, destination is { } dest && (dest-unit.Position).Length >= 1)) return;
         if (destination is not { } goal) return;
         var offset = goal - unit.Position;
-        if (offset.Length < 1)
+        if (offset.Length < (unit.Navigation.AlignAtWaypoint ? .18 : 1))
         {
             if (arrivalFacing is { } angle) { TurnTo(unit, angle); ClampToField(unit, rules); }
             return;
@@ -56,6 +131,7 @@ public static class MovementSystem
         double penalty=rules.MoraleEnabled && unit.State is MoraleState.Shaken or MoraleState.Wavering?.65:1;
         unit.Speed = (speedCap??unit.Archetype.Speed * profile.Speed) * Math.Max(0, Math.Cos(delta)) * penalty * (1 - unit.Fatigue * .003) * unit.CongestionSpeed;
         unit.Speed*=CommanderSystem.Advance(unit);
+        if (unit.FormedAdvance) unit.Speed *= Regiment.FormedAdvanceSpeed;
         unit.Speed *= Math.Min(1, offset.Length * unit.Archetype.TurnRate * profile.Turn / Math.Max(.1, unit.Archetype.Speed * profile.Speed));
         var effect = terrain.MovementEffect(unit, Vec2.Direction(unit.Facing));
         unit.TerrainSpeed = effect.Speed; unit.Speed *= effect.Speed;
@@ -63,7 +139,7 @@ public static class MovementSystem
         if(followSpeed is { } limit)unit.Speed=Math.Min(unit.Speed,limit);
         var before = unit.Position;
         unit.Position += Vec2.Direction(unit.Facing) * Math.Min(offset.Length, unit.Speed * Rules.Dt);
-        unit.Fatigue = Math.Min(100, unit.Fatigue + Rules.Dt * .025);
+        if (!CavalrySystem.UsesGaits(unit, rules)) unit.Fatigue = Math.Min(100, unit.Fatigue + Rules.Dt * .025);
         ClampToField(unit, rules); unit.Velocity = (unit.Position - before) / Rules.Dt;
         if (!terrain.Empty)
         {

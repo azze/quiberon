@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "name": "Austrian Girardoni Jägers — Firing Drill",
+  "seed": 17,
+  "width": 1000,
+  "height": 700,
+  "duration": 120,
+  "combatEnabled": true,
+  "moraleEnabled": true,
+  "specialistsEnabled": true,
+  "units": [
+    { "id": 0, "army": 0, "name": "Austrian Girardoni Jägers", "archetype": "austrian_girardoni_jagers", "position": { "x": 350, "y": 350 }, "facing": 0 },
+    { "id": 1, "army": 1, "name": "Infantry Drill Target", "archetype": "infantry", "position": { "x": 450, "y": 350 }, "facing": 3.141592653589793 }
+  ],
+  "commands": [
+    { "tick": 0, "regimentId": 0, "order": { "kind": "fireAt", "targetId": 1 } },
+    { "tick": 0, "regimentId": 1, "order": { "kind": "holdFire" } }
+  ]
+}

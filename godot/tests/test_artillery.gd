@@ -28,6 +28,36 @@ func run() -> void:
         v.action("scenario:"+id);v.playback.playing=false;v.units.selected=0;v.playback.warm_start(1);v.refresh_frame();v.refresh_ui()
         check(v.units.visuals.size()==v.playback.infos.size(),"Specialist visuals reuse existing renderer: "+id)
         check(not v.playback.current.units[0].ability.is_empty(),"Specialist effect description reaches inspector: "+id)
+    v.action("scenario:hanover-rockets");v.playback.playing=false;v.units.selected=0
+    v.playback.warm_start(4);v.refresh_frame();v.refresh_ui()
+    check(v.effects.ball_count==v.playback.current.units[0].guns and v.effects.smoke_count>7,
+        "Each operational launcher produces a live rocket with a trail")
+    for rocket in v.playback.current.shots.values():
+        check(rocket.type=="rocket","Native rocket type reaches the live frame")
+    check(v.hud.inspector.text.contains("explosive rockets"),"Rocket battery inspector identifies its ammunition")
+    check(not v.hud.order_buttons.ammo_round_shot.visible and not v.hud.order_buttons.ammo_canister.visible
+        and not v.playback.backend.IssueArtilleryAmmunition(0,"canister"),"Rockets cannot change ammunition")
+    v.action("scenario:licorne-ridge");v.playback.playing=false;v.units.selected=0
+    v.playback.warm_start(4);v.refresh_frame();v.refresh_ui()
+    check(v.effects.ball_count==4,"Four live Licorne shells render")
+    check(v.hud.inspector.text.contains("automatic (explosive shells by default)") and v.hud.inspector.text.contains("Canister range: 95 m"),"Licorne inspector shows the default ammunition and canister reach")
+    for shell in v.playback.current.shots.values():
+        check(shell.type=="shell","Native shell type reaches the live frame")
+    v.playback.warm_start(65);v.refresh_frame()
+    check(v.playback.current.units[1].strength<240,"Licorne shell clears the ridge and damages the target")
+    v.action("scenario:scythemen-test:artillery")
+    check(v.hud.order_buttons.ammo_round_shot.visible and v.hud.order_buttons.ammo_canister.visible,"Cannon ammunition buttons are visible")
+    v.action("live:ammo_canister");v.action("live:step")
+    check(v.hud.order_buttons.ammo_canister.current_formation and v.range_indicator.radius==95
+        and v.hud.inspector.text.contains("Ammunition: canister"),"Selecting canister highlights the button and updates the range indicator")
+    check(v.playback.current.shots.is_empty(),"Canister holds when the target is out of range")
+    for i in range(60):
+        v.playback.warm_start(10)
+        if v.playback.backend.GetMetrics().artillery_shots>0:break
+    check(not v.playback.current.shots.is_empty() and v.playback.current.shots.values().all(func(p):return p.type=="canister"),
+        "Manually selected canister reaches the renderer as physical projectiles")
+    v.action("live:ammo_round_shot");v.action("live:step")
+    check(v.hud.order_buttons.ammo_round_shot.current_formation and v.range_indicator.radius>95,"Round-shot selection restores full firing range")
     v.action("scenario:friendly-fire");v.playback.playing=false;v.playback.warm_start(600);v.refresh_frame()
     check(v.playback.backend.GetMetrics().friendly_fire>0,"Friendly fire is active in live mode")
     v.action("scenario:combined-arms");v.playback.playing=false;v.playback.warm_start(195);v.effects.debug_enabled=false;v.units.selected=5;v.refresh_frame();v.refresh_ui()

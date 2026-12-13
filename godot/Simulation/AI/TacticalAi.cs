@@ -85,12 +85,28 @@ public sealed partial class TacticalAi(BattleSimulation battle)
             if(!u.Effective || !Autonomous(u) || u.InfantryCharging)return;
             if(u.Archetype.Category==UnitCategory.Cavalry && u.CavalryState is CavalryState.Charging or CavalryState.Pursuit or CavalryState.Recoil or CavalryState.Reforming)return;
             var armyPlan=Director.Get(u.Army,strategy);DescribeRole(u,armyPlan);
-            RefreshAssignment(u);
+            var task=Assignment(u);
+            u.AiAssignment=task is null?"":$"{task.Kind} {task.Id}";
+            if (ExecuteCrossingAssault(u)) return;
+            if (u.Archetype.Category==UnitCategory.Artillery && task is { Kind: "bombard" } bombard)
+            {
+                ExecuteBombardment(u,bombard);
+                return;
+            }
             var enemies=Detected(u,strategy);
+            bool roles=GeneralRoles(u.Army) && (task is null || !assignments.ContainsKey(task.Id) || task.Kind=="assault");
+            if (roles && u.Archetype.Category==UnitCategory.Artillery && BatterySupport(u,armyPlan,task)) return;
+            if (roles && ObjectiveDuty(u,armyPlan,task,enemies)) return;
             if(MountedDecision(u,enemies,strategy,armyPlan))return;
-            if(ExecuteAssignment(u,enemies))return;
-            if(enemies.Length==0){if(strategy=="hold_the_line")Note(u,"Defend anchor; no detected enemy",(u.Position-DefensiveAnchor(u)).Length>8?new(OrderKind.Move,DefensiveAnchor(u)):new());else {u.AiTarget=null;var goal=u.LastSeenTargetPosition??new Vec2(battle.Rules.Width*.5,u.Position.Y);Note(u,"No detected enemy: advance to last contact / army centre",(goal-u.Position).Length>8?new(OrderKind.Move,goal):new());}u.AiTarget=null;return;}
-            var nearest=SupportedTarget(u,enemies);if(Preparation(u,nearest))return;nearest=SelectOpportunity(u,enemies,nearest);
+            var assault = task is { Kind: "assault" } assigned ? assigned : null;
+            Regiment? preferred = null;
+            if (assault is not null && !(roles && u.Archetype.Skirmisher && enemies.Length>0))
+            {
+                if (CoordinateAssault(u, assault, enemies, out preferred)) return;
+            }
+            else if(assault is null && ExecuteAssignment(u,enemies))return;
+            if(preferred is null && enemies.Length==0){if(strategy=="hold_the_line")Note(u,"Defend anchor; no detected enemy",(u.Position-DefensiveAnchor(u)).Length>8?new(OrderKind.Move,DefensiveAnchor(u)):new());else {u.AiTarget=null;var goal=u.LastSeenTargetPosition??new Vec2(battle.Rules.Width*.5,u.Position.Y);Note(u,"No detected enemy: advance to last contact / army centre",(goal-u.Position).Length>8?new(OrderKind.Move,goal):new());}u.AiTarget=null;return;}
+            var nearest=preferred??SupportedTarget(u,enemies);if(Preparation(u,nearest))return;if(preferred is null)nearest=SelectOpportunity(u,enemies,nearest);
             if(u.Archetype.Category!=UnitCategory.Cavalry || strategy=="hold_the_line")RecordTarget(u,nearest);
             if(strategy=="hold_the_line" && u.Archetype.Category!=UnitCategory.Artillery)
             {Note(u,"Hold deployment anchor",(u.Position-DefensiveAnchor(u)).Length>8?new(OrderKind.Move,DefensiveAnchor(u)):u.Archetype.Category==UnitCategory.Cavalry && (nearest.Position-u.Position).Length<120 && Vulnerable(nearest)?new(OrderKind.Attack,TargetId:nearest.Id):new());return;}
@@ -122,12 +138,18 @@ public sealed partial class TacticalAi(BattleSimulation battle)
                 if((u.Position-u.AiWaypoint.Value).Length<15){Note(u,"Cavalry reserve: prepared front; wait for disruption",new());if(battle.Time>=u.AiCommitAt+20){u.AiWaypoint=null;u.AiCommitAt=battle.Time+10;}}
                 else Note(u,"Bounded flank approach; avoid prepared frontal charge",new(OrderKind.Move,u.AiWaypoint));return;
             }
-            if(InfantryReserve(u,armyPlan,nearest))return;
+            if(assault is null && InfantryReserve(u,armyPlan,nearest))return;
             if(strategy=="skirmish"){Note(u,"Army skirmish objective",new(OrderKind.Skirmish,nearest.Position,TargetId:nearest.Id));return;}
             if(u.Archetype.Role=="assault" && u.Cohesion>=50 && u.AiThreatRatio<CommanderSystem.Policy(u).Overmatch && (nearest.Position-u.Position).Length<95 && (Vulnerable(nearest) || (nearest.Position-u.Position).Length<45 && u.Strength*u.Archetype.Melee>nearest.Strength*1.15))
             {Note(u,"Assault infantry: exploit local close-combat advantage",new(OrderKind.Charge,TargetId:nearest.Id));ChooseFormation(u,Formation.Line);return;}
             if((CommanderSystem.Is(u,"aggressive") || CommanderSystem.Is(u,"opportunistic")) && Vulnerable(nearest) && (nearest.Position-u.Position).Length<60 && u.Cohesion>=50){Note(u,"Bayonet assault: exposed enemy within 60 m",new(OrderKind.Charge,TargetId:nearest.Id));return;}
             bool holding=(CommanderSystem.Is(u,"stalwart") || CommanderSystem.Has(u,"defensive_tactician") || UpgradeSystem.Has(u,"steadfast_defence")) && (nearest.Position-u.Position).Length<(u.Archetype.Weapon?.Range??0)*.85;
+            if (assault is not null && !holding)
+            {
+                Note(u, "Engage the defender blocking the assault", new(OrderKind.Advance, nearest.Position, TargetId: nearest.Id));
+                ChooseFormation(u, (nearest.Position-u.Position).Length<210 ? Formation.Line : Formation.Column);
+                return;
+            }
             Note(u,holding?"Defensive commander: retain firing position":strategy=="all_out_attack"?"All-out attack: commit centre":"Advance to firing line",holding?new():strategy=="all_out_attack"?new(OrderKind.Attack,TargetId:nearest.Id):new(OrderKind.Advance,nearest.Position,TargetId:CommanderSystem.Is(u,"opportunistic")?nearest.Id:null));
             double distance=(nearest.Position-u.Position).Length,range=u.Archetype.Weapon?.Range??155;
             if(distance<range*1.15)ChooseFormation(u,Formation.Line);else if(distance>range*1.8)ChooseFormation(u,Formation.Column);
@@ -177,7 +199,8 @@ public sealed partial class TacticalAi(BattleSimulation battle)
     {
         if(u.Order.Kind==OrderKind.Move && u.Order.Destination is { } d && battle.Time<u.AiPositionUntil && (u.Position-d).Length>15)return;
         if(u.Limbered || battle.Time<u.AiPositionUntil)return;
-        bool blocked=battle.Combat.Sight(u,target).Reason=="ridge";
+        string obstruction=battle.Combat.Sight(u,target).Reason;
+        bool blocked=obstruction is "ridge" or "building";
         bool unsafeShot=UnsafeShot(u,target);
         if(blocked || unsafeShot)
         {
@@ -185,17 +208,24 @@ public sealed partial class TacticalAi(BattleSimulation battle)
             foreach(var offset in new[]{new Vec2(60,0),new(-60,0),new(0,60),new(0,-60),new(40,40),new(40,-40),new(-40,40),new(-40,-40)})
             {
                 var point=Clamp(u,u.Position+offset);var box=new OrientedRect(point,u.Facing,u.Width,u.Depth);
-                if(battle.Units.Any(e=>e.Active && e.Id!=u.Id && OrientedRect.Separation(box,e.Rect)is not null))continue;
+                if(battle.Terrain.Environment.Farm.Blocks(box) || battle.Units.Any(e=>e.Active && e.Id!=u.Id && OrientedRect.Separation(box,e.Rect)is not null))continue;
                 if(battle.Visibility.Query(point,target.Position).Visible && !UnsafeShot(u,target,point))options.Add((battle.Terrain.ForestDensity(point)*3+battle.Terrain.Gradient(point).Length,offset.X,offset.Y,point));
             }
-            if(options.Count>0){var p=options.OrderBy(o=>o.Score).ThenBy(o=>o.X).ThenBy(o=>o.Y).First().P;Note(u,"Battery relocation: clear ridge/friendly firing corridor",new(OrderKind.Move,p));u.AiPositionUntil=battle.Time+60;return;}
+            if(options.Count>0){var p=options.OrderBy(o=>o.Score).ThenBy(o=>o.X).ThenBy(o=>o.Y).First().P;Note(u,obstruction=="building"?"Battery relocation: clear buildings":"Battery relocation: clear ridge/friendly firing corridor",new(OrderKind.Move,p));u.AiPositionUntil=battle.Time+60;return;}
         }
-        bool closing=(target.Position-u.Position).Length>(u.Archetype.Weapon?.Range??0)*.85;
+        bool closing=(target.Position-u.Position).Length>u.FiringRange*.85;
         Note(u,closing?"Battery: advance into range":"Battery: deployed bombardment",closing?new(OrderKind.Advance,target.Position,TargetId:target.Id):new(OrderKind.FireAt,TargetId:target.Id));
     }
     public bool UnsafeShot(Regiment u,Regiment target,Vec2? origin=null)
     {
-        var start=origin??u.Position;double distance=(target.Position-start).Length,flight=Math.Max(.1,distance/100),z=battle.Terrain.Elevation(start)+1.2;
+        var start=origin??u.Position;
+        bool canister=ArtillerySystem.UsesCanister(u,target,start);
+        bool shell=ArtillerySystem.UsesShell(u) && !canister;
+        if(shell && battle.Combat.Nearby(target.Position,ArtillerySystem.ShellBlastRadius+70)
+            .Any(friend=>friend.Active && friend.Id!=u.Id && friend.Army==u.Army &&
+                ArtillerySystem.BlastDistance(target.Position,friend)<ArtillerySystem.ShellBlastRadius))return true;
+        double speed=canister?100:ArtillerySystem.HorizontalShotSpeed(u);
+        double distance=(target.Position-start).Length,flight=Math.Max(.1,distance/speed),z=battle.Terrain.Elevation(start)+1.2;
         double vz=(battle.Terrain.Elevation(target.Position)-z+.5*battle.Rules.Gravity*flight*flight)/flight;
         foreach(var friend in battle.Combat.SegmentCandidates(start,target.Position))
         {if(!friend.Active || friend.Id==u.Id || friend.Army!=u.Army || friend.Formation==Formation.Skirmish)continue;if(OrientedRect.Segment(start,target.Position,friend.Rect)is not { } entry)continue;double t=entry*flight;var p=start+(target.Position-start)*entry;if(z+vz*t-.5*battle.Rules.Gravity*t*t<=battle.Terrain.Elevation(p)+3)return true;}
@@ -219,11 +249,14 @@ public sealed partial class TacticalAi(BattleSimulation battle)
         double distance=(target.Position-u.Position).Length,range=u.Archetype.Weapon?.Range??155,close=target.Archetype.Category==UnitCategory.Cavalry?100:Math.Min(80,range*.45);
         bool stronger=target.Strength*target.Archetype.Melee>u.Strength*.8 || target.Archetype.Category==UnitCategory.Cavalry;
         if(u.ForestCover>0 && u.Archetype.ForestMeleeDamage>1 && target.Archetype.Category==UnitCategory.Infantry)stronger=target.Strength*target.Archetype.Melee>u.Strength*.8*(1+(u.Archetype.ForestMeleeDamage-1)*SpecialistSystem.WoodlandSkill(u.ForestCover));
+        bool reloading=Autonomous(u) && u.MagazineReloading;
+        if(reloading)close=Math.Max(close,range*.6);
         if(u.SkirmishRetreat && battle.Time>=u.SkirmishUntil){u.SkirmishRetreat=false;u.SkirmishUntil=battle.Time+10;}
         if(!u.SkirmishRetreat && battle.Time>=u.SkirmishUntil && distance<close && stronger)
         {double turn=Math.Abs(Vec2.AngleDelta(u.Facing,Vec2.AngleTo(target.Position,u.Position)))/Math.Max(.1,u.Archetype.TurnRate*Formations.Get(u.Formation).Turn);u.SkirmishRetreat=true;u.SkirmishUntil=battle.Time+6+Math.Min(4,turn);}
         if(u.SkirmishRetreat){u.AiIntention="Skirmish: turning out / bounded withdrawal";var away=(u.Position-target.Position).Normalized;if(away.Length<.1)away=new(u.Army==0?-1:1,0);return Clamp(u,u.Position+away*65);}
         if(Autonomous(u) && u.AiCoverGoal is { } cover && battle.Time<u.AiCoverUntil && (cover-u.Position).Length>5){u.AiIntention="Skirmish: local covered firing position";return cover;}
+        if(reloading){u.AiIntention="Skirmish: holding distance while reloading";battle.Combat.FaceThreat(u,target.Position);return null;}
         if(distance>range*(u.Archetype.Role=="rifles"?.82:.72) || !battle.Combat.Sight(u,target).Visible){u.AiIntention="Skirmish: approaching effective firing distance";return target.Position;}
         u.AiIntention="Skirmish: fire and hold distance";battle.Combat.FaceThreat(u,target.Position);return null;
     }

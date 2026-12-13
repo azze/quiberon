@@ -1,4 +1,20 @@
 {
+  "factions": {
+    "Polish-Lithuanian Commonwealth": {"coat": "#883849", "facings": "#e5d7b6"},
+    "Revolutionary Britain": {"coat": "#315d8a", "facings": "#e0b36e"},
+    "Haudenosaunee Confederacy": {"coat": "#896c49", "facings": "#78629c"},
+    "Prussia": {"coat": "#333b58", "facings": "#d9dce1"},
+    "Russia": {"coat": "#3e684c", "facings": "#a44940"},
+    "Bourbon France": {"coat": "#d8dfe4", "facings": "#446a97"},
+    "Austria": {"coat": "#c4bdab", "facings": "#8f4645"},
+    "Hanover": {"coat": "#9c6135", "facings": "#f0d7a3"}
+  },
+  "hanover_rocket_artillery": {
+    "coat": "#983d36",
+    "headwear": "cap",
+    "horse": "#745439",
+    "rocket_battery": true
+  },
   "infantry": {
     "coat": "#9b9b8d",
     "headwear": "cap",
@@ -10,7 +26,7 @@
   },
   "royal_grenadiers": {
     "coat": "#e5e0cd",
-    "headwear": "tall_cap"
+    "headwear": "bearskin"
   },
   "revolutionary_rifles": {
     "coat": "#3d714b",
@@ -72,7 +88,7 @@
   },
   "prussian_grenadiers": {
     "coat": "#315e8c",
-    "headwear": "tall_cap"
+    "headwear": "bearskin"
   },
   "prussian_cuirassiers": {
     "coat": "#dbd6bd",
@@ -84,9 +100,20 @@
     "coat": "#41694c",
     "headwear": "cap"
   },
+  "austrian_girardoni_jagers": {
+    "coat": "#929786",
+    "headwear": "cap"
+  },
+  "russian_licorne": {
+    "coat": "#355548",
+    "headwear": "cap",
+    "gun": "#887548",
+    "barrel_length": 1.76,
+    "barrel_radius": 0.30
+  },
   "russian_grenadiers": {
     "coat": "#3c6045",
-    "headwear": "tall_cap"
+    "headwear": "bearskin"
   },
   "russian_cossacks": {
     "coat": "#536f88",

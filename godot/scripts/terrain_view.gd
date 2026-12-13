@@ -44,11 +44,60 @@ func _draw() -> void:
     if terrain == null:return
     draw_texture_rect(texture, Rect2(Vector2.ZERO, terrain.size), false)
     for water in terrain.environment.get("water",[]):draw_colored_polygon(PackedVector2Array(water.points),Color("#4d8b9d"))
-    for road in terrain.environment.get("roads",[]):draw_polyline(PackedVector2Array(road.points),Color("#968469"),road.width)
-    for crossing in terrain.environment.get("crossings",[]):draw_line(crossing.entry,crossing.exit,Color("#aa9169") if crossing.kind=="bridge" else Color("#93aaab"),crossing.width)
+    for river in terrain.environment.get("river_flows", []):
+        for i in range(1,river.points.size()):
+            var a: Vector2=river.points[i-1]
+            var b: Vector2=river.points[i]
+            var tangent: Vector2=(b-a).normalized()
+            var count:=maxi(1,roundi(a.distance_to(b)/50))
+            for j in count:
+                var tip:=a.lerp(b,(j+.5)/count)
+                if not Rect2(Vector2.ZERO,terrain.size).has_point(tip):continue
+                var tail:=tip-tangent*7
+                var side:=tangent.orthogonal()*4
+                draw_polyline(PackedVector2Array([tail+side,tip,tail-side]),Color("#85bbc6"),1.5,true)
+    for road in terrain.environment.get("roads",[]):
+        draw_polyline(PackedVector2Array(road.points),Color("#a18c6b") if road.surface=="mainroad" else Color("#9f956f"),road.width,true)
+    for crossing in terrain.environment.get("crossings",[]):
+        if crossing.kind == "bridge":
+            draw_line(crossing.entry,crossing.exit,Color("#aa9169"),crossing.width)
+        elif not crossing.has("shallows"):
+            draw_line(crossing.entry,crossing.exit,Color("#93aaab"),crossing.width)
+        else:
+            for patch in crossing.shallows:
+                draw_colored_polygon(PackedVector2Array(patch.points), Color("#a8bda1"))
     for work in terrain.environment.get("defences",[]):
         var side: Vector2=Vector2.UP.rotated(work.facing)*work.width/2
         draw_line(work.position-side,work.position+side,Color("#74593e"),work.depth)
+    for plot in terrain.environment.get("wheat_fields", []):
+        draw_colored_polygon(PackedVector2Array(plot.points), Color("#b39650"))
+        if plot.get("outline", false):continue
+        var axis := Vector2.RIGHT.rotated(plot.facing) * float(plot.length) * .5
+        var side := axis.normalized().orthogonal()
+        for row in range(2, int(plot.width), 4):
+            var center: Vector2 = plot.position + side * (row - plot.width * .5)
+            draw_line(center - axis, center + axis, Color("#8c6f39"), .7)
+    for site in terrain.environment.get("buildings", []):
+        var points := PackedVector2Array(site.points)
+        var roof := Color("#6b594b")
+        match site.kind:
+            "farmhouse": roof = Color("#85553e")
+            "cottage": roof = Color("#917247")
+            "manor": roof = Color("#695453")
+            "windmill", "church": roof = Color("#544a42")
+            "tavern": roof = Color("#8c4735")
+            "timberhouse": roof = Color("#66503a")
+            "brickhouse": roof = Color("#a65b48")
+        draw_colored_polygon(points, roof)
+        points.append(points[0])
+        draw_polyline(points, Color("#42382b"), 1.0)
+        if site.kind == "windmill":
+            var center: Vector2 = site.position
+            for angle in [-.78, .78]:
+                var arm := Vector2.RIGHT.rotated(site.facing + angle) * 8.0
+                draw_line(center - arm, center + arm, Color("#d7c296"), 1.8, true)
+    for hedge in terrain.environment.get("hedgerows", []):
+        draw_polyline(PackedVector2Array(hedge.points), Color("#5a6c3b"), hedge.width, true)
     for point in trees:
         draw_line(point, point + Vector2(0, 5), Color(0.15, 0.16, 0.10), 1.5)
         draw_colored_polygon(PackedVector2Array([point + Vector2(0, -5), point + Vector2(-4, 2), point + Vector2(4, 2)]), Color(0.12, 0.28, 0.16, 0.85))

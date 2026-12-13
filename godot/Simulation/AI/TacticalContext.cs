@@ -1,7 +1,7 @@
 namespace Quiberon.Simulation;
 
 /// <summary>A shared purpose, independent of immediate combat orders. Optional mission JSON data.</summary>
-public sealed record TacticalAssignmentDefinition(string Id,int Army,string Kind,Vec2 Position,double Radius=100,int[]? Units=null,string? ObjectiveId=null);
+public sealed record TacticalAssignmentDefinition(string Id,int Army,string Kind,Vec2 Position,double Radius=100,int[]? Units=null,string? ObjectiveId=null,bool DeployAtPost=false);
 public readonly record struct LocalSupport(double Friendly,double Hostile);
 
 public sealed partial class TacticalAi
@@ -10,11 +10,21 @@ public sealed partial class TacticalAi
     public IReadOnlyCollection<TacticalAssignmentDefinition> Assignments=>assignments.Values;
     public void Assign(TacticalAssignmentDefinition assignment)
     {
-        if(string.IsNullOrWhiteSpace(assignment.Id) || assignment.Kind is not ("attack" or "defend" or "support" or "reserve") || !assignment.Position.Finite || !double.IsFinite(assignment.Radius) || assignment.Radius<20 || assignment.Radius>1000 || assignment.Position.X<0 || assignment.Position.Y<0 || assignment.Position.X>battle.Rules.Width || assignment.Position.Y>battle.Rules.Height || !battle.Units.Any(u=>u.Army==assignment.Army) || assignment.Units is {Length:0} || assignment.Units?.Any(id=>battle.Unit(id)?.Army!=assignment.Army)==true)
+        if(string.IsNullOrWhiteSpace(assignment.Id) || assignment.Kind is not ("attack" or "assault" or "defend" or "support" or "reserve" or "bombard") || !assignment.Position.Finite || !double.IsFinite(assignment.Radius) || assignment.Radius<20 || assignment.Radius>1000 || assignment.Position.X<0 || assignment.Position.Y<0 || assignment.Position.X>battle.Rules.Width || assignment.Position.Y>battle.Rules.Height || !battle.Units.Any(u=>u.Army==assignment.Army) || assignment.Units is {Length:0} || assignment.Units?.Any(id=>battle.Unit(id)?.Army!=assignment.Army)==true)
             throw new ArgumentException("Invalid tactical assignment");
+        if (assignment.Kind == "bombard" && (assignment.Units is null ||
+            assignment.Units.Any(id => battle.Unit(id)!.Archetype.Category != UnitCategory.Artillery)))
+            throw new ArgumentException("Bombardment requires explicit artillery units.");
+        if (assignment.DeployAtPost && (assignment.Units is null || assignment.Kind is not ("bombard" or "defend" or "reserve" or "support")))
+            throw new ArgumentException("Deployment posts require an explicit group with a fixed positional assignment.");
+        assaults.Remove(assignment.Id);
         assignments[assignment.Id]=assignment with{Units=assignment.Units?.ToArray()};
     }
-    public bool RemoveAssignment(string id)=>assignments.Remove(id);
+    public bool RemoveAssignment(string id)
+    {
+        assaults.Remove(id);
+        return assignments.Remove(id);
+    }
     private TacticalAssignmentDefinition? Assignment(Regiment u)
     {
         bool Live(TacticalAssignmentDefinition a)=>a.ObjectiveId is null || battle.Mission?.Objectives.Any(o=>o.Id==a.ObjectiveId && o.Status=="active")==true;
@@ -37,6 +47,9 @@ public sealed partial class TacticalAi
             string kind=o.Type is "delay" or "hold"?(u.Army==o.Army?"defend":"attack"):(u.Army==o.Army?"attack":"defend");
             if(o.Type is "rescue" or "convoy")
             {
+                if (Director.Plans.TryGetValue(u.Army,out var plan) && plan.ObjectiveDetail is { } detail &&
+                    detail.ObjectiveId==o.Id && u.Id!=detail.Lead && u.Id!=detail.Support)
+                    continue;
                 Vec2 sum=Vec2.Zero;int count=0;
                 foreach(int id in o.Units??[])
                 {
@@ -52,18 +65,14 @@ public sealed partial class TacticalAi
         }
         return best??(mission.Objectives.Any(o=>o.Status=="active")?ArmyPurpose(u):null);
     }
-    private void RefreshAssignment(Regiment u)
-    {
-        var a=Assignment(u);u.AiAssignment=a is null?"":$"{a.Kind} {a.Id}";
-    }
     private Vec2 AssignmentSlot(Regiment u,TacticalAssignmentDefinition a)
     {
         // Preserve lateral spacing from deployment rather than pile every regiment onto the marker.
         var first=battle.Units.First(f=>f.Army==u.Army && (a.Units is null || a.Units.Contains(f.Id)));
-        var offset=Anchors[u.Id]-Anchors[first.Id];
-        double spread=Math.Max(1,offset.Length/Math.Max(10,a.Radius*.65));
-        return Clamp(u,a.Position+offset/spread);
+        return Clamp(u,AssignmentSlot(a,Anchors[u.Id]-Anchors[first.Id]));
     }
+    internal static Vec2 AssignmentSlot(TacticalAssignmentDefinition assignment,Vec2 offset) =>
+        assignment.Position + offset / Math.Max(1,offset.Length/Math.Max(10,assignment.Radius*.65));
     private Vec2 DefensiveAnchor(Regiment u)=>Assignment(u) is { } a?AssignmentSlot(u,a):Anchors[u.Id];
     private bool ExecuteAssignment(Regiment u,Regiment[] enemies)
     {
@@ -143,7 +152,7 @@ public sealed partial class TacticalAi
     private bool ValidFiringPosition(Regiment u,Vec2 p,Regiment target)
     {
         double facing=Vec2.AngleTo(p,target.Position);
-        var formation=Formations.Get(u.Archetype.Skirmisher?Formation.Skirmish:Formation.Line);
+        var formation=u.Footprint(u.Archetype.Skirmisher?Formation.Skirmish:Formation.Line);
         var rect=new OrientedRect(p,facing,Math.Max(u.Width,formation.Width),Math.Max(u.Depth,formation.Depth));
         if(p.X<rect.Radius || p.Y<rect.Radius || p.X>battle.Rules.Width-rect.Radius || p.Y>battle.Rules.Height-rect.Radius || !battle.Terrain.Environment.Swept(u.Rect,rect,u.Archetype.Category,false))return false;
         foreach(var other in battle.Combat.Nearby(p,rect.Radius+80))
@@ -169,7 +178,7 @@ public sealed partial class TacticalAi
             else if(other.Id!=target.Id && battle.Perceives(u,other))score-=12*(1-d/150);
         }
         var a=Assignment(u);
-        if(a is not null && a.Kind!="attack" && (p-a.Position).Length>a.Radius+range*.5)return double.NegativeInfinity;
+        if(a is not null && a.Kind is not ("attack" or "assault") && (p-a.Position).Length>a.Radius+range*.5)return double.NegativeInfinity;
         return score;
     }
     private bool TryFiringPosition(Regiment u,Regiment target,string strategy)

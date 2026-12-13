@@ -1,0 +1,222 @@
+{
+  "version": 1,
+  "name": "Skirmish — Flexible infantry (12 regiments)",
+  "seed": 17,
+  "width": 1120,
+  "height": 800,
+  "duration": 240,
+  "combatEnabled": true,
+  "moraleEnabled": true,
+  "cavalryEnabled": true,
+  "artilleryEnabled": true,
+  "specialistsEnabled": true,
+  "commandersEnabled": true,
+  "aiEnabled": true,
+  "aiArmies": [
+    0,
+    1
+  ],
+  "sharedMarchRegiments": [
+    0,
+    1,
+    6,
+    7
+  ],
+  "sampleTicks": [
+    0,
+    300,
+    550,
+    750,
+    1000,
+    1500,
+    2400
+  ],
+  "terrain": {
+    "hills": [
+      {
+        "x": 560,
+        "y": 550,
+        "radiusX": 180,
+        "radiusY": 105,
+        "height": 7
+      }
+    ],
+    "forests": [
+      {
+        "x": 530,
+        "y": 185,
+        "radiusX": 85,
+        "radiusY": 65,
+        "density": 0.72
+      }
+    ]
+  },
+  "units": [
+    {
+      "id": 0,
+      "army": 0,
+      "name": "Western holding line",
+      "archetype": "infantry",
+      "position": {
+        "x": 355,
+        "y": 355
+      },
+      "facing": 0,
+      "formation": "line",
+      "autonomy": "hold",
+      "order": {
+        "kind": "hold"
+      }
+    },
+    {
+      "id": 1,
+      "army": 0,
+      "name": "Western marching reserve",
+      "archetype": "infantry",
+      "position": {
+        "x": 185,
+        "y": 355
+      },
+      "facing": 0,
+      "formation": "line",
+      "autonomy": "ordered",
+      "order": {
+        "kind": "move",
+        "destination": {
+          "x": 490,
+          "y": 355
+        },
+        "facing": 0
+      }
+    },
+    {
+      "id": 2,
+      "army": 0,
+      "name": "Western flank infantry",
+      "archetype": "prussian_line",
+      "position": {
+        "x": 270,
+        "y": 540
+      },
+      "facing": 0,
+      "formation": "line"
+    },
+    {
+      "id": 3,
+      "army": 0,
+      "name": "Western skirmishers",
+      "archetype": "haudenosaunee_skirmishers",
+      "position": {
+        "x": 255,
+        "y": 195
+      },
+      "facing": 0,
+      "formation": "skirmish"
+    },
+    {
+      "id": 4,
+      "army": 0,
+      "name": "Western cavalry",
+      "archetype": "commonwealth_uhlans",
+      "position": {
+        "x": 220,
+        "y": 640
+      },
+      "facing": 0
+    },
+    {
+      "id": 5,
+      "army": 0,
+      "name": "Western battery",
+      "archetype": "french_horse_artillery",
+      "position": {
+        "x": 175,
+        "y": 455
+      },
+      "facing": 0
+    },
+    {
+      "id": 6,
+      "army": 1,
+      "name": "Eastern holding line",
+      "archetype": "infantry",
+      "position": {
+        "x": 765,
+        "y": 355
+      },
+      "facing": 3.141592653589793,
+      "formation": "line",
+      "autonomy": "hold",
+      "order": {
+        "kind": "hold"
+      }
+    },
+    {
+      "id": 7,
+      "army": 1,
+      "name": "Eastern marching reserve",
+      "archetype": "infantry",
+      "position": {
+        "x": 935,
+        "y": 355
+      },
+      "facing": 3.141592653589793,
+      "formation": "line",
+      "autonomy": "ordered",
+      "order": {
+        "kind": "move",
+        "destination": {
+          "x": 630,
+          "y": 355
+        },
+        "facing": 3.141592653589793
+      }
+    },
+    {
+      "id": 8,
+      "army": 1,
+      "name": "Eastern flank infantry",
+      "archetype": "prussian_line",
+      "position": {
+        "x": 850,
+        "y": 540
+      },
+      "facing": 3.141592653589793,
+      "formation": "line"
+    },
+    {
+      "id": 9,
+      "army": 1,
+      "name": "Eastern skirmishers",
+      "archetype": "haudenosaunee_skirmishers",
+      "position": {
+        "x": 865,
+        "y": 195
+      },
+      "facing": 3.141592653589793,
+      "formation": "skirmish"
+    },
+    {
+      "id": 10,
+      "army": 1,
+      "name": "Eastern cavalry",
+      "archetype": "commonwealth_uhlans",
+      "position": {
+        "x": 900,
+        "y": 640
+      },
+      "facing": 3.141592653589793
+    },
+    {
+      "id": 11,
+      "army": 1,
+      "name": "Eastern battery",
+      "archetype": "french_horse_artillery",
+      "position": {
+        "x": 945,
+        "y": 455
+      },
+      "facing": 3.141592653589793
+    }
+  ]
+}

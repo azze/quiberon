@@ -3,6 +3,9 @@ const Frame = preload("res://scripts/battle_frame.gd")
 const World = preload("res://scripts/three_d/world_3d.gd")
 const Kit = preload("res://scripts/three_d/mesh_kit.gd")
 const FlatWorld = preload("res://scripts/world_coordinates.gd")
+const MeleeFigures = preload("res://scripts/three_d/melee_figures.gd")
+const Falls = preload("res://scripts/three_d/falling_figures.gd")
+var melee := MeleeFigures.new()
 var surface: Object
 var settings: Resource
 var current: Frame
@@ -31,20 +34,38 @@ func _ready() -> void:
 
 func configure(value: Object, config: Resource, colors: Dictionary) -> void:
     surface=value;settings=config;army_colors=colors
+    reset_falls()
     for visual in visuals.values():remove_child(visual.root);visual.root.queue_free()
     visuals.clear();poses.clear();layout_cache.clear();invalidate()
 
 func create_visual(u: Frame.UnitState) -> Dictionary:
-    var key: String="transport" if u.transport else u.info.archetype
-    if not mesh_cache.has(key):mesh_cache[key]=Kit.wagon() if u.transport else Kit.figure(profiles.get(key,{}),u.info.category)
+    var battery := not u.crew_positions.is_empty()
+    var uniform_key: String="%s:%s" % [u.info.archetype,u.info.faction]
+    var key: String="transport" if u.transport else uniform_key
+    if battery: key += ":gun"
+    var profile := Kit.uniform_profile(profiles,u.info.archetype,u.info.category,u.info.faction)
+    if not mesh_cache.has(key):mesh_cache[key]=Kit.wagon() if u.transport else Kit.figure(profile,u.info.category,not battery)
     var maximum: int = maxi(1,settings.figures_per_regiment)
     if u.info.category=="artillery":maximum=maxi(1,u.info.guns if u.info.guns>0 else 4)
+    if not u.march_positions.is_empty():maximum=mini(maximum,u.march_positions.size()) if u.shared_march and settings.cap_shared_march else u.march_positions.size()
+    if battery: maximum = maxi(1,u.info.guns)
+    if uses_full_strength(u):maximum=maxi(1,u.info.maximum)
     var node := Node3D.new();add_child(node)
     var figures := Kit.batch(mesh_cache[key],maximum,material)
     figures.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_ON if settings.shadows else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     node.add_child(figures)
     var result := {"root":node,"figures":figures,"capacity":maximum,"visible_count":maximum}
+    if battery:
+        var crew_key: String = uniform_key + ":crew"
+        if not mesh_cache.has(crew_key): mesh_cache[crew_key] = Kit.artillery_crew(profile)
+        var crew := Kit.batch(mesh_cache[crew_key],u.info.maximum,material)
+        crew.cast_shadow = figures.cast_shadow
+        node.add_child(crew)
+        result["crew"] = crew
     visuals[u.info.id]=result;return result
+
+func uses_full_strength(u: Frame.UnitState) -> bool:
+    return u.full_strength_models and not settings.cap_shared_march and not u.transport and u.info.category!="artillery"
 
 func layout(u: Frame.UnitState, capacity: int) -> Array:
     var key := "%s/%s/%s/%s" % [u.formation,u.width,u.depth,capacity]
@@ -62,15 +83,76 @@ func layout(u: Frame.UnitState, capacity: int) -> Array:
     points.sort_custom(func(a,b):return a.length_squared()<b.length_squared())
     points.resize(capacity);layout_cache[key]=points;return points
 
+func reset_falls() -> void:
+    for visual in visuals.values():
+        if visual.has("falls"):
+            visual.falls.hide()
+            visual.falls.queue_free()
+            visual.erase("falls")
+    current = null
+    invalidate()
+
+func casualty_batch(visual: Dictionary, figures: MultiMeshInstance3D) -> Falls:
+    if not visual.has("falls"):
+        var batch := Falls.new()
+        batch.configure(figures.multimesh.mesh, material)
+        add_child(batch)
+        visual["falls"] = batch
+    return visual.falls
+
+func record_losses(old: Frame.UnitState, u: Frame.UnitState, visual: Dictionary, time: float) -> void:
+    if old == null or not old.observed or u.withdrawn or u.transport or old.strength <= u.strength: return
+    var crew := visual.has("crew")
+    if u.info.category == "artillery" and not crew: return
+    var ids := old.crew_identities if crew else old.march_identities
+    var figures: MultiMeshInstance3D = visual.crew if crew else visual.figures
+    if not ids.is_empty():
+        var survivors := u.crew_identities if crew else u.march_identities
+        if survivors.is_empty() and u.strength > 0: return
+        var points := old.crew_positions if crew else old.march_positions
+        var headings := old.crew_facings if crew else old.march_facings
+        var poses_by_id: Dictionary = visual.get("melee_poses", {})
+        var cursor := 0
+        var count := mini(ids.size(), figures.multimesh.instance_count)
+        for slot in range(count):
+            var i := floori(float(slot) * ids.size() / count)
+            while cursor < survivors.size() and survivors[cursor] < ids[i]: cursor += 1
+            if cursor < survivors.size() and survivors[cursor] == ids[i]: continue
+            var point := points[i]
+            var heading := headings[i]
+            if not crew and poses_by_id.has(ids[i]):
+                point = poses_by_id[ids[i]].position
+                heading = poses_by_id[ids[i]].heading
+            casualty_batch(visual, figures).add_loss(point, heading, ids[i], time, surface)
+        return
+    # Representative figures in older recordings disappear from the outer slots.
+    var capacity: int = visual.capacity
+    var before := ceili(float(capacity) * old.strength / maxi(1, old.info.maximum))
+    var after := ceili(float(capacity) * u.strength / maxi(1, u.info.maximum))
+    if after >= before: return
+    var slots := layout(old, capacity)
+    for i in range(after, mini(before, capacity)):
+        var point: Vector2 = old.position + slots[i].rotated(old.facing)
+        casualty_batch(visual, figures).add_loss(point, old.facing, i, time, surface)
+
 func invalidate() -> void:last_time = -INF
 
 func display(a: Frame,b: Frame,t: float,time: float,span: float) -> void:
     var lod: bool=span>settings.figure_lod_span
     if a==current and b==following and t==alpha and time==last_time and lod==last_lod and selected==last_selected:
         update_ms=0;return
+    var motion_dt := clampf(time-last_time,0,.2) if is_finite(last_time) else 0.0
     last_time=time;last_lod=lod;last_selected=selected
+    var prior := current
+    if prior != null and (a.time < prior.time or a.time - prior.time > 1.0):
+        reset_falls()
+        prior = null
     var start := Time.get_ticks_usec();current=a;following=b;alpha=t;poses.clear();visible_figures=0;active_count=0
-    for visual in visuals.values():visual.root.visible=false
+    melee.begin(motion_dt)
+    var melee_groups: Array[Dictionary] = []
+    for visual in visuals.values():
+        visual.root.visible=false
+        if visual.has("falls"): visual.falls.visible=false
     for u in a.units.values():
         if not u.observed:continue
         var next: Variant=b.units.get(u.info.id)
@@ -79,28 +161,180 @@ func display(a: Frame,b: Frame,t: float,time: float,span: float) -> void:
         poses[u.info.id]={"position":pos,"facing":facing,"world":World.ground(pos,height)}
         var visual: Dictionary=visuals.get(u.info.id,{})
         if visual.is_empty():visual=create_visual(u)
+        var detailed: bool=span<=settings.figure_lod_span or u.info.id==selected
+        if detailed and prior != null and a.time > prior.time:
+            record_losses(prior.units.get(u.info.id),u,visual,a.time)
+        if visual.has("falls"):
+            visual.falls.visible=detailed
+            visual.falls.advance(time,detailed)
         visual.root.visible=u.active
         if not u.active or not u.observed:visual.visible_count=0;continue
         active_count+=1
         visual.root.position=World.ground(pos,height);visual.root.rotation.y=World.yaw(facing)
-        var count := clampi(int(ceil(float(visual.capacity)*u.strength/maxi(1,u.info.maximum))),0,visual.capacity)
+        var standard_capacity: int=mini(visual.capacity,maxi(1,settings.figures_per_regiment)) if u.info.category!="artillery" else visual.capacity
+        if uses_full_strength(u):standard_capacity=visual.capacity
+        var count := clampi(int(ceil(float(standard_capacity)*u.strength/maxi(1,u.info.maximum))),0,standard_capacity)
+        if uses_full_strength(u):count=mini(visual.capacity,u.strength)
+        if not u.march_positions.is_empty():count=mini(visual.capacity,u.march_positions.size())
+        if visual.has("crew"): count = mini(u.guns, u.march_positions.size())
         visual.visible_count=count
-        var detailed: bool=span<=settings.figure_lod_span or u.info.id==selected
         visual.figures.multimesh.visible_instance_count=count if detailed else 0
+        if visual.has("crew"):
+            visual.crew.multimesh.visible_instance_count = u.crew_positions.size() if detailed else 0
+            if detailed:
+                display_battery_crew(visual, u, next, t, pos, height, facing)
+                visible_figures += u.crew_positions.size()
         if not detailed:continue
         visible_figures+=count
-        var slots := layout(u,visual.capacity);var basis := World.facing_basis(facing)
+        var opponent: Frame.UnitState=a.units.get(u.target)
+        var marching: bool = not u.march_positions.is_empty()
+        var fighting: bool = (u.full_strength_models or marching) and u.info.category != "artillery" and not u.transport \
+            and u.state != "routing" and u.combat_state == "melee" \
+            and opponent != null and opponent.active and opponent.observed
+        if fighting and marching and u.info.category == "infantry" and opponent.info.category == "infantry" and not opponent.march_positions.is_empty():
+            visual.erase("melee_poses")
+            display_march(visual,u,next,t,pos,height,facing)
+            continue
+        var previous: Dictionary=visual.get("melee_poses", {})
+        if marching and not fighting and previous.is_empty():
+            display_march(visual,u,next,t,pos,height,facing)
+            continue
+
+        var slots := layout(u,standard_capacity)
         var disorder: float=(1-u.cohesion/100.0)*settings.figure_disorder_metres+(1.2 if u.state=="routing" else 0.0)
         if u.info.category=="cavalry":disorder*=.35
+        var next_indices := surviving_model_indices(u, next)
+        var contact := Vector2.ZERO
+        var tangent := Vector2.ZERO
+        var enemy_front := 0.0
+        var enemy_left := 0.0
+        var enemy_right := 0.0
+        if fighting:
+            var enemy_next: Frame.UnitState=b.units.get(opponent.info.id)
+            var enemy_pos := World.point_between(opponent,enemy_next,t)
+            var enemy_facing := World.angle_between(opponent,enemy_next,t)
+            contact = MeleeFigures.contact_direction(pos, enemy_pos, enemy_facing, opponent.depth, opponent.width)
+            tangent = Vector2(-contact.y, contact.x)
+            if opponent.march_positions.is_empty():
+                var forward := Vector2.from_angle(enemy_facing)
+                enemy_front = enemy_pos.dot(contact) - (absf(forward.dot(contact)) * opponent.depth \
+                    + absf(forward.cross(contact)) * opponent.width) * .45
+                var half_frontage := (absf(forward.dot(tangent)) * opponent.depth \
+                    + absf(forward.cross(tangent)) * opponent.width) * .45
+                enemy_left = enemy_pos.dot(tangent) - half_frontage
+                enemy_right = enemy_pos.dot(tangent) + half_frontage
+            else:
+                enemy_front = INF
+                enemy_left = INF
+                enemy_right = -INF
+                for point in opponent.march_positions:
+                    enemy_front = minf(enemy_front, point.dot(contact))
+                    enemy_left = minf(enemy_left, point.dot(tangent))
+                    enemy_right = maxf(enemy_right, point.dot(tangent))
+                var translation := enemy_pos - opponent.position
+                enemy_front += translation.dot(contact)
+                enemy_left += translation.dot(tangent)
+                enemy_right += translation.dot(tangent)
+        var use_melee := fighting or not previous.is_empty()
+        var bases := PackedVector2Array()
+        var headings := PackedFloat32Array()
+        var identities := PackedInt32Array()
+        var front := -INF
         for i in range(count):
-            var local: Vector2=slots[i]
-            local+=Vector2(sin(i*13.7+u.info.id*2.1+time*.4),cos(i*8.3+u.info.id+time*.3))*disorder
-            local=local.clamp(Vector2(-u.depth*.47,-u.width*.47),Vector2(u.depth*.47,u.width*.47))
-            var offset := basis*Vector3(local.x,0,local.y)
-            var ground: float=surface.height_at(pos+Vector2(offset.x,offset.z))-height
-            visual.figures.multimesh.set_instance_transform(i,Transform3D(Basis.IDENTITY,Vector3(local.x,ground,local.y)))
+            var point: Vector2
+            var heading := facing
+            var identity := i
+            if marching:
+                var index := floori(float(i)*u.march_positions.size()/count)
+                point=u.march_positions[index]
+                heading=u.march_facings[index]
+                identity=u.march_identities[index] if u.march_identities.size() == u.march_positions.size() else index
+                var next_index := matching_model(u, next, index, next_indices)
+                if next_index >= 0:
+                    point=point.lerp(next.march_positions[next_index],t)
+                    heading=lerp_angle(heading,next.march_facings[next_index],t)
+            else:
+                var local: Vector2=slots[i]
+                local+=Vector2(sin(i*13.7+u.info.id*2.1+time*.4),cos(i*8.3+u.info.id+time*.3))*disorder
+                local=local.clamp(Vector2(-u.depth*.47,-u.width*.47),Vector2(u.depth*.47,u.width*.47))
+                point=pos+local.rotated(facing)
+            if use_melee:
+                bases.append(point)
+                headings.append(heading)
+                identities.append(identity)
+                front = maxf(front, point.dot(contact))
+            else:
+                draw_figure(visual.figures, i, point, heading, pos, height, facing)
+        if use_melee:
+            var group: Array[MeleeFigures.Pose] = []
+            var cache: Dictionary = {}
+            var spacing := 1.20 if u.info.category == "cavalry" else .85
+            for i in range(count):
+                var identity := identities[i]
+                var across := bases[i].dot(tangent)
+                var flank_gap := absf(across - clampf(across, enemy_left, enemy_right))
+                var pose := melee.place(previous.get(identity), bases[i], headings[i], spacing, contact,
+                    enemy_front - front, front - bases[i].dot(contact) + flank_gap, time, identity + u.info.id * 257)
+                group.append(pose)
+                if fighting or pose.offset.length_squared() > .0001 or absf(angle_difference(headings[i], pose.heading)) > .01:
+                    cache[identity] = pose
+            visual["melee_poses"] = cache
+            melee_groups.append({"visual": visual, "poses": group, "position": pos, "height": height, "facing": facing})
+    melee.separate()
+    for group in melee_groups:
+        for i in range(group.poses.size()):
+            var pose: MeleeFigures.Pose = group.poses[i]
+            draw_figure(group.visual.figures, i, pose.position, pose.heading, group.position, group.height, group.facing)
     draw_outlines(span)
     update_ms=(Time.get_ticks_usec()-start)/1000.0
+
+func surviving_model_indices(u: Frame.UnitState, next: Frame.UnitState) -> Dictionary:
+    var indices: Dictionary = {}
+    if next != null and u.march_positions.size() != next.march_positions.size():
+        for i in range(next.march_identities.size()):
+            indices[next.march_identities[i]] = i
+    return indices
+
+func matching_model(u: Frame.UnitState, next: Frame.UnitState, index: int, indices: Dictionary) -> int:
+    if next == null: return -1
+    if next.march_positions.size() == u.march_positions.size(): return index
+    if index < u.march_identities.size(): return indices.get(u.march_identities[index], -1)
+    return -1
+
+func draw_figure(figures: MultiMeshInstance3D, slot: int, point: Vector2, heading: float,
+        pos: Vector2, height: float, facing: float) -> void:
+    var local := (point-pos).rotated(-facing)
+    var ground: float=surface.height_at(point)-height
+    figures.multimesh.set_instance_transform(slot,
+        Transform3D(World.facing_basis(heading-facing),Vector3(local.x,ground,local.y)))
+
+func display_march(visual: Dictionary,u: Frame.UnitState,next: Frame.UnitState,t: float,pos: Vector2,height: float,facing: float) -> void:
+    var next_indices := surviving_model_indices(u, next)
+    for slot in range(visual.visible_count):
+        var i := floori(float(slot)*u.march_positions.size()/visual.visible_count)
+        var point: Vector2=u.march_positions[i]
+        var heading: float=u.march_facings[i]
+        var next_index := matching_model(u, next, i, next_indices)
+        if next_index >= 0:
+            point=point.lerp(next.march_positions[next_index],t)
+            heading=lerp_angle(heading,next.march_facings[next_index],t)
+        draw_figure(visual.figures, slot, point, heading, pos, height, facing)
+
+func display_battery_crew(visual: Dictionary, u: Frame.UnitState, next: Frame.UnitState, t: float,
+        pos: Vector2, height: float, facing: float) -> void:
+    var next_slot := 0
+    for i in range(u.crew_positions.size()):
+        var point: Vector2 = u.crew_positions[i]
+        var heading: float = u.crew_facings[i]
+        if next != null:
+            # Crew identities remain sorted as casualties leave the list.
+            var identity: int = u.crew_identities[i]
+            while next_slot < next.crew_identities.size() and next.crew_identities[next_slot] < identity:
+                next_slot += 1
+            if next_slot < next.crew_identities.size() and next.crew_identities[next_slot] == identity:
+                point = point.lerp(next.crew_positions[next_slot], t)
+                heading = lerp_angle(heading, next.crew_facings[next_slot], t)
+        draw_figure(visual.crew, i, point, heading, pos, height, facing)
 
 func ground_position(uid: int) -> Variant:
     if current==null or not current.units.has(uid) or not current.units[uid].active or not poses.has(uid):return null
@@ -108,10 +342,22 @@ func ground_position(uid: int) -> Variant:
 
 func pick(point: Vector3) -> int:
     if current==null:return -1
+    var ground := World.horizontal(point)
     var keys := current.units.keys();keys.reverse()
     for uid in keys:
         var u: Frame.UnitState=current.units[uid]
-        if u.active and u.observed and poses.has(uid) and FlatWorld.contains(World.horizontal(point),poses[uid].position,poses[uid].facing,u.width,u.depth):return uid
+        if not u.active or not u.observed or not poses.has(uid):continue
+        for crew_position in u.crew_positions:
+            if ground.distance_squared_to(crew_position) < 2.25: return uid
+        if not u.march_positions.is_empty():
+            var next: Frame.UnitState=following.units.get(uid)
+            var count: int = u.march_positions.size() if u.crew_positions.is_empty() else u.guns
+            for i in range(count):
+                var soldier: Vector2=u.march_positions[i]
+                if next!=null and next.march_positions.size()==u.march_positions.size():
+                    soldier=soldier.lerp(next.march_positions[i],alpha)
+                if ground.distance_squared_to(soldier)<6.25:return uid
+        elif FlatWorld.contains(ground,poses[uid].position,poses[uid].facing,u.width,u.depth):return uid
     return -1
 
 func line(a: Vector2,b: Vector2,color: Color) -> void:
@@ -124,9 +370,14 @@ func line(a: Vector2,b: Vector2,color: Color) -> void:
 func draw_outlines(span: float) -> void:
     lines.clear_surfaces()
     if current==null or poses.is_empty() or active_count==0:return
-    lines.surface_begin(Mesh.PRIMITIVE_LINES)
+    var drawing:=false
     for u in current.units.values():
         if not u.active or not u.observed:continue
+        var next: Frame.UnitState=following.units.get(u.info.id)
+        if not u.march_footprint_clear or (next!=null and (next.march_target!=null or not next.march_footprint_clear)):continue
+        if not drawing:
+            lines.surface_begin(Mesh.PRIMITIVE_LINES)
+            drawing=true
         var pose: Dictionary=poses[u.info.id]
         var color: Color=Color("#ffe286") if selected==u.info.id else army_colors.get(u.info.army,Color.WHITE)
         color.a=1 if selected==u.info.id else .65
@@ -135,4 +386,4 @@ func draw_outlines(span: float) -> void:
         var forward := Vector2.from_angle(pose.facing)
         var tip: Vector2=pose.position+forward*(u.depth/2+8)
         line(pose.position,tip,color);line(tip,tip-forward.rotated(.65)*5,color);line(tip,tip-forward.rotated(-.65)*5,color)
-    lines.surface_end()
+    if drawing:lines.surface_end()

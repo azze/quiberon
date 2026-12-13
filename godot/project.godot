@@ -22,6 +22,7 @@ config/features=PackedStringArray("4.7", "C#", "GL Compatibility")
 
 [display]
 
+window/size/mode=3
 window/size/viewport_width=1280
 window/size/viewport_height=800
 window/size/window_width_override=1280

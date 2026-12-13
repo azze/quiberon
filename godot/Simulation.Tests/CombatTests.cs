@@ -56,7 +56,7 @@ public class CombatTests
     {
         var a=Unit();var f=Unit(1);var f2=Unit(2);var b=Unit(3,1,new(430,300),Math.PI);var b2=Unit(4,1,b.Position,Math.PI);var battle=Battle([a,f,f2,b,b2]);
         Assert.True(battle.Combat.CanFire(a,b));Assert.Equal(1/3.0,battle.Combat.FriendlyFireFactor(a,b),8);
-        Assert.InRange(battle.Combat.CalculateVolley(a,b).Shots,32,34);
+        Assert.Equal(40,battle.Combat.CalculateVolley(a,b).Shots);
     }
     [Fact] public void LooseScreensAllowMoreFireAndElevationCanClearFriendlyLines()
     {
@@ -72,6 +72,40 @@ public class CombatTests
         a.Formation=Formation.Column;Assert.True(battle.Combat.CalculateVolley(a,b).Shots<line.Shots/2);
         a.Formation=Formation.Line;b.Formation=Formation.Skirmish;Assert.Equal(line.Probability*.65,battle.Combat.CalculateVolley(a,b).Probability,10);
     }
+    [Fact]
+    public void LiveVolleyExposureAccountsForSurvivingRanksAndEmptyFiles()
+    {
+        double FireAt(string archetype, Func<MarchSoldierSnapshot, bool>? remove = null)
+        {
+            var battle = new ScenarioDefinition
+            {
+                CombatEnabled = true, FlexibleCustomMovement = true, BattalionCompanies = true,
+                Units = [new() { Id=0, Position=new(300,300), Formation=Formation.Line },
+                    new() { Id=1, Army=1, Archetype=archetype, Position=new(400,300), Facing=Math.PI }]
+            }.Create();
+            var shooter = battle.Unit(0)!;
+            var target = battle.Unit(1)!;
+            var march = battle.March(1)!;
+            if (remove != null)
+                foreach (var soldier in march.Snapshot().Where(remove))
+                {
+                    Assert.True(march.RemoveSoldier(soldier.Identity));
+                    target.Strength--;
+                }
+            Assert.True(battle.Combat.Fire(shooter, target));
+            Assert.Equal(120, shooter.LastVolleyShots);
+            return shooter.LastVolleyProbability;
+        }
+
+        double full = FireAt("infantry");
+        double oneRank = FireAt("infantry", s => s.Position.X > 400);
+        double halfFrontage = FireAt("infantry", s => s.Position.Y > 300);
+        double loose = FireAt("austrian_girardoni_jagers");
+        Assert.True(full > oneRank && oneRank > halfFrontage && full > loose);
+        Assert.True(halfFrontage > 0 && loose > 0);
+        Console.WriteLine($"100 m hit chances: full {full:P2}, one rank {oneRank:P2}, half frontage {halfFrontage:P2}, loose {loose:P2}");
+    }
+
     [Fact] public void MovementAndPoorCohesionReduceAccuracy()
     {
         var a=Unit();var b=Unit(1,1,new(400,300),Math.PI);var battle=Battle([a,b]);double ready=battle.Combat.CalculateVolley(a,b).Probability;
@@ -82,8 +116,47 @@ public class CombatTests
     [Fact] public void VolleyUsesControlledDrawsAndReloadCannotBeBypassed()
     {
         var a=Unit();var b=Unit(1,1,new(400,300),Math.PI);var battle=Battle([a,b],random:new TapeRandom(Enumerable.Repeat(0.0,10000)));
-        Assert.True(battle.Combat.Fire(a,b));Assert.Equal(130,b.Strength);Assert.Equal(12,a.ReloadLeft);Assert.True(b.Cohesion<100);Assert.Equal(85,b.Morale);
+        Assert.True(battle.Combat.Fire(a,b));Assert.Equal(108,b.Strength);Assert.Equal(12,a.ReloadLeft);Assert.True(b.Cohesion<100);Assert.Equal(85,b.Morale);
         Assert.False(battle.Combat.Fire(a,b));Assert.Equal(1,battle.Metrics.Volleys);
+    }
+    [Theory]
+    [InlineData("infantry",240,120,120)]
+    [InlineData("commonwealth_regulars",239,120,119)]
+    [InlineData("royal_grenadiers",200,100,100)]
+    [InlineData("prussian_grenadiers",200,100,100)]
+    [InlineData("russian_grenadiers",200,100,100)]
+    [InlineData("infantry",1,1,1)]
+    public void InfantryLineAlternatesRanksOnSuccessfulVolleys(string archetype,int strength,int front,int rear)
+    {
+        var a=Unit(archetype:archetype);a.Strength=strength;
+        var b=Unit(1,1,new(400,300),Math.PI);
+        var battle=new BattleSimulation([a,b],new(){CombatEnabled=true,SpecialistsEnabled=true},
+            random:new TapeRandom(Enumerable.Repeat(.999,1000)));
+        Assert.True(battle.Combat.Fire(a,b));
+        Assert.Equal(front,a.LastVolleyShots);
+        Assert.Equal(VolleyRank.Front,a.LastVolleyRank);
+        Assert.False(battle.Combat.Fire(a,b));
+        a.ReloadLeft=0;
+        Assert.True(battle.Combat.Fire(a,b));
+        Assert.Equal(rear,a.LastVolleyShots);
+        Assert.Equal(strength>1?VolleyRank.Rear:VolleyRank.Front,battle.Snapshot().Units[0].LastVolleyRank);
+        a.ReloadLeft=0;
+        Assert.True(battle.Combat.Fire(a,b));
+        Assert.Equal(VolleyRank.Front,a.LastVolleyRank);
+    }
+
+    [Fact]
+    public void AColumnVolleyDoesNotConsumeTheNextLineRank()
+    {
+        var a=Unit();var b=Unit(1,1,new(400,300),Math.PI);
+        var battle=Battle([a,b],random:new TapeRandom(Enumerable.Repeat(.999,1000)));
+        Assert.True(battle.Combat.Fire(a,b));
+        a.ReloadLeft=0;a.Formation=Formation.Column;
+        Assert.True(battle.Combat.Fire(a,b));
+        Assert.Equal(32,a.LastVolleyShots);
+        Assert.Null(a.LastVolleyRank);
+        a.Formation=Formation.Line;
+        Assert.Equal(VolleyRank.Rear,battle.Combat.CalculateVolley(a,b).Rank);
     }
     [Fact] public void ReloadAndFormationTransitionUseSimulationTicks()
     {

@@ -23,6 +23,7 @@ var dragging: bool=false
 var follow_id: int=-1
 var fitted: bool=true
 var ghost: Object
+var march_goal: Object
 var deployment: bool=false
 func _ready() -> void:
     terrain_view=Terrain.new();add_child(terrain_view)
@@ -91,15 +92,18 @@ func draw_overlays() -> void:
         overlay.draw_rect(Rect2(terrain.size.x*.68,20,terrain.size.x*.32-20,terrain.size.y-40),Color(1,.4,.3),false,width)
     var u: Object=units_view.current.units.get(units_view.selected)
     if u!=null and u.active:
-        var pose: Dictionary=units_view.unit_pose(u);var radius: float=maxf(u.weapon_range,u.info.weapon_range)
+        var pose: Dictionary=units_view.unit_pose(u);var radius: float=u.weapon_range if u.weapon_range>0 else u.info.weapon_range
         if radius>0:
             overlay.draw_arc(pose.position,radius,0,TAU,128,Color(.4,.8,1,.5),width,true)
             overlay.draw_arc(pose.position,radius,pose.facing-.65,pose.facing+.65,32,Color(.4,1,.65),2*width,true)
-    if ghost==null or not ghost.active or u==null:return
-    var front:=Vector2.from_angle(ghost.facing);var side:=front.rotated(PI/2);var points:=PackedVector2Array()
-    for signs in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:points.append(ghost.destination+front*signs.x*u.depth/2+side*signs.y*u.width/2)
-    var color:=Color(.2,.9,1) if ghost.valid else Color(1,.2,.2)
-    overlay.draw_colored_polygon(points,Color(color,.2));points.append(points[0]);overlay.draw_polyline(points,color,2*width,true)
-    var tip: Vector2=ghost.destination+front*(u.depth/2+12)
-    overlay.draw_line(ghost.destination,tip,color,2*width,true)
+    var preview: Object=ghost if ghost!=null and ghost.active else march_goal
+    if preview==null or not preview.active or u==null:return
+    var front:=Vector2.from_angle(preview.facing);var side:=front.rotated(PI/2);var points:=PackedVector2Array()
+    for signs in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:points.append(preview.destination+front*signs.x*u.depth/2+side*signs.y*u.width/2)
+    var color:=Color(.2,.9,1) if preview.valid else Color(1,.2,.2)
+    if not preview.committed:overlay.draw_colored_polygon(points,Color(color,.2))
+    points.append(points[0]);overlay.draw_polyline(points,color,2*width,true)
+    for slot in preview.slots:overlay.draw_circle(slot,minf(width,.5),color)
+    var tip: Vector2=preview.destination+front*(u.depth/2+12)
+    overlay.draw_line(preview.destination,tip,color,2*width,true)
     overlay.draw_line(tip,tip-front*5+side*4,color,2*width,true);overlay.draw_line(tip,tip-front*5-side*4,color,2*width,true)

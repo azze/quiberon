@@ -39,6 +39,17 @@ Prepared recordings are reused; choose a fresh `--output-dir` to generate new in
 
 ## Regression and camera checks
 
+Uniform coat colours and facings are keyed by faction in
+[`unit_visuals.json`](resources/unit_visuals.json). The same palettes reach
+infantry, riders, artillery crews and campaign roster figures. Army colours
+identify battlefield allegiance on markers and selection outlines, so a
+mixed-faction coalition keeps a shared side colour. Generic units and older
+recordings without faction metadata use their archetype's base coat.
+
+French Royal, Prussian and Russian grenadiers use a tall, dark bearskin with
+a rounded crown. The headwear is part of the shared figure mesh and uses the
+same regiment-level MultiMesh as the rest of the model.
+
 The initial 3D full suite passed **568 pytest tests** (61.40 s). After the physical-dolly camera follow-up, the targeted pytest bridges and exporter tests pass; native checks now cover **58 camera** and **74 3D viewer** assertions, including physical approach/retreat, smooth motion, fixed FOV and dollying from overhead. The initial **60 preserved playback/2D** checks also passed. The two new pytest bridges invoke the installed Godot, fail on script errors as well as exit status, and skip if Godot is absent. Existing exporter tests retain deterministic recording/RNG/outcome comparisons.
 
 Coverage includes coordinate/yaw/absolute-projectile-height conversion, shortest-angle interpolation, terrain/forest agreement with the analytic DTO, clockwise terrain triangle winding, grounding, all visual unit categories, casualty slots, formations, dead/disappearing units, projectile transitions, selection via actual viewport input, inspection, seeking/effect resets, invalid files and cache limits. Camera tests cover heading-relative pan, terrain grab at multiple sensitivities, orbit around focus, ray/zoom anchoring across 30°/55°/87° and both projections, hills/field edges/sky fallback, perspective fit/scale, bounds, pitch, overhead restoration, focus/follow/manual cancellation, zoom during follow, resize, UI blocking, and consistency at 20/144 FPS. Native viewer checks exercise paused navigation and 1×/2×/4× replay.
@@ -51,9 +62,28 @@ godot --headless --path godot --script tests/test_playback.gd
 godot --headless --editor --path godot --import --quit
 ```
 
+## Falling soldiers
+
+At soldier-detail zoom, infantry, mounted figures and gun crews tip onto their
+side over 0.65 seconds when lost. They remain on the ground until three seconds
+of battle time have elapsed. Pausing freezes the animation. Live battles use
+the missing soldier's identity and last position. Older recordings use the
+representative figure that disappeared. Withdrawals produce no falls.
+Each regiment reuses a batch of up to 128 simultaneous casualty figures.
+
+## Live melee figures
+
+For live infantry fighting another individually modelled infantry unit, the
+viewer draws the simulation's soldier positions and headings directly. It
+interpolates survivors by identity as gaps open, reserves step forward and
+fighters dress ranks after contact. See [infantry melee](COMBAT.md).
+
+Other eligible engagements use presentation offsets near the engaged frontage.
+The viewer keeps these poses by identity and eases them back after combat.
+
 ## Simplifications and next steps
 
-- Models are rigid low-poly placeholders. No walking, recoil or individual-soldier simulation; gun/horse crews are decorative. Archetype colours are readable profiles, not historical uniform research.
+- Models are rigid low-poly placeholders. Movement and melee move the models on the ground without animating their limbs. Gun and horse crews are decorative. Archetype colours are chosen for readability.
 - A sampled mesh approximates analytic elevation. Mesh, tree/regiment grounding and picking agree with each other, but very narrow terrain can require a finer configured spacing. Projectile positions remain recorded absolute elevations, so sampling error can cause slight visual ground penetration.
 - The bundled completed example uses 0.5 s snapshots. Short flights/bounces can alias; export at the default 0.1 s interval for inspection. No interpolation can recover unrecorded physics substeps.
 - Foliage fade is a bounded local/zoom approximation, with normal transparent sorting limitations. Flags provide visibility through trees. There is no full occlusion or fog-of-war system.

@@ -1,6 +1,7 @@
 extends Control
 ## Readable markers drawn above trees, independent of 3D geometry occlusion.
 const World = preload("res://scripts/three_d/world_3d.gd")
+const StatusIcons = preload("res://scripts/unit_status_icons.gd")
 var renderer: Object
 var camera: Camera3D
 var regions: Dictionary={}
@@ -25,12 +26,14 @@ func _draw() -> void:
         draw_rect(Rect2(point+Vector2(-18,2),Vector2(36*bar,3)),Color(.4,.85,.4) if u.morale_simulated else Color(.95,.8,.45))
         draw_rect(Rect2(point+Vector2(-18,6),Vector2(36*u.cohesion/100,2)),Color(.5,.76,.95))
         if u.morale_simulated:draw_rect(Rect2(point+Vector2(-18,9),Vector2(36*float(u.strength)/maxi(1,u.info.maximum),1)),Color(.95,.8,.45))
-        if u.state=="routing":draw_string(font,point+Vector2(25,-2),"ROUT",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#f4a0df"))
-        elif u.state=="rallying":draw_string(font,point+Vector2(25,-2),"RALLY",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#7de6ae"))
-        elif u.state in ["shaken","wavering"]:draw_string(font,point+Vector2(25,-2),"WAV" if u.state=="wavering" else "SHK",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#ffbf6f"))
-        if u.cavalry_simulated and u.info.category=="cavalry" and u.charge_state in ["charging","pursuit","recoil","reforming"]:
-            draw_string(font,point+Vector2(-20,-24),u.charge_state.to_upper(),HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#ffe286"))
-        if u.combat_state=="melee":draw_string(font,point+Vector2(25,-2),"MELEE",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#ffb174"))
+        StatusIcons.draw(self,font,point-Vector2(0,30),u.status_flags)
+        if not u.combat_enabled:
+            if u.state=="routing":draw_string(font,point+Vector2(25,-2),"ROUT",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#f4a0df"))
+            elif u.state=="rallying":draw_string(font,point+Vector2(25,-2),"RALLY",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#7de6ae"))
+            elif u.state in ["shaken","wavering"]:draw_string(font,point+Vector2(25,-2),"WAV" if u.state=="wavering" else "SHK",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#ffbf6f"))
+            if u.cavalry_simulated and u.info.category=="cavalry" and u.charge_state in ["charging","pursuit","recoil","reforming"]:
+                draw_string(font,point+Vector2(-20,-24),u.charge_state.to_upper(),HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#ffe286"))
+            if u.combat_state=="melee":draw_string(font,point+Vector2(25,-2),"MELEE",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#ffb174"))
     for shot in renderer.current.shots.values():
         var ball:=World.projectile(shot,renderer.following.shots.get(shot.id),renderer.alpha)
         if not camera.is_position_behind(ball):draw_circle(camera.unproject_position(ball),2,Color("#ffd884"))

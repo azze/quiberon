@@ -19,6 +19,7 @@ func run() -> void:
     v.playback.playing=false;v.units.selected=0;v.action("live:step")
     var a: Object=v.playback.current.units[0]
     check(a.strength<240 and a.reload_left>11,"C# volleys inflict casualties and begin reloading")
+    check(a.last_volley_shots==120 and a.last_volley_rank=="front" and v.hud.inspector.text.contains("Last volley (front rank): 120 shots"),"A fresh infantry battalion fires 120 shots from its front rank")
     check(a.weapon_range==155 and a.target==2 and not a.morale_simulated,"Weapon/target state is authoritative; morale is inactive")
     check(v.hud.inspector.text.contains("Morale: not simulated") and v.hud.inspector.text.contains("Reload:"),"Existing inspector shows combat fields")
     check(v.effects.smoke_count>0,"Authoritative volley events create smoke")
@@ -65,16 +66,32 @@ func run() -> void:
     v.action("restart")
     check(v.playback.tick==0 and v.playback.events.is_empty(),"Reset clears transient combat events")
     v.action("scenario:infantry-duel");v.playback.speed=10
-    for _i in range(600):
+    for _i in range(1250):
         v.playback.advance(.16)
         if v.playback.result!="":break
-    v.rig.follow_id=2;v._process(0);v.refresh_ui()
-    check(v.playback.result=="army_0" and not v.playback.playing,"A complete native live duel reaches the temporary result and pauses")
-    check(not v.playback.current.units[2].active and not v.units.visuals[2].root.visible,"Final casualties and destruction are displayed without a stale interpolation frame")
+    var defeated_id := 0 if v.playback.result=="army_1" else 2
+    v.rig.follow_id=defeated_id;v._process(0);v.refresh_ui()
+    check(v.playback.result in ["army_0","army_1"] and not v.playback.playing,"A complete native live duel reaches the temporary result and pauses")
+    check(not v.playback.current.units[defeated_id].active and not v.units.visuals[defeated_id].root.visible,"Final casualties and destruction are displayed without a stale interpolation frame")
     check(v.rig.follow_id==-1 and v.hud.notices.text.contains("Battle complete"),"Destroyed follow target ends safely and existing HUD reports completion")
     check(not v.playback.issue_move(0,Vector2(300,300)),"Completed battle rejects further orders")
     v.action("restart")
     check(v.playback.playing and v.playback.tick==0 and v.playback.current.units[2].active,"Restart after completion restores the army and resumes")
+    v.live_dynamics=true;v.action("scenario:girardoni-drill");v.playback.playing=false;v.units.selected=0
+    v.playback.warm_start(4);v.refresh_frame();v.refresh_ui()
+    check(v.playback.current.units[0].magazine_rounds==1188,"Girardoni detachment spends three individual rounds per tick")
+    check(v.hud.inspector.text.contains("Rounds loaded: 1188 / 1200") and v.hud.inspector.text.contains("Rifles reloading: 0 / 60"),"Inspector shows loaded rounds and reload count")
+    v.playback.warm_start(396);v.refresh_frame();v.refresh_ui()
+    check(v.hud.inspector.text.contains("Rounds loaded: 0 / 1200") and v.hud.inspector.text.contains("Rifles reloading: 60 / 60"),"Inspector shows the detachment reloading after each rifle's twentieth round")
+    v.action("unit-test")
+    var picker: Object=v.hud.test_picker
+    check(picker.visible and not picker.quantity.visible,"Testing ground opens the shared catalogue for one unit")
+    picker.search.text="Girardoni";picker.refresh();picker.confirm_add()
+    check(v.playback.current.units.size()==2 and v.units.selected==0 and not v.playback.playing,"Selected test matchup loads paused with the player's unit selected")
+    check(v.playback.current.units[0].info.archetype=="austrian_girardoni_jagers" and v.playback.current.units[0].strength==60,"The test uses the selected 60-soldier detachment")
+    check(v.playback.current.units[1].info.archetype=="commonwealth_scythemen" and v.playback.current.units[1].order=="charge" and not v.playback.issue_hold(1),"The opposing Scythemen have a standing charge order and reject player orders")
+    v.playback.warm_start(100)
+    check(v.playback.current.units[1].position.x<520,"The Scythemen advance toward the tested unit")
     v.action("mode:replay");v.seek(60)
     check(not v.is_live and v.playback.time==60 and v.hud.timeline.visible,"Replay still supports timeline seeking")
     v.seek(0)

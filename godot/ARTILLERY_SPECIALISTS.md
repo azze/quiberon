@@ -1,13 +1,43 @@
 # Milestone 4 audit and implementation contract
 
+## Live battery models and round shot
+
+Campaign and Custom Battle show one carriage or launcher per operational gun
+and one model per surviving crew member at tactical zoom. Each gun team
+takes its own terrain route to its assigned battery slot. Teams can pass
+different sides of an obstacle and assemble in line at the destination.
+Crews follow their assigned guns and close up on narrow ground. After losing a gun, its surviving crew
+redistributes among the others. Hanover rocket crews use mounted models.
+
+Round shot checks the same crew positions and simplified carriage volumes.
+A crew hit removes the individual and reduces battery strength. A direct
+equipment hit disables one gun for the battle without claiming a crew casualty.
+A battery can still move with its surviving crew after losing its last gun.
+Campaign saves carry crew casualties forward through the roster's strength.
+Gun disablement is a battle-only effect.
+
 Source of truth: `simulation/projectiles.py`, `archetypes.py`, `combat.py`,
 `morale.py`, `movement.py`, `terrain.py`, `cavalry.py`, `regiment.py`.
 Python simulation code remains unchanged. Source checkpoint is
 `/tmp/rtt-before-milestone4.tar.gz`; this checkout has no writable Git history.
 
+## Ammunition controls
+
+Select a friendly cannon battery during a battle. **F10** selects round shot,
+**F11** selects canister, and **F9** restores automatic ammunition. The order
+bar also has buttons for all three settings. The choice applies to subsequent
+salvos and does not restart the reload timer or change Hold Fire. Canister
+can fire at targets up to 95 m away unless the archetype specifies a different
+range. The selected unit's range ring follows the active selection.
+
+Automatic mode retains the battery's existing policy. The Commonwealth
+Field Artillery and Russian Licorne switch to canister at close range. The
+Licorne fires explosive shells at longer range in Automatic and can fire solid
+round shot when manually selected. Hanover's rocket battery uses rockets.
+
 ## Audited rules
 
-Round shot only: no ammunition inventories, canister, or calibre system exists.
+The original Python audit covered round shot and had no ammunition inventories.
 100 m/s muzzle velocity; elevation solves gravity flight to scattered ground aim.
 45 m horizontal scatter per axis, limited to half target distance, doubled by
 full forest cover. Independent ±3 m/s vertical error. Muzzle elevation +1.2 m;
@@ -21,10 +51,19 @@ hits are swept and ordered by entry then ID; shots above ground+3 m miss troops.
 Each regiment can be hit once per projectile lifetime (the Python hit-ID rule).
 Damage is integer uniform(5,13) × energy, ×.75 against skirmish formation; shock
 5×energy. Energy retains .75 after each regiment, including friendly hits.
-Forest drag below 12 m canopy is exp(-density×distance×.008). Ground response
-uses analytic normal, .78 horizontal damping / 1.26 reflected normal component,
-energy×.72; terminate at 5 bounces or energy≤.15. No arbitrary enfilade multiplier:
-formation orientation determines swept intersection, not per-rank damage.
+Shots below 12 m over the local ground lose energy through woodland using
+`exp(−density × distance × .035)`. Damage and morale shock use the energy at
+the moment of impact. A swept hit on a standing tree trunk stops the shot.
+The trunk grid aligns with the live 3D trees. Trunks and undergrowth affect
+round shot and canister, and high shots can clear the canopy.
+Ground response uses the analytic normal, .78 horizontal damping,
+1.26 reflected normal component, and .72 energy retention. Round shot is
+removed on its second bounce or when its energy reaches .15.
+Formation orientation determines swept intersection.
+
+In three matched Forest Road runs (seeds 17, 31 and 1796), the Commonwealth
+field battery went from 751 credited casualties in 35 salvos to 421 in 31.
+Trees stopped five projectiles. All three defences still held the exit.
 
 Field battery: 48 crew, six guns, range440, reload19, speed1.8, limber3/setup8 s.
 Horse battery: 40 crew, four guns, range360, reload17, speed 3.8, limber1/setup3 s,
@@ -135,6 +174,8 @@ flight, hill impact, forest drag, overflight misses and repeated ricochets. Nine
 specialist probes compare current Python trait, visibility and terrain calculations.
 Python tests regenerate these observations to guard against stale oracle data.
 Ordinary Python still uses MT19937; equal game seeds alone do not guarantee parity.
+The frozen physics and battle comparisons use the historical five-bounce and
+woodland-drag rules. Live and headless battles use the current rules above.
 
 Current Python has no per-rank penetration/enfilade damage, hit re-entry damage,
 calibre/ammunition system or timed rifle aiming. The port deliberately does not
@@ -167,3 +208,51 @@ load are clean. Eight matched stress workloads agree with Python final states
 and draws across all repeats. Full headless/GPU measurements, allocation costs
 and the measured +6.2% frozen-M3 guard are in [MIGRATION.md](../MIGRATION.md)
 and [PERFORMANCE.md](../PERFORMANCE.md).
+
+## Hanover Mounted Rocket Battery
+
+The Hanover battery is a 24-person artillery unit with three launchers and a
+base movement speed of 4.4 m/s, compared with 3.8 m/s for French Horse Artillery.
+Find it under **Artillery** in Custom Battle or load the **Hanover Mounted Rocket Battery** live test scenario. It uses standard limbering,
+deployment, targeting, and reload orders with a 25-second base reload and
+650 m nominal range. Its 0.24 weapon accuracy gives roughly 4.2 times baseline
+artillery scatter before the distance cap and commander modifiers.
+
+Each rocket bursts on contact with a regiment, terrain, water, tree, or building.
+The blast deals up to four casualties and applies a raw morale shock of up to
+13 through the standard damage system. Both effects fall off over 33 m,
+measured from the blast to the nearest point of each formation's footprint.
+Allies can also be affected. Rockets have no ricochet. Their corkscrew trail
+and expanding burst ring render from authoritative projectile and event data.
+
+## Russian Licorne Battery
+
+The Licorne represents a light Russian field gun-howitzer. The historical
+family used short, lighter barrels and could fire shells, canister, and solid
+shot. [Museum of Artillery catalogue](https://ar.culture.ru/en/subject/12-funtovyy-edinorog-1757-g)
+
+| Game stat | Russian Licorne | Standard Field Artillery |
+| --- | ---: | ---: |
+| Guns / starting crew | 4 / 32 | 6 / 48 |
+| Base movement | 2.15 m/s | 1.8 m/s |
+| Limber / deploy | 2.5 / 7 s | 3 / 8 s |
+| Nominal range | 400 m | 440 m |
+| Base reload | 18 s | 19 s |
+
+The Licorne automatically fires canister within 95 m and explosive shells
+farther out. The shell's higher arc can clear ridges and troops, but it takes
+longer to arrive than standard round shot. The Licorne gives up ricochet and
+penetration, so it is less useful for firing down a long line or into deep
+columns. The AI checks for allies along the nominal arc and near the aiming
+point. Scatter can still cause friendly fire.
+
+Each shell bursts on first contact. The compact blast has an 18 m radius, a
+maximum of eight casualties per regiment, and five base morale shock. Damage
+and shock fall off to the edge of the radius, measured against each formation's
+footprint. Woodland reduces both effects by up to 45% depending on density.
+The game uses impact bursts as an abstraction for historical fused shells and
+compresses firing distances to fit its battlefields.
+
+Choose **Russian Licorne Battery** under Artillery in Custom Battle, or load
+**Russian Licorne — Shells over a Ridge** in Live Mode. The built-in ridge
+scenario starts a Licorne behind terrain that blocks ordinary round shot.

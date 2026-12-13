@@ -24,27 +24,46 @@ func display(a: Object,b: Object,alpha: float,time: float,events: Array) -> void
     ball_count=0;smoke_count=0
     if a.shots.size()>balls.multimesh.instance_count:balls.multimesh.instance_count=a.shots.size()
     for p in a.shots.values():
-        balls.multimesh.set_instance_transform(ball_count,Transform3D(Basis.IDENTITY,World.projectile(p,b.shots.get(p.id),alpha)))
-        balls.multimesh.set_instance_color(ball_count,Color("#e4b85f").srgb_to_linear());ball_count+=1
+        var at := World.projectile(p,b.shots.get(p.id),alpha)
+        var basis := Basis.IDENTITY
+        var color := Color("#ffb87a") if p.type=="shell" else Color("#e4b85f")
+        if p.type=="rocket" and p.velocity.length_squared()>0:
+            var heading := Vector3(p.velocity.x,0,p.velocity.y).normalized()
+            var side := Vector3(-heading.z,0,heading.x)
+            basis=Basis.looking_at(heading)*Basis.from_scale(Vector3(.85,.85,4))
+            color=Color("#ff8840")
+            for i in range(1,11):
+                if smoke_count>=smoke.multimesh.instance_count/2:break
+                var phase := time*23-i*.75
+                var trail := at-heading*i*1.35+(side*cos(phase)+Vector3.UP*sin(phase))*.65
+                var fade := 1-i/11.0
+                smoke.multimesh.set_instance_transform(smoke_count,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*(.2+i*.05)),trail))
+                smoke.multimesh.set_instance_color(smoke_count,Color(.9,.68,.39,fade*.55).srgb_to_linear())
+                smoke_count+=1
+        balls.multimesh.set_instance_transform(ball_count,Transform3D(basis,at))
+        balls.multimesh.set_instance_color(ball_count,color.srgb_to_linear());ball_count+=1
     balls.multimesh.visible_instance_count=ball_count
     halo_mesh.clear_surfaces();var rings: Array=[]
     for event in events:
         var age: float=time-event.time
         if not event.has_position or age<0 or age>event.duration:continue
         var fade := 1-age/maxf(.01,event.duration)
-        if event.kind in ["volley","artillery_fire","impact","charge_impact","projectile_bounce","projectile_hit","friendly_fire"]:
+        if event.kind in ["air_rifle_volley","volley","artillery_fire","impact","charge_impact","projectile_bounce","projectile_hit","rocket_burst","shell_burst","projectile_building","projectile_tree","friendly_fire"]:
             var count := 7 if event.kind in ["volley","artillery_fire"] else 1
+            var air_rifle: bool=event.kind=="air_rifle_volley"
+            if air_rifle:count=3
             for i in range(count):
                 if smoke_count>=smoke.multimesh.instance_count:break
                 var pos: Vector2=event.position+Vector2.from_angle(event.facing+PI/2)*(float(i)/maxi(1,count-1)-.5)*event.width
                 pos+=Vector2.from_angle(event.facing)*age*2
                 var at := World.ground(pos,surface.height_at(pos)+1.3+age*.8)
-                var radius := 1.2+age*1.5
+                var radius := .45+age if air_rifle else 1.2+age*1.5
                 smoke.multimesh.set_instance_transform(smoke_count,Transform3D(Basis.IDENTITY.scaled(Vector3.ONE*radius),at))
                 var color := Color(.85,.85,.77,fade*.35)
-                if age<.12:color=Color(1,.79,.32,.8)
+                if air_rifle:color.a*=.65
+                elif age<.12:color=Color(1,.79,.32,.8)
                 smoke.multimesh.set_instance_color(smoke_count,color.srgb_to_linear());smoke_count+=1
-        if event.kind in ["charge_start","charge_impact","rout","rally","impact","melee_enter","destroyed","charge_repulsed","breakthrough","pursuit_start","projectile_bounce","projectile_hit","friendly_fire"]:rings.append({"event":event,"age":age,"fade":fade})
+        if event.kind in ["charge_start","charge_impact","rout","rally","impact","melee_enter","destroyed","charge_repulsed","breakthrough","pursuit_start","projectile_bounce","projectile_hit","rocket_burst","shell_burst","friendly_fire"]:rings.append({"event":event,"age":age,"fade":fade})
     smoke.multimesh.visible_instance_count=smoke_count
     if not rings.is_empty():
         halo_mesh.surface_begin(Mesh.PRIMITIVE_LINES)
@@ -52,9 +71,11 @@ func display(a: Object,b: Object,alpha: float,time: float,events: Array) -> void
             var color := Color(1,.73,.3,item.fade)
             if item.event.kind=="rout":color=Color(.95,.35,.8,item.fade)
             if item.event.kind=="rally":color=Color(.3,1,.6,item.fade)
+            var radius: float=6+item.age*(22 if item.event.kind=="rocket_burst" else 8)
+            if item.event.kind=="shell_burst":radius=3+item.age*12
             for i in range(32):
                 for j in [i,i+1]:
-                    var p: Vector2=item.event.position+Vector2.from_angle(j*TAU/32)*(6+item.age*8)
+                    var p: Vector2=item.event.position+Vector2.from_angle(j*TAU/32)*radius
                     halo_mesh.surface_set_color(color.srgb_to_linear());halo_mesh.surface_add_vertex(World.ground(p,surface.height_at(p)+.4))
         halo_mesh.surface_end()
 

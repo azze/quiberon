@@ -11,7 +11,9 @@ static func position_between(current: Object, next: Object, alpha: float) -> Vec
     return current.position.lerp(next.position, alpha) if next != null else current.position
 
 static func facing_between(current: Object, next: Object, alpha: float) -> float:
-    return lerp_angle(current.facing, next.facing, alpha) if next != null else current.facing
+    if next == null or (current.movement_state == "about turn" and next.movement_state != "about turn" and alpha < 1.0):
+        return current.facing
+    return lerp_angle(current.facing, next.facing, alpha)
 
 static func footprint(center: Vector2, facing: float, width: float, depth: float) -> PackedVector2Array:
     var forward := Vector2.from_angle(facing) * depth / 2.0

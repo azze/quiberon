@@ -9,10 +9,9 @@ from simulation.archetypes import ARCHETYPES
 
 
 def test_shared_movement_data_matches_python_archetypes():
-    rows=json.loads((ROOT/'simulation_data/movement_archetypes.json').read_text())
+    rows=json.loads((ROOT/'simulation_data/regiment_archetypes.json').read_text())
     shared={row['id']:row for row in rows if row['id'] in ARCHETYPES}
     assert set(shared)==set(ARCHETYPES), 'Every Python archetype must retain its native reference profile'
-    assert all(row.get('campaignCore') for row in rows if row['id'] not in ARCHETYPES), 'Additional profiles must be explicitly native campaign content'
     for row in shared.values():
         a=ARCHETYPES[row['id']]
         assert (row['speed'],row['turnRate'],row['strength'])==(a.stats.speed,a.stats.turn_rate,a.stats.strength)

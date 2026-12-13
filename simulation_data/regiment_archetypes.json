@@ -52,7 +52,7 @@
     "faction": "Generic",
     "symbol": "C",
     "category": "cavalry",
-    "strength": 100,
+    "strength": 96,
     "speed": 7.5,
     "turnRate": 1.1,
     "formations": [
@@ -139,11 +139,10 @@
     "faction": "Haudenosaunee Confederacy",
     "symbol": "W",
     "category": "infantry",
-    "strength": 140,
+    "strength": 60,
     "speed": 3.6,
     "turnRate": 0.95,
     "formations": [
-      "column",
       "skirmish"
     ],
     "defaultFormation": "skirmish",
@@ -177,6 +176,7 @@
     "forestMeleeShock": 2.0,
     "projectilePower": 1.0,
     "trait": "woodland",
+    "looseVolleyParticipation": 0.4,
     "ability": "Forest cover boosts aim and ambush melee; +20% base melee damage/shock. S: skirmish.",
     "role": "skirmisher",
     "campaignCore": true,
@@ -246,7 +246,7 @@
     "faction": "Bourbon France",
     "symbol": "G",
     "category": "infantry",
-    "strength": 180,
+    "strength": 200,
     "speed": 2.5,
     "turnRate": 0.6,
     "formations": [
@@ -285,7 +285,10 @@
       "reloadSeconds": 12,
       "accuracy": 1.0
     },
-    "role": "anchor"
+    "role": "anchor",
+    "tags": [
+      "grenadier"
+    ]
   },
   {
     "id": "commonwealth_uhlans",
@@ -339,12 +342,10 @@
     "faction": "Revolutionary Britain",
     "symbol": "R",
     "category": "infantry",
-    "strength": 140,
+    "strength": 60,
     "speed": 3.0,
     "turnRate": 0.8,
     "formations": [
-      "line",
-      "column",
       "skirmish"
     ],
     "defaultFormation": "skirmish",
@@ -380,6 +381,7 @@
       "accuracy": 1.65
     },
     "role": "rifles",
+    "looseVolleyParticipation": 0.5,
     "campaignCore": true,
     "campaignName": "Experimental Rifle Corps",
     "tags": [
@@ -795,6 +797,7 @@
     "campaignCore": true,
     "campaignName": "Prussian Grenadiers",
     "tags": [
+      "grenadier",
       "elite",
       "assault"
     ]
@@ -907,7 +910,7 @@
     "faction": "Russia",
     "symbol": "G",
     "category": "infantry",
-    "strength": 220,
+    "strength": 200,
     "speed": 2.65,
     "turnRate": 0.53,
     "formations": [
@@ -950,6 +953,7 @@
     "campaignCore": true,
     "campaignName": "Russian Grenadiers",
     "tags": [
+      "grenadier",
       "elite",
       "assault"
     ],
@@ -1003,5 +1007,86 @@
       "pursuit"
     ],
     "impact": 0.72
+  },
+  {
+    "id": "hanover_rocket_artillery",
+    "name": "Hanover Mounted Rocket Battery",
+    "faction": "Hanover",
+    "symbol": "R",
+    "category": "artillery",
+    "strength": 24,
+    "speed": 4.4,
+    "turnRate": 0.8,
+    "formations": [
+      "line"
+    ],
+    "defaultFormation": "line",
+    "initialMorale": 80,
+    "limberSeconds": 1,
+    "setupSeconds": 3,
+    "guns": 5,
+    "weapon": {
+      "id": "rocket",
+      "range": 650,
+      "reloadSeconds": 25,
+      "accuracy": 0.24
+    },
+    "role": "artillery",
+    "ability": "Mounted rocket crews. Long range and wide scatter. Rocket bursts scatter nearby formations with high morale shock."
+  },
+  {
+    "id": "russian_licorne",
+    "name": "Russian Licorne Battery",
+    "faction": "Russia",
+    "symbol": "A",
+    "category": "artillery",
+    "strength": 32,
+    "speed": 2.15,
+    "turnRate": 0.45,
+    "formations": ["line"],
+    "defaultFormation": "line",
+    "limberSeconds": 2.5,
+    "setupSeconds": 7,
+    "guns": 4,
+    "weapon": {
+      "id": "shell",
+      "range": 400,
+      "reloadSeconds": 18,
+      "accuracy": 1.15
+    },
+    "projectilePower": 0.85,
+    "canisterRange": 95,
+    "role": "artillery",
+    "ability": "Light field gun-howitzer. Arcing explosive shells against grouped troops, canister within 95 m. Shorter reach and no ricochet fire compared with standard field artillery."
+  },
+  {
+    "id": "austrian_girardoni_jagers",
+    "name": "Austrian Girardoni Jägers",
+    "faction": "Austria",
+    "symbol": "J",
+    "category": "infantry",
+    "strength": 60,
+    "speed": 3.5,
+    "turnRate": 0.9,
+    "formations": [
+      "skirmish"
+    ],
+    "defaultFormation": "skirmish",
+    "initialMorale": 84,
+    "melee": 0.7,
+    "forestSlow": 0.82,
+    "forestLoss": 0.8,
+    "concealment": 1.15,
+    "weapon": {
+      "id": "girardoni",
+      "range": 115,
+      "reloadSeconds": 40,
+      "accuracy": 1.65,
+      "magazineCapacity": 20,
+      "cycleSeconds": 2,
+      "volleyFraction": 0.28
+    },
+    "role": "skirmisher",
+    "ability": "Girardoni repeating air rifles: quick, accurate shots within 115 m. A long reload follows every 20 shots. Poor in melee."
   }
 ]

@@ -19,7 +19,7 @@ static func point_between(a: Object, b: Object, alpha: float) -> Vector2:
     return a.position.lerp(b.position, alpha) if b != null else a.position
 
 static func angle_between(a: Object, b: Object, alpha: float) -> float:
-    return lerp_angle(a.facing, b.facing, alpha) if b != null else a.facing
+    return WorldCoordinates.facing_between(a, b, alpha)
 
 static func projectile(a: Object, b: Object, alpha: float) -> Vector3:
     var t := alpha if b != null and b.bounces == a.bounces else 0.0

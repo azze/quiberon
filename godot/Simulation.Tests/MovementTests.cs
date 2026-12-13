@@ -30,6 +30,35 @@ public class MovementTests
         var u=Unit();MovementSystem.TurnTo(u,-Math.PI/2);
         Assert.Equal(-.65*.65*.1,u.Facing,10);Assert.InRange(u.Cohesion,99,100);Assert.True(u.Cohesion<100);
     }
+    [Theory]
+    [InlineData(110,false)]
+    [InlineData(150,true)]
+    [InlineData(180,true)]
+    public void MovementSelectsTheFasterTurn(int degrees,bool aboutTurn)
+    {
+        var unit=Unit();
+        var battle=new BattleSimulation([unit]);
+        var heading=degrees*Math.PI/180;
+        var goal=unit.Position+Vec2.Direction(heading)*65;
+        battle.Issue(new(unit.Id,new(OrderKind.Move,goal)));
+        battle.Step();
+
+        Assert.Equal(aboutTurn,unit.AboutTurnTicks>0);
+        var wheelTime=Math.Ceiling(Math.Abs(heading)/(unit.Archetype.TurnRate*Formations.Get(unit.Formation).Turn*Rules.Dt));
+        if(aboutTurn)
+        {
+            Assert.Equal(new Vec2(300,300),unit.Position);
+            int ticks=1;
+            while(unit.AboutTurnTicks>0 || Math.Abs(Vec2.AngleDelta(unit.Facing,heading))>.01)
+            {
+                battle.Step();
+                Assert.True(++ticks<wheelTime);
+            }
+        }
+        Steps(battle,400);
+        Assert.True((unit.Position-goal).Length<1);
+        Assert.Equal(OrderKind.Move,unit.Order.Kind);
+    }
     [Fact] public void FormationChangeTakesTimeAndStopsMovement()
     {
         var u=Unit();var battle=new BattleSimulation([u]);battle.Issue(new(0,new(OrderKind.Move,new(700,300)),Formation.Column));battle.Step();
@@ -136,7 +165,7 @@ public class MovementTests
         string folder=Path.Combine(AppContext.BaseDirectory,"fixtures");var definition=ScenarioDefinition.Load(Path.Combine(folder,name+".json"));
         string Run()
         {
-            var battle=definition.Create();var frames=new List<BattleSnapshot>();var ticks=definition.SampleTicks.ToHashSet();ticks.Add((int)Math.Round(definition.Duration*10));
+            var battle=definition.CreatePythonReference();var frames=new List<BattleSnapshot>();var ticks=definition.SampleTicks.ToHashSet();ticks.Add((int)Math.Round(definition.Duration*10));
             for(;;){if(ticks.Contains(battle.Tick))frames.Add(battle.Snapshot());if(battle.Time>=definition.Duration)break;definition.IssueScheduled(battle);battle.Step();}
             return JsonSerializer.Serialize(new{name=definition.Name,snapshots=frames},ScenarioJson.Options);
         }

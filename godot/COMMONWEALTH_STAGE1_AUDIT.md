@@ -8,8 +8,8 @@ result. The pre-change findings and baseline below are retained for review.
 
 ## Existing implementation
 
-- `simulation_data/movement_archetypes.json` is the embedded source of nine native
-  archetypes. `Simulation/Units/RegimentArchetype.cs` separates immutable stats from
+- The [embedded roster](../simulation_data/regiment_archetypes.json) held nine native
+  archetypes at the time of this audit. `Simulation/Units/RegimentArchetype.cs` separates immutable stats from
   `Regiment` battlefield state. Weapon profiles cover muskets, rifles and round shot.
 - `Simulation/AI/TacticalAi.cs` provides scheduled common decisions, reserve/flank
   preparation, skirmishing, artillery repositioning and player-order priority.

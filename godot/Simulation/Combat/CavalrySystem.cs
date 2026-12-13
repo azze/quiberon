@@ -6,6 +6,52 @@ public sealed class CavalrySystem(BattleSimulation battle)
     private readonly Dictionary<int,int> pursuitNext = new();
     private readonly SortedDictionary<int,List<Regiment>> groups = new();
     private static double Clamp(double x) => Math.Clamp(x,0,1);
+    public static bool UsesGaits(Regiment unit, Rules rules) =>
+        rules.CavalryGaitsEnabled && unit.Archetype.Category == UnitCategory.Cavalry;
+
+    private static CavalryGait EffectiveGait(Regiment unit) =>
+        unit.State == MoraleState.Routing ? CavalryGait.Gallop : unit.Gait;
+
+    internal double? MarchSpeed(Regiment unit)
+    {
+        if (!UsesGaits(unit, battle.Rules)) return null;
+        double multiplier = EffectiveGait(unit) switch
+        {
+            CavalryGait.Walk => .58,
+            CavalryGait.Gallop => 1.45,
+            _ => 1
+        };
+        double pace = unit.Archetype.Speed * Formations.Get(unit.Formation).Speed * multiplier;
+        return Math.Min(pace, battle.Rules.ChargeMaxSpeed * unit.Archetype.ChargeSpeed * .85);
+    }
+
+    public double ChargeReach(Regiment unit)
+    {
+        if (!UsesGaits(unit, battle.Rules)) return battle.Rules.ChargeRange;
+        return unit.Fatigue >= 75 ? 0 : battle.Rules.ChargeRange * (1 - .006 * unit.Fatigue);
+    }
+
+    internal void SelectGait(Regiment unit, Vec2? destination)
+    {
+        if (!UsesGaits(unit, battle.Rules) || !battle.Ai.Autonomous(unit) ||
+            unit.CavalryState != CavalryState.Approach || destination is null) return;
+        bool hurry = battle.Unit(unit.CavalryTargetId ?? -1) is { Effective: true } target &&
+            (target.Position - unit.Position).Length <= 180;
+        if (hurry && unit.Fatigue < (unit.Gait == CavalryGait.Gallop ? 45 : 30))
+            unit.Gait = CavalryGait.Gallop;
+        else
+            unit.Gait = unit.Fatigue >= (unit.Gait == CavalryGait.Walk ? 55 : 65) ? CavalryGait.Walk : CavalryGait.Trot;
+    }
+
+    internal void RecoverFatigue(Regiment unit)
+    {
+        if (!UsesGaits(unit, battle.Rules) || !unit.Effective || unit.Speed > .1 ||
+            unit.CombatState == CombatState.Melee ||
+            unit.CavalryState is CavalryState.Charging or CavalryState.Pursuit or CavalryState.Recoil) return;
+        unit.Fatigue = Math.Max(0, unit.Fatigue - .45 * Rules.Dt);
+        HistoricalEffects.RecoverFatigue(unit);
+    }
+
     private static double Support(Regiment u,Vec2 axis)=>Math.Abs(Vec2.Direction(u.Facing).Dot(axis))*u.Depth/2+
         Math.Abs(Vec2.Direction(u.Facing+Math.PI/2).Dot(axis))*u.Width/2;
     public static double Gap(Regiment a,Regiment b)
@@ -95,25 +141,41 @@ public sealed class CavalrySystem(BattleSimulation battle)
         if(u.CavalryState==CavalryState.Melee && !OrientedRect.Touching(u.Rect,target.Rect) && !battle.Combat.IsEngaged(u,target))u.CavalryState=CavalryState.Approach;
         if(u.CavalryState==CavalryState.Charging)
         {
+            bool spentRun = UsesGaits(u, r) && u.ChargeRunLimit > 0 && u.ChargeDistance >= u.ChargeRunLimit;
             if(u.Cohesion<r.PursuitMinCohesion || u.Fatigue>=r.PursuitMaxFatigue || u.ForestCover>Math.Max(.65,r.ChargeMaxForest) ||
-                Math.Abs(Vec2.AngleDelta(u.Facing,Vec2.AngleTo(u.Position,target.Position)))>1.3 || battle.Time-u.ChargeStarted>r.ChargeMaxSeconds)
-            {Cancel(u,"Charge lost alignment, cohesion, time or suitable terrain");u.ChargeCooldown=Math.Max(u.ChargeCooldown,3);}
+                Math.Abs(Vec2.AngleDelta(u.Facing,Vec2.AngleTo(u.Position,target.Position)))>1.3 || battle.Time-u.ChargeStarted>r.ChargeMaxSeconds || spentRun)
+            {
+                Cancel(u, spentRun ? "Charge reached its fatigue-limited distance" : "Charge lost alignment, cohesion, time or suitable terrain");
+                u.ChargeCooldown=Math.Max(u.ChargeCooldown,3);
+            }
             return destination;
         }
         bool aligned=Math.Abs(Vec2.AngleDelta(u.Facing,Vec2.AngleTo(u.Position,target.Position)))<.55;
         if(battle.Tick==0 && !battle.Terrain.Empty)
         {var ground=battle.Terrain.MovementEffect(u,Vec2.Direction(u.Facing));u.ForestCover=ground.Forest;u.GroundSlope=ground.Slope;}
-        if(u.ChargeReady && u.ChargeCooldown<=0 && destination is not null && clearance>=r.ChargeMinRun && distance<=r.ChargeRange &&
+        double reach = ChargeReach(u);
+        if(u.ChargeReady && u.ChargeCooldown<=0 && destination is not null && clearance>=r.ChargeMinRun && distance<=reach &&
             aligned && u.Cohesion>=r.ChargeMinCohesion && u.Fatigue<75 && u.ForestCover<=r.ChargeMaxForest && u.GroundSlope<=r.ChargeMaxSlope &&
             u.TerrainWaypoint is null && u.AvoidanceGoal is null)
         {
             u.CavalryState=CavalryState.Charging;u.ChargeSequence++;u.ChargeDistance=0;u.ChargeStarted=battle.Time;u.ChargeMomentum=0;
+            u.ChargeRunLimit = reach;
             battle.Metrics.ChargeStarts++;Emit("charge_start",u,target,$"Charging from {distance:F0} m");
         }
         return destination;
     }
     public void AfterMove(Regiment u,Vec2 before)
     {
+        if (UsesGaits(u, battle.Rules) && u.Speed > .1)
+        {
+            double rate = u.CavalryState == CavalryState.Charging ? 1.10 : EffectiveGait(u) switch
+            {
+                CavalryGait.Walk => .035,
+                CavalryGait.Gallop => .65,
+                _ => .16
+            };
+            u.Fatigue = Math.Min(100, u.Fatigue + rate * Rules.Dt);
+        }
         if(u.CavalryState!=CavalryState.Charging)return;
         var r=battle.Rules;u.ChargeDistance+=(u.Position-before).Length;
         var target=battle.Unit(u.CavalryTargetId??-1);if(target is null){u.ChargeMomentum=0;return;}

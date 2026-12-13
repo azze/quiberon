@@ -3,12 +3,14 @@ extends Node2D
 ## One batched visual node. Decorative dots are not independent entities.
 const Frame = preload("res://scripts/battle_frame.gd")
 const World = preload("res://scripts/world_coordinates.gd")
+const StatusIcons = preload("res://scripts/unit_status_icons.gd")
 var current: Frame
 var following: Frame
 var fraction: float = 0.0
 var events: Array = []
 var time: float = 0.0
 var selected: int = -1
+var shared_march_figure_limit := 0
 var zoom: float = 1.0
 var army_colors: Dictionary = {}
 var last_draw_us: int = 0
@@ -29,7 +31,17 @@ func pick(point: Vector2) -> int:
     for u in units:
         if not u.observed or not u.active and u.info.id != selected:continue
         var pose := unit_pose(u)
-        if World.contains(point, pose.position, pose.facing, u.width, u.depth):return u.info.id
+        for crew_position in u.crew_positions:
+            if point.distance_squared_to(crew_position) < 2.25: return u.info.id
+        if not u.march_positions.is_empty():
+            var next: Frame.UnitState=following.units.get(u.info.id) if following!=null else null
+            var count: int = u.march_positions.size() if u.crew_positions.is_empty() else u.guns
+            for i in range(count):
+                var soldier: Vector2=u.march_positions[i]
+                if next!=null and next.march_positions.size()==u.march_positions.size():
+                    soldier=soldier.lerp(next.march_positions[i],fraction)
+                if point.distance_squared_to(soldier)<6.25:return u.info.id
+        elif World.contains(point, pose.position, pose.facing, u.width, u.depth):return u.info.id
     return -1
 
 func _draw() -> void:
@@ -49,7 +61,14 @@ func _draw() -> void:
         var point := World.ball_position(p, next, fraction)
         draw_circle(ground, 2.0 * width, Color(0.04, 0.06, 0.04, 0.7))
         draw_line(ground, point, Color(0.95, 0.77, 0.45, 0.5), width)
-        draw_circle(point, 2.5 * width, Color(1.0, 0.86, 0.46))
+        if p.type == "rocket":
+            var heading: Vector2 = p.velocity.normalized()
+            for i in range(1, 10):
+                var trail := point - heading * i * 1.5 + heading.orthogonal() * sin(time * 23 - i * .75) * 2
+                draw_circle(trail, width, Color(.9,.68,.39,(1-i/10.0)*.7))
+            draw_line(point - heading * 4 * width, point, Color("#ff8840"), 2.5 * width)
+        else:
+            draw_circle(point, 2.5 * width, Color(1.0, 0.86, 0.46))
     for event in events:
         if not event.has_position:continue
         var age: float = time - event.time
@@ -62,7 +81,12 @@ func _draw() -> void:
                 var point: Vector2 = event.position + side * (float(i) / 6.0 - 0.5) * event.width + forward * age * 5
                 draw_circle(point, 3.0 + age * 4.0, Color(0.85, 0.86, 0.79, fade * 0.5))
                 if age < 0.16:draw_circle(point, 3.0, Color(1.0, 0.86, 0.35, 0.9))
-        elif event.kind in ["impact", "charge_impact", "charge_start", "rout", "rally"]:
+        elif event.kind == "air_rifle_volley":
+            var forward := Vector2.from_angle(event.facing)
+            var side := forward.orthogonal()
+            for i in range(-1,2):
+                draw_circle(event.position + side * float(i) * event.width * .35 + forward * age * 3, 1.5, Color(.82,.85,.77,fade*.5))
+        elif event.kind in ["impact", "charge_impact", "charge_start", "rout", "rally", "rocket_burst", "shell_burst"]:
             var color := Color(1.0, 0.73, 0.28, fade)
             if event.kind == "rout":color = Color(0.9, 0.4, 0.85, fade)
             if event.kind == "rally":color = Color(0.35, 1.0, 0.65, fade)
@@ -80,15 +104,39 @@ func draw_regiment(u: Frame.UnitState, point: Vector2, facing: float, pixel: flo
     if u.state == "routing":color = color.darkened(0.35)
     if not u.active:color.a = 0.3
     var corners := World.footprint(point, facing, u.width, u.depth)
-    draw_colored_polygon(PackedVector2Array([corners[0], corners[1], corners[2], corners[3]]), Color(color, 0.75))
-    draw_polyline(corners, Color(0.05, 0.08, 0.07), 3.0 * pixel, true)
-    draw_polyline(corners, Color(1.0, 0.93, 0.55) if u.info.id == selected else color.lightened(0.35), (2.5 if u.info.id == selected else 1.0) * pixel, true)
+    var next: Frame.UnitState=following.units.get(u.info.id) if following!=null else null
+    if u.march_positions.is_empty():
+        draw_colored_polygon(PackedVector2Array([corners[0], corners[1], corners[2], corners[3]]), Color(color, 0.75))
+    else:
+        var count: int=u.march_positions.size() if u.crew_positions.is_empty() else u.guns
+        if u.shared_march and shared_march_figure_limit>0:count=mini(count,shared_march_figure_limit)
+        for slot in range(count):
+            var i:=floori(float(slot)*u.march_positions.size()/count)
+            var soldier: Vector2=u.march_positions[i]
+            if next!=null and next.march_positions.size()==u.march_positions.size():
+                soldier=soldier.lerp(next.march_positions[i],fraction)
+            draw_circle(soldier,1.8*pixel,color.lightened(.25))
+        var next_crew := 0
+        for i in range(u.crew_positions.size()):
+            var position := u.crew_positions[i]
+            if next != null:
+                var identity: int = u.crew_identities[i]
+                while next_crew < next.crew_identities.size() and next.crew_identities[next_crew] < identity:
+                    next_crew += 1
+                if next_crew < next.crew_identities.size() and next.crew_identities[next_crew] == identity:
+                    position = position.lerp(next.crew_positions[next_crew], fraction)
+            draw_circle(position, .8 * pixel, color.lightened(.25))
+    var show_footprint: bool=u.march_footprint_clear and (next==null or (next.march_target==null and next.march_footprint_clear))
+    if show_footprint:
+        draw_polyline(corners, Color(0.05, 0.08, 0.07), 3.0 * pixel, true)
+        draw_polyline(corners, Color(1.0, 0.93, 0.55) if u.info.id == selected else color.lightened(0.35), (2.5 if u.info.id == selected else 1.0) * pixel, true)
     var forward := Vector2.from_angle(facing)
     var side := Vector2.from_angle(facing + PI / 2.0)
     var tip := point + forward * (u.depth / 2.0 + 10.0)
-    draw_line(point, tip, u.info.accent, 2.0 * pixel, true)
-    draw_polyline(PackedVector2Array([tip - forward * 5 + side * 4, tip, tip - forward * 5 - side * 4]), u.info.accent, 1.5 * pixel, true)
-    if u.formation == "skirmish":
+    if show_footprint:
+        draw_line(point, tip, u.info.accent, 2.0 * pixel, true)
+        draw_polyline(PackedVector2Array([tip - forward * 5 + side * 4, tip, tip - forward * 5 - side * 4]), u.info.accent, 1.5 * pixel, true)
+    if u.formation == "skirmish" and u.march_positions.is_empty():
         for row in range(2):
             for col in range(7):
                 var dot := point + side * (float(col) / 6.0 - 0.5) * u.width * 0.85 + forward * (float(row) - 0.5) * u.depth * 0.65
@@ -107,6 +155,7 @@ func draw_regiment(u: Frame.UnitState, point: Vector2, facing: float, pixel: flo
     draw_string_outline(font, Vector2.ZERO, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, 3, Color(0.06, 0.08, 0.07))
     draw_string(font, Vector2.ZERO, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.97, 0.95, 0.81))
     draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+    StatusIcons.draw(self, font, label_at - Vector2(0, 23 * pixel), u.status_flags, pixel)
     var bar := point + Vector2(-14 * pixel, u.width / 2.0 + 5 * pixel)
     draw_rect(Rect2(bar, Vector2(28 * pixel, 3 * pixel)), Color(0.08, 0.10, 0.08))
     draw_rect(Rect2(bar, Vector2(28 * pixel * u.morale / 100.0, 3 * pixel)), Color(0.4, 0.85, 0.4))

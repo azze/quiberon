@@ -1,10 +1,10 @@
 namespace Quiberon.Simulation;
 
 public sealed record ArmyPlan(int Army,string Intention,Vec2 Focus,Vec2 Centre,Vec2 Front,Vec2 Forward,
-    bool HasLine,int? ReserveId,bool CommitReserve,Vec2? Reinforce,string Reason,double NextReview,double CommitUntil=0);
+    bool HasLine,int? ReserveId,bool CommitReserve,Vec2? Reinforce,string Reason,double NextReview,double CommitUntil=0,ObjectiveDetail? ObjectiveDetail=null);
 
 /// <summary>Small, persistent army plan. It assigns purposes; regiment AI owns combat orders.</summary>
-public sealed class ArmyDirector(BattleSimulation battle)
+public sealed partial class ArmyDirector(BattleSimulation battle)
 {
     private readonly SortedDictionary<int,ArmyPlan> plans=new();
     public IReadOnlyDictionary<int,ArmyPlan> Plans=>plans;
@@ -59,7 +59,7 @@ public sealed class ArmyDirector(BattleSimulation battle)
         int? reserve=selectedReserve;
         if(old is not null && intent!=old.Intention && battle.Time<old.CommitUntil && reinforce is null){intent=old.Intention;reason=old.Reason;}
         bool commit=old?.CommitReserve==true || reinforce is not null || opportunity || line.Any(u=>u.Strength<battle.InitialUnitStrength[u.Id]*.85);
-        var result=new ArmyPlan(army,intent,focus,centre,front,forward,line.Length>0,reserve,commit,reinforce,reason,battle.Time+5,old is null || old.Intention!=intent?battle.Time+15:old.CommitUntil);
+        var result=new ArmyPlan(army,intent,focus,centre,front,forward,line.Length>0,reserve,commit,reinforce,reason,battle.Time+5,old is null || old.Intention!=intent?battle.Time+15:old.CommitUntil,ReviewDuty(army,line,old?.ObjectiveDetail));
         plans[army]=result;
         if(friends.Length>0 && (old is null || old.Intention!=intent))battle.Emit("army_plan",friends[0],null,focus,3,0,reason);
         return result;

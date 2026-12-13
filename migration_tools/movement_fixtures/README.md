@@ -1,6 +1,8 @@
 # Movement-only reference schema, version 1
 
-These are small shared experiment inputs, **not** Python battle saves or visual recordings. Both languages use metres, clockwise XY radians, a 0.1 s tick and stable integer IDs. Movement consumes no RNG; seed is retained for future use. The C# core knows four archetype IDs from `simulation_data/movement_archetypes.json`.
+These shared movement fixtures use metres, clockwise XY radians, a 0.1 s tick
+and stable integer IDs. Movement consumes no RNG. The fixtures use a subset of
+the [native regiment roster](../../simulation_data/regiment_archetypes.json).
 
 ```json
 {

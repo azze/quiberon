@@ -80,6 +80,9 @@ public sealed partial class TacticalAi
             enemy.Archetype.Category==UnitCategory.Cavalry && enemy.Strength*enemy.Archetype.Melee<u.Strength*u.Archetype.Melee*1.15 ||
             enemy.Archetype.Category==UnitCategory.Infantry && CavalrySystem.Readiness(u,enemy)<.25 && Math.Abs(Vec2.AngleDelta(enemy.Facing,Vec2.AngleTo(enemy.Position,u.Position)))>Math.PI/3;
         if(!exposed)return false;
+        if (GeneralRoles(u.Army) && assignment?.Kind!="assault" && enemy.State!=MoraleState.Routing &&
+            !battle.Combat.Nearby(enemy.Position,180).Any(f => f.Id!=u.Id && f.Army==u.Army && f.Effective &&
+                !f.NonCombatant && (f.Position-enemy.Position).Length<=180)) return false;
         double overmatch=Math.Clamp(CommanderSystem.Policy(u).Overmatch,1.1,1.8);
         if(AssessEngagement(u,enemy)>overmatch)return false;
         var middle=(u.Position+enemy.Position)*.5;

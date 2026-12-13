@@ -2,7 +2,7 @@
 
 Godot 4.7.2 offers **Replay Mode** and **Live C# Simulation**, using the same 3D renderer, tactical camera and inspector. Live includes movement/terrain/LOS, infantry fire/melee, **morale, fleeing, rallying, cascades, cavalry charges, recoil and moving pursuit**, without Python. Milestone 4 adds physical round-shot ballistics, battery deployment, friendly fire and all six specialist archetypes. Milestone 5 adds autonomous tactical AI, named commanders, personalities and eight starting specializations. Native custom setup/deployment, infantry bayonet charges, all twelve acquired commander abilities and frozen results are also available. The six-battle Commonwealth campaign is now native C#, with persistent armies, rewards, events, objectives and between-battle saves. The complete Python/Pygame game continues working.
 
-**Current launch:** `bash tools/godot.sh` opens the main menu. Choose **New Campaign** for the prologue, or **Custom Battle**
+**Current launch:** `bash tools/godot.sh` opens the main menu in fullscreen. Use Godot’s `--windowed` launch option for a window. Choose **New Campaign** for the prologue, or **Custom Battle**
 to edit armies/terrain, deploy both sides, choose commander abilities and start.
 Completed live battles open the native results report. [Sandbox controls, recipes,
 ability effects and headless commands](SANDBOX.md) describe the complete flow.
@@ -16,6 +16,11 @@ starting force has two regular infantry, militia, National Cavalry and field
 artillery, led by Niesiołowski under Kościuszko. Six stages include a rescue or
 interception branch; Cook and Despard introduce allied forces. Use the existing
 results screen’s **Continue campaign** button for rewards, events and assignments.
+
+The campaign overview shows a card for each regiment with its faction flag,
+strength, figure, and commander. Use **Change commander** to assign a reserve
+officer or swap compatible officers between regiments. Each card lists its
+commander’s acquired upgrades and their effects.
 
 [Campaign rules, all encounters, upgrades, saves, headless commands, measured
 results and AI limitations](../docs/COMMONWEALTH_CAMPAIGN.md).
@@ -48,7 +53,7 @@ Choose an `Environment A–H` laboratory in the Live scenario selector, or load 
 Vistula-style laboratory preset in Custom Battle. The setup weather selector keeps
 the authored terrain. Right-click the other bank for automatic crossing routing;
 **Route** selects a particular bridge/ford. A pinned infantry Line must receive a
-Column order before using a narrow bridge. **F8** shows banks, routes, lane owners
+Column order before using a narrow bridge. **F8** shows banks, routes, lane reservations
 and waiting IDs. Infantry/cavalry/artillery retain their ordinary combat systems;
 this milestone adds no crossing-assault planner or campaign missions.
 
@@ -64,6 +69,13 @@ Before starting, select any regiment and open **AI** to assign a compatible uniq
 historical officer or reroll a generic commander. Army commanders have separate
 Blue/Red selectors. Historical signatures are fixed; acquired abilities remain the
 existing optional sandbox setup. Saves retain both types of assignment.
+
+Choose **Unit Testing Ground** from the main menu or **Unit test** in the
+battle viewer to try any unit against a single full-strength Scythemen
+regiment. The test starts paused with your unit selected. On resume,
+the Scythemen follow a standing charge order across clear, flat ground,
+starting 180 m away. **R** restarts the same matchup. **Unit test** lets you
+choose a different unit.
 
 ```bash
 bash tools/godot.sh -- --live --combat-scenario=commonwealth-battle-coalition
@@ -285,8 +297,10 @@ are unchanged. Skirmish stance does not run the deferred autonomous standoff AI.
 
 The battery inspector exposes crew-supported operational guns, limber/setup/reload
 and hold-fire state. Rifle aimed bonus and Prussian drill are situational factors;
-trait descriptions are in the same panel. All nine archetypes reuse existing
-faction visual definitions and instancing; replay remains unchanged.
+trait descriptions are in the same panel. The 23 native profiles share the
+same battalion renderer and faction visual definitions.
+See the [regiment stat reference](../simulation_data/regiment_archetypes.md) for
+the fields, defaults, and rebuild command.
 See [full artillery/specialist rules and limitations](ARTILLERY_SPECIALISTS.md),
 [MIGRATION.md](../MIGRATION.md) and [performance measurements](../PERFORMANCE.md).
 

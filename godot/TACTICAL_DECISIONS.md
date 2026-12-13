@@ -8,7 +8,7 @@ are decisions, not changes to weapon damage, morale formulas, or movement speed.
 ## Shared assignments
 
 A regiment retains an assignment while choosing immediate targets and orders.
-Assignments support `attack`, `defend`, `support`, and `reserve`. Several regiments
+Assignments support `attack`, `assault`, `defend`, `support`, and `reserve`. Several regiments
 can share an assignment. Initial deployment offsets provide distinct destination
 slots within 65% of the assignment radius.
 
@@ -41,6 +41,24 @@ Optional `mission.assignments` JSON uses the existing scenario format:
 and `RemoveAssignment(id)`. Existing saves/scenarios need no migration. Generic
 custom battles retain their chosen army strategy unless assignments are supplied.
 There is no new mouse command scheme or crossing planner.
+
+### Coordinated objective assaults
+
+Use `"kind": "assault"` for an autonomous army or group that needs to fight
+its way toward a position. Use an `objectiveId` to retire the assignment
+when the objective resolves, and leave that group's approach free of
+scripted movement directives.
+
+The group reviews its approach every five seconds. Infantry advances
+in separate lanes based on deployment spacing and waits when it gets
+more than 85 m ahead of the main body on a clear approach. Shared
+sightings identify an effective defender in the approach corridor. A
+regiment uses its own sight to engage, and allies without sight move
+into support. After sustained contact, outer infantry can move to a
+flanking firing position while the centre keeps the defender engaged.
+Cavalry uses the existing mounted support and exploitation rules.
+The plan is based on the assigned position and local observations, so
+it works with other terrain and objective layouts.
 
 ## Local support
 
@@ -157,6 +175,38 @@ Authored approach/hold directives continue to override autonomous purpose. There
 no new crossing-operation planner, dynamic reserve dispatcher, or broad-order mouse
 interface in this pass.
 
+## Coordinated river crossings
+
+A mission may define one `crossingAssault` with an `army`, `objectiveId`,
+`units`, and `routes`. Each route names a `crossing` and gives an `assembly`
+point and a `landing` point. Place them on dry ground on opposite sides of
+the crossing, with room to assemble and clear the exit. Routes must cross the
+same river in the same general direction. A `bombard` assignment gives a
+battery a separate firing position. The objective link prioritizes visible
+targets near the objective. Normal sight, range, deployment and friendly-fire
+checks apply.
+
+- Review the approach every five simulation seconds. Score routes by distance,
+  crossing speed and perceived defenders. An open route can take a single
+  ready infantry regiment. For a contested or uncertain route, wait for a
+  second ready infantry regiment when available and there is time.
+- Keep up to three regiments committed. Near a narrow bridge, merge onto the
+  dry approach one at a time with spacing. The existing navigation still
+  controls movement on the deck and allows simultaneous crossings where
+  footprints fit. Cavalry waits for infantry to clear the route while viable
+  infantry is available.
+- Reconsider after 55 seconds without at least 12 m of forward progress, or
+  after 20 seconds if the whole committed group is vulnerable. Pause new
+  commitments to that route for 55 seconds. Units physically crossing can
+  continue. Arriving reinforcements assemble under the current plan.
+- Near the deadline, lower readiness requirements. On the far bank, let the
+  regiment AI fight local opponents or move towards the objective when clear.
+
+The Vistula enables both assignments. Its former march directives remain in
+the scenario so the headless runner can reproduce the baseline. Arrival times
+still apply to regiments using the commander plan. See the [Vistula comparison
+and reproduction commands](../docs/COMMONWEALTH_CAMPAIGN.md#vistula-commander-comparison).
+
 ## Subsequent strength evaluation
 
 The matched old/new tournament found **56 new wins, 55 old wins and 9 unresolved**
@@ -165,3 +215,67 @@ a stronger opponent. There are severe line/woodland regressions associated with
 firing-position decisions suppressing timely firing-formation preparation. See the
 [full measured evaluation and ablations](../docs/AI_TACTICAL_EVALUATION.md) before
 treating these tactical extensions as an improvement in overall AI strength.
+
+## Army roles and objective progress
+
+The normal controller uses `Review`. A battery supporting formed infantry can
+deploy as soon as it perceives an in-range target with a clear lane. It aims
+toward supporting range when the army focus is distant. Terrain, friendly fire,
+gun setup and regiment perception still determine whether it can fire. Cavalry
+normally requires a friendly combat regiment within 180 m of a viable contact
+before committing. A rout can be exploited independently. Authored assault groups
+retain their existing mounted opportunity rules.
+
+On the director’s five-second review, one available formed infantry regiment
+gets the primary active objective. It can occupy the control circle, accompany
+a rescue detachment, or target a visible convoy. Other regiments continue
+ordinary combat. A guard already holding inside the circle counts towards
+the defence. An authored assault keeps its approach until the objective detail
+sees a nearby opening. The director can assign a second infantry regiment after
+30 seconds without 12 m of progress or as the deadline approaches. The travel
+estimate uses distance and march speed, so congestion can still make a move late.
+
+A directive with `allowArmyRole: true` lets an autonomous unit use its army
+role after its scheduled arrival. The Two Eagles and Warsaw grant this to their
+batteries and cavalry. Their infantry keeps its approach waypoints. The existing
+river commander owns crossing missions and checks remaining travel time before
+switching routes. Explicit player orders and mandatory morale behaviour retain
+priority. [Matched comparisons and limitations](../docs/ARMY_ROLE_TRIALS.md)
+
+## Starting posts
+
+The opposing commander plans the starting formation inside the scenario's
+`aiDeploymentAreas` (an array of army IDs and `min`/`max` coordinate pairs).
+Campaign encounters supply an area on the invaders' side, and custom battles
+use Red's existing deployment zone. The planner uses the published objective,
+terrain and its own army. It forms connected infantry ranks, screens the wings
+with light infantry, places cavalry behind the wings, and looks for gun
+positions with useful terrain and an open lane. Convoy escorts form around
+the convoy. Plans use the authored positions as a reference for the size
+of the initial advance. AI uses battle-time visibility once the clock starts.
+Specify an empty `aiDeploymentAreas` array to keep a mission's authored
+deployment. The Two Eagles uses this after comparative trials.
+
+On a mission with a crossing assault, infantry may start in separate
+assembly slots and in column for a narrow bridge. Cavalry starts behind the
+assembly. The crossing commander still chooses when and where to cross.
+The deployment planner reserves other units' footprints, checks the entire
+formation against the zone and terrain, and keeps the original placement if
+it finds no valid candidate. It leaves scheduled reinforcements, transport
+actors, manual regiments and explicit starting orders in place.
+
+Set `deployAtPost: true` on a fixed `bombard`, `defend`, `support` or `reserve`
+assignment with an explicit unit list to deploy that autonomous group by its
+assigned post. The placement uses its authored formation, group spacing and
+the direction of the linked objective. Units with explicit orders, delayed
+arrivals, convoy duties or crossing assault assignments use their original
+deployment. A separate scripted approach takes precedence unless it delegates
+to army roles or the unit has a dedicated bombardment assignment.
+
+The whole footprint must be inside the map, clear of other starting formations
+and on dry ground. The approach must stay on the original bank. Unsafe posts
+leave the unit at its original placement. Explicit starting posts take priority
+over automatic placement. Repositioned batteries begin the normal artillery
+setup. The Vistula uses an explicit starting post for the west-bank battery.
+Live deployment hides enemy AI positions in both views, with normal visibility
+rules resuming when the battle starts.

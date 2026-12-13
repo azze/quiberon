@@ -9,7 +9,7 @@ from simulation.archetypes import ARCHETYPES
 
 
 def test_shared_musket_data_matches_current_python():
-    infantry=next(row for row in json.loads((ROOT/'simulation_data/movement_archetypes.json').read_text()) if row['id']=='infantry')
+    infantry=next(row for row in json.loads((ROOT/'simulation_data/regiment_archetypes.json').read_text()) if row['id']=='infantry')
     weapon=infantry['weapon'];reference=ARCHETYPES['infantry']
     assert weapon['range']==reference.stats.range
     assert weapon['reloadSeconds']==reference.stats.reload

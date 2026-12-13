@@ -14,7 +14,9 @@ func run() -> void:
     root.size=Vector2i(1280,800);var v:=Viewer.new();root.add_child(v)
     await process_frame;await process_frame;v.set_process(false);v.action("mode:live")
     check(v.playback.morale_enabled and v.playback.cavalry_enabled,"Normal live combat enables morale and cavalry")
-    check(v.hud.cavalry_orders.visible and v.hud.scenario_choices.size()==109,"Native scenario registry populates the developer selector")
+    check(v.hud.scenario_choices.any(func(entry):return entry[1]=="cascading-rout"),
+        "Native scenario registry populates the developer selector")
+    check(not v.hud.cavalry_orders.visible,"Combat orders stay hidden until a unit is selected")
     v.playback.playing=false;v.units.selected=0;v.action("live:step")
     check(v.playback.current.units[0].morale_simulated,"Live morale is authoritative")
     check(not v.hud.inspector.text.contains("Morale: not simulated"),"Inspector shows real morale")
@@ -25,6 +27,23 @@ func run() -> void:
     check(not v.playback.issue_move(0,Vector2(800,200)) and not v.playback.issue_charge(0,4),"Native control boundary also rejects routed orders")
     check(v.effects.halo_mesh.get_surface_count()>0,"Authoritative rout events create visual feedback")
     await capture("/tmp/rtt-m3-routing.png")
+    v.action("scenario:prepared-charge");v.playback.playing=false;v.units.selected=0;v.refresh_ui()
+    check(v.hud.order_buttons.walk.visible and v.hud.order_buttons.trot.button_pressed
+        and v.hud.order_buttons.gallop.visible and not v.hud.order_buttons.charge.visible,
+        "Cavalry shows three gait controls with Trot selected")
+    v.action("live:step") # Let the scenario issue its scripted tick-zero attack first.
+    check(v.playback.issue_move(0,Vector2(480,380)) and not v.playback.issue_charge(0,1),
+        "Cavalry can march and reserves the charge for automatic combat")
+    var gallop := InputEventKey.new()
+    gallop.keycode=KEY_7
+    gallop.pressed=true
+    v._handle_key(gallop)
+    v.action("live:step");v.refresh_ui()
+    var changed: Object = v.playback.following.units[0]
+    check(changed.cavalry_gait=="gallop" and changed.order=="move" and v.hud.order_buttons.gallop.button_pressed,
+        "Expected Gallop to preserve Move and highlight its button, got %s, %s, %s"
+        % [changed.cavalry_gait,changed.order,v.hud.order_buttons.gallop.button_pressed])
+    check(v.hud.inspector.text.contains("Charge reach:"),"Inspector shows fatigue-limited charge reach")
     v.action("scenario:prepared-charge");v.playback.playing=false;v.units.selected=0;v.action("live:step")
     check(v.playback.current.units[0].charge_state=="charging" and v.playback.current.units[0].speed<=.201,"Cavalry begins accelerating instead of teleporting to full speed")
     v.playback.warm_start(45);v.refresh_frame();v.refresh_ui()

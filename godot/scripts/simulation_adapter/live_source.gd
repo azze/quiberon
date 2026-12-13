@@ -73,6 +73,7 @@ func synchronize() -> void:
         info.id=row.id;info.army=row.army;info.name=row.name;info.archetype=row.archetype;info.category=row.category
         info.commander=row.commander;info.maximum=row.maximum;info.symbol=row.symbol;info.faction=row.faction;info.guns=row.guns;info.accent=Color.WHITE
         info.charge_max_speed=row.charge_max_speed
+        info.weapon_id=row.weapon_id;info.canister_range=row.canister_range;info.magazine_capacity=row.magazine_capacity
         infos[info.id]=info;formations[info.id]=row.formations
     cached_tick=-1;refresh()
 func frame(data: Dictionary) -> Frame:
@@ -85,20 +86,39 @@ func frame(data: Dictionary) -> Frame:
         u.destination=row.destination;u.arrival_facing=row.arrival_facing;u.settling_goal=row.settling_goal
         u.congestion=row.congestion;u.congestion_speed=row.congestion_speed;u.terrain_speed=row.terrain_speed
         u.morale_simulated=morale_enabled;u.combat_enabled=combat_enabled;u.ranged_capable=row.combat_capable;u.combat_capable=row.get("attack_capable",u.ranged_capable or cavalry_enabled and u.info.category=="cavalry")
-        u.target=row.target;u.reload_left=row.reload_left;u.weapon_range=row.weapon_range
+        u.target=row.target;u.reload_left=row.reload_left;u.magazine_rounds=row.magazine_rounds;u.weapon_range=row.weapon_range
+        u.reloading_rifles=row.get("reloading_rifles",0)
         u.fire_lane=row.fire_lane;u.sight_state=row.sight_state;u.sight_transmission=row.sight_transmission
         u.forest_cover=row.forest_cover;u.slope=row.slope;u.last_volley_shots=row.last_volley_shots;u.last_volley_probability=row.last_volley_probability
+        u.last_volley_rank=row.get("last_volley_rank","")
+        u.status_flags=row.get("status_flags",0)
         u.effective=row.effective;u.cavalry_simulated=row.cavalry_simulated;u.melee_capable=row.melee_capable;u.movement_state=row.movement_state
         u.safe_time=row.safe_time;u.state_reason=row.state_reason;u.cavalry_target=row.cavalry_target;u.pursuit=row.pursuit;u.momentum=row.momentum
         u.last_momentum=row.last_momentum;u.charge_cooldown=row.charge_cooldown;u.charge_ready=row.charge_ready;u.charge_result=row.charge_result;u.charge_distance=row.charge_distance
         u.transport=row.get("transport",false);u.observed=row.get("observed",true);u.environment_state=row.get("environment_state","");u.crossing=row.get("crossing","");u.road=row.get("road","");u.route_points=row.get("route_points",[])
+        u.march_positions=row.get("march_positions",PackedVector2Array())
+        u.shared_march=row.get("shared_march",false)
+        u.march_footprint_clear=row.get("march_footprint_clear",true)
+        u.full_strength_models=row.get("full_strength_models",false)
+        u.march_facings=row.get("march_facings",PackedFloat32Array())
+        u.march_identities=row.get("march_identities",PackedInt32Array())
+        u.crew_positions=row.get("crew_positions",PackedVector2Array())
+        u.crew_facings=row.get("crew_facings",PackedFloat32Array())
+        u.crew_identities=row.get("crew_identities",PackedInt32Array())
+        u.march_target=row.get("march_target")
+        u.march_target_facing=row.get("march_target_facing",0.0)
+        u.march_slots=row.get("march_slots",PackedVector2Array())
+        u.advance_in_formation=row.get("advance_in_formation",false)
+        u.cavalry_gait=row.get("cavalry_gait","")
+        u.charge_reach=row.get("charge_reach",0.0)
         u.upgrades=row.get("upgrades",[]);u.upgrade_effects=row.get("upgrade_effects","");u.infantry_charging=row.get("infantry_charging",false)
         u.guns=row.guns;u.battery_state=row.battery_state;u.setup_left=row.setup_left;u.limber_left=row.limber_left;u.hold_fire=row.hold_fire;u.reload_seconds=row.reload_seconds;u.ability=row.ability;u.drill=row.drill;u.aimed=row.aimed
+        u.ammunition=row.get("ammunition","automatic")
         u.ai_enabled=row.ai_enabled;u.personality=row.personality;u.specialization=row.specialization;u.specialization_name=row.get("specialization_name",row.specialization);u.commander_effects=row.commander_effects;u.autonomy=row.autonomy;u.order_owner=row.order_owner;u.intention=row.intention;u.next_decision=row.next_decision;u.army_plan=row.get("army_plan","");u.army_role=row.get("army_role","");u.mounted_intent=row.get("mounted_intent","");u.tactical_assignment=row.get("tactical_assignment","");u.friendly_support=row.get("friendly_support",0);u.enemy_support=row.get("enemy_support",0);u.position_reason=row.get("position_reason","");u.threat_ratio=row.threat_ratio;u.target_score=row.target_score
         if row.commander_name!="":u.info.commander=row.commander_name
         result.units[u.info.id]=u
     for row in data.get("projectiles",[]):
-        var p:=Frame.ShotState.new();p.id=row.id;p.position=row.position;p.velocity=row.velocity;p.height=row.height;p.ground=source.terrain.elevation(p.position);p.energy=row.energy;p.bounces=row.bounces;result.shots[p.id]=p
+        var p:=Frame.ShotState.new();p.id=row.id;p.position=row.position;p.velocity=row.velocity;p.height=row.height;p.ground=source.terrain.elevation(p.position);p.energy=row.energy;p.bounces=row.bounces;p.type=row.get("type","round_shot");result.shots[p.id]=p
     return result
 func refresh() -> void:
     tick=backend.GetTick();alpha=backend.GetAlpha();backlog=backend.GetBacklogSeconds();tick_ms=backend.GetTickMilliseconds()
@@ -124,9 +144,28 @@ func warm_start(ticks: int) -> void:
 func restart() -> bool:
     var was_playing: bool=playing or result!=""
     backend.ResetBattle();cached_tick=-1;refresh();playing=was_playing;return true
+func start_deployed_battle() -> bool:
+    if not backend.StartDeployedBattle():return false
+    cached_tick=-1
+    refresh()
+    return true
 func issue_move(id: int, point: Vector2, facing: Variant=null) -> bool:
-    return backend.IssueMoveVia(id,point,0.0 if facing==null else facing,facing!=null,preferred_crossing)
-func issue_hold(id: int) -> bool:return backend.IssueHold(id)
+    var accepted: bool=backend.IssueMoveVia(id,point,0.0 if facing==null else facing,facing!=null,preferred_crossing)
+    if accepted:refresh_march_order(id)
+    return accepted
+func issue_about_turn(id: int) -> bool:
+    var accepted: bool=backend.IssueAboutTurn(id)
+    if accepted:refresh_march_order(id)
+    return accepted
+func issue_hold(id: int) -> bool:
+    var accepted: bool=backend.IssueHold(id)
+    if accepted:refresh_march_order(id)
+    return accepted
+func refresh_march_order(id: int) -> void:
+    var u: Frame.UnitState=current.units.get(id)
+    if u!=null and not u.march_positions.is_empty():
+        cached_tick=-1
+        refresh()
 func issue_advance(id: int) -> bool:return backend.IssueAdvance(id)
 func issue_attack(id: int,target: int) -> bool:return backend.IssueAttack(id,target)
 func issue_charge(id: int,target: int=-1) -> bool:return backend.IssueCavalryOrder(id,target,false)

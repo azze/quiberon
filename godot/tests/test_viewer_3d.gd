@@ -11,6 +11,89 @@ var checks:=0
 func check(value: bool,message: String) -> void:
     checks+=1
     if not value:failed=true;push_error(message)
+
+func mesh_has_color(mesh: Mesh, swatch: String) -> bool:
+    var expected := Color(swatch).srgb_to_linear()
+    var colors: PackedColorArray=mesh.surface_get_arrays(0)[Mesh.ARRAY_COLOR]
+    for shade in colors:
+        # ArrayMesh stores the vertex colour channels as eight-bit values.
+        if absf(shade.r-expected.r)<=1.0/255 and absf(shade.g-expected.g)<=1.0/255 and absf(shade.b-expected.b)<=1.0/255:
+            return true
+    return false
+
+func check_uniforms(viewer: Viewer) -> void:
+    var profiles: Dictionary=viewer.units.profiles
+    var coats: Dictionary={}
+    for faction in profiles.factions:
+        var profile := Kit.uniform_profile(profiles,"infantry","infantry",faction)
+        var figure := Kit.figure(profile,"infantry")
+        check(mesh_has_color(figure,profiles.factions[faction].coat) and mesh_has_color(figure,profiles.factions[faction].facings),
+            faction+" coat and facings appear on the mesh")
+        coats[profile.coat]=true
+    check(coats.size()==profiles.factions.size(),"Named factions have distinct coat swatches")
+    var regular := Kit.figure(Kit.uniform_profile(profiles,"infantry","infantry","Generic"),"infantry")
+    for archetype in ["royal_grenadiers","prussian_grenadiers","russian_grenadiers"]:
+        var grenadier := Kit.figure(profiles[archetype],"infantry")
+        check(grenadier.get_aabb().end.y>regular.get_aabb().end.y+.25 and mesh_has_color(grenadier,"#25231f"),
+            archetype+" has a tall, dark bearskin")
+    for u in viewer.playback.current.units.values():
+        if u.info.archetype=="prussian_line":
+            var actual: Mesh=viewer.units.visuals[u.info.id].figures.multimesh.mesh
+            check(mesh_has_color(actual,profiles.factions.Prussia.coat),"Replay units render in their faction uniform")
+            break
+func casualty_frame(time: float, ids: PackedInt32Array) -> Frame:
+    var frame := Frame.new()
+    frame.time = time
+    var u := Frame.UnitState.new()
+    u.info = Frame.RegimentInfo.new()
+    u.info.id = 99
+    u.info.archetype = "infantry"
+    u.info.category = "infantry"
+    u.info.maximum = 3
+    u.position = Vector2(150,150)
+    u.width = 5
+    u.depth = 2
+    u.active = not ids.is_empty()
+    u.strength = ids.size()
+    for id in ids:
+        u.march_positions.append(u.position + Vector2(0,id))
+        u.march_facings.append(0)
+    u.march_identities = ids
+    frame.units[99] = u
+    return frame
+
+func check_falls(viewer: Viewer) -> void:
+    var units := Viewer.Units.new()
+    viewer.viewport.add_child(units)
+    units.configure(viewer.surface,viewer.presentation,{})
+    var first := casualty_frame(0, [0,1,2])
+    var loss := casualty_frame(.1, [0,2])
+    units.display(first,loss,0,0,100)
+    units.display(loss,loss,0,.1,100)
+    var visual: Dictionary = units.visuals[99]
+    var batch: Object = visual.falls
+    check(batch.falls.size()==1 and World.horizontal(batch.falls[0].origin)==Vector2(150,151),
+        "The missing middle soldier falls at its own position")
+    check(batch.multimesh.mesh==visual.figures.multimesh.mesh,"Casualty keeps its uniform")
+    units.display(loss,loss,0,.45,100)
+    units.display(loss,loss,0,.45,100)
+    if DisplayServer.get_name() != "headless":
+        var up: Vector3 = batch.multimesh.get_instance_transform(0).basis.y
+        check(up.y > .1 and up.y < .95, "The rendered model tilts partway through its fall")
+    check(batch.falls.size()==1,"Repeated paused frames preserve one casualty")
+    var destroyed := casualty_frame(.5, [])
+    units.display(destroyed,destroyed,0,.5,100)
+    check(not visual.root.visible and batch.multimesh.visible_instance_count==3,
+        "Falls remain visible when the last standing soldiers die")
+    units.display(destroyed,destroyed,0,4,100)
+    check(batch.falls.is_empty() and batch.multimesh.visible_instance_count==0,"Finished falls release their slots")
+    var escaped := casualty_frame(.2, [])
+    escaped.units[99].withdrawn=true
+    units.display(first,first,0,0,100)
+    units.display(escaped,escaped,0,.2,100)
+    check(not visual.has("falls"),"Rewind clears casualties and a withdrawal creates none")
+    units.queue_free()
+
 func _initialize() -> void:run.call_deferred()
 func key(code: int) -> void:
     var event:=InputEventKey.new();event.keycode=code;event.physical_keycode=code;event.pressed=true;Input.parse_input_event(event)
@@ -33,6 +116,8 @@ func run() -> void:
     check(viewer.units.profiles.haudenosaunee_skirmishers.headwear=="none","Neutral woodland visual profile")
     check(viewer.units.profiles.commonwealth_uhlans.lance,"Uhlan lance silhouette")
     check(viewer.units.profiles.french_horse_artillery.horse_battery,"Horse artillery teams")
+    check_uniforms(viewer)
+    check_falls(viewer)
     var mesh: ArrayMesh=viewer.terrain_view.mesh_instance.mesh
     var arrays:=mesh.surface_get_arrays(0)
     check(arrays[Mesh.ARRAY_VERTEX].size()==viewer.surface.heights.size(),"Terrain grid vertices retained")

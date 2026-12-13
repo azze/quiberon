@@ -13,6 +13,9 @@ class RegimentInfo extends RefCounted:
     var maximum: int
     var accent: Color
     var guns: int = 0
+    var weapon_id: String = ""
+    var canister_range: float = 0
+    var magazine_capacity: int = 0
     var faction: String = ""
     var charge_max_speed: float = 0
     var weapon_range: float = 0
@@ -36,6 +39,8 @@ class UnitState extends RefCounted:
     var order: String
     var target: int = -1
     var charge_state: String
+    var cavalry_gait := ""
+    var charge_reach := 0.0
     var momentum: float
     var pursuit: int = -1
     # Optional live-movement inspection fields; old recordings retain defaults.
@@ -44,6 +49,18 @@ class UnitState extends RefCounted:
     var crossing: String=""
     var road: String=""
     var route_points: Array=[]
+    var march_positions := PackedVector2Array()
+    var shared_march := false
+    var march_footprint_clear := true
+    var full_strength_models := false
+    var march_facings := PackedFloat32Array()
+    var march_identities := PackedInt32Array()
+    var crew_positions := PackedVector2Array()
+    var crew_facings := PackedFloat32Array()
+    var crew_identities := PackedInt32Array()
+    var march_target: Variant = null
+    var march_target_facing: float = 0.0
+    var march_slots := PackedVector2Array()
     var fatigue: float = 0
     var transition_left: float = 0
     var next_formation: String = ""
@@ -59,12 +76,16 @@ class UnitState extends RefCounted:
     var combat_capable: bool = false
     var weapon_range: float = 0
     var reload_left: float = 0
+    var magazine_rounds: int = 0
+    var reloading_rifles: int = 0
     var fire_lane: float = 1
     var sight_state: String = "none"
     var sight_transmission: float = 1
     var forest_cover: float = 0
+    var status_flags: int = 0
     var slope: float = 0
     var last_volley_shots: int = 0
+    var last_volley_rank: String = ""
     var last_volley_probability: float = 0
     var ranged_capable: bool = false
     var melee_capable: bool = false
@@ -98,6 +119,7 @@ class UnitState extends RefCounted:
     var target_score: float=0
     var upgrades: Array=[]
     var upgrade_effects: String=""
+    var advance_in_formation := false
     var infantry_charging: bool=false
     var charge_distance: float = 0
     var guns: int = 0
@@ -105,12 +127,14 @@ class UnitState extends RefCounted:
     var setup_left: float = 0
     var limber_left: float = 0
     var hold_fire: bool = false
+    var ammunition: String = "automatic"
     var reload_seconds: float = 0
     var ability: String = ""
     var drill: float = 0
     var aimed: float = 1
 
 class ShotState extends RefCounted:
+    var type: String = "round_shot"
     var id: int
     var position: Vector2
     var velocity: Vector2
@@ -172,6 +196,9 @@ class TerrainData extends RefCounted:
     func forest_density(point: Vector2) -> float:
         var density := 0.0
         for f in forests:
+            if f.has("points"):
+                if Geometry2D.is_point_in_polygon(point, PackedVector2Array(f.points)):density = maxf(density, f.density)
+                continue
             var delta: Vector2 = (point - f.center) / f.radius
             var t := clampf((1.0 - delta.length()) / 0.2, 0.0, 1.0)
             density = maxf(density, f.density * t * t * (3.0 - 2.0 * t))

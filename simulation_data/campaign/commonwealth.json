@@ -4,7 +4,8 @@
     "upgradeLimit": 3,
     "autoReplenish": 0.2,
     "rewardReplenish": 0.6,
-    "decisiveSurvival": 0.55
+    "decisiveSurvival": 0.55,
+    "reserveRecoveryBonus": 0.25
   },
   "startingUnits": [
     "commonwealth_regulars",
@@ -166,7 +167,7 @@
       "stage": 1,
       "title": "The Frontier",
       "date": "April 1796",
-      "briefing": "Kościuszko orders your detachment to repel the Prussian advance. Keep your firing line together and preserve the citizen formations.",
+      "briefing": "Kościuszko orders your detachment to repel the Prussian advance. Keep your firing line together and preserve the citizen formations. Farmsteads on the flanks break sight lines. Wheat fields and low hedges offer light protection.",
       "knownEnemy": "Bülow: three infantry battalions and a cavalry detachment.",
       "startingUnits": [],
       "deployment": [
@@ -191,63 +192,63 @@
           "y": 780
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 160
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 315
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 470
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 625
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 780
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 160
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 315
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 470
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 625
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 780
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 160
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 315
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 470
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 625
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 780
         }
       ],
@@ -281,7 +282,64 @@
           }
         ],
         "terrain": {
-          "hills": [],
+          "hills": [
+            {
+              "x": 365,
+              "y": 360,
+              "radiusX": 230,
+              "radiusY": 315,
+              "height": 3.6
+            },
+            {
+              "x": 910,
+              "y": 705,
+              "radiusX": 225,
+              "radiusY": 265,
+              "height": 4.3
+            },
+            {
+              "x": 705,
+              "y": 125,
+              "radiusX": 225,
+              "radiusY": 230,
+              "height": 2.3
+            },
+            {
+              "x": 670,
+              "y": 560,
+              "radiusX": 185,
+              "radiusY": 190,
+              "height": -2.7
+            },
+            {
+              "x": 143,
+              "y": 812,
+              "radiusX": 170,
+              "radiusY": 163,
+              "height": -1.4
+            },
+            {
+              "x": 1130,
+              "y": 452,
+              "radiusX": 145,
+              "radiusY": 207,
+              "height": 6.7
+            },
+            {
+              "x": 493,
+              "y": 983,
+              "radiusX": 160,
+              "radiusY": 138,
+              "height": 6.7
+            },
+            {
+              "x": 826,
+              "y": 35,
+              "radiusX": 160,
+              "radiusY": 125,
+              "height": 2.7
+            }
+          ],
           "forests": [
             {
               "x": 500,
@@ -289,10 +347,610 @@
               "radiusX": 100,
               "radiusY": 80,
               "density": 0.4
+            },
+            {
+              "x": 1068,
+              "y": 246,
+              "radiusX": 69,
+              "radiusY": 52,
+              "density": 0.3
+            },
+            {
+              "x": 738,
+              "y": 914,
+              "radiusX": 72,
+              "radiusY": 53,
+              "density": 0.27
             }
           ],
           "environment": {
-            "version": 1
+            "version": 1,
+            "buildings": [
+              {
+                "id": "frontier-farmhouse",
+                "position": {
+                  "x": 615,
+                  "y": 153
+                },
+                "facing": -0.2,
+                "width": 13,
+                "length": 25,
+                "wallHeight": 4.3,
+                "roofHeight": 3.0,
+                "kind": "farmhouse"
+              },
+              {
+                "id": "frontier-barn",
+                "position": {
+                  "x": 644,
+                  "y": 111
+                },
+                "facing": 1.37,
+                "width": 17,
+                "length": 28,
+                "wallHeight": 5.0,
+                "roofHeight": 3.7,
+                "kind": "barn"
+              },
+              {
+                "id": "frontier-storehouse",
+                "position": {
+                  "x": 658,
+                  "y": 155
+                },
+                "facing": -0.2,
+                "width": 10,
+                "length": 12,
+                "wallHeight": 3.4,
+                "roofHeight": 2.1,
+                "kind": "storehouse"
+              },
+              {
+                "id": "frontier-south-farmhouse",
+                "position": {
+                  "x": 365,
+                  "y": 887
+                },
+                "facing": 0.24,
+                "width": 13,
+                "length": 24,
+                "wallHeight": 4.4,
+                "roofHeight": 2.9,
+                "kind": "farmhouse"
+              },
+              {
+                "id": "frontier-south-barn",
+                "position": {
+                  "x": 415,
+                  "y": 916
+                },
+                "facing": 0.24,
+                "width": 16,
+                "length": 25,
+                "wallHeight": 5.2,
+                "roofHeight": 3.4,
+                "kind": "barn"
+              },
+              {
+                "id": "frontier-south-storehouse",
+                "position": {
+                  "x": 397,
+                  "y": 873
+                },
+                "facing": -0.18,
+                "width": 9,
+                "length": 12,
+                "wallHeight": 3.4,
+                "roofHeight": 2.0,
+                "kind": "storehouse"
+              },
+              {
+                "id": "frontier-east-farmhouse",
+                "position": {
+                  "x": 988,
+                  "y": 489
+                },
+                "facing": 0.22,
+                "width": 13,
+                "length": 26,
+                "wallHeight": 4.5,
+                "roofHeight": 3.0,
+                "kind": "farmhouse"
+              },
+              {
+                "id": "frontier-east-barn",
+                "position": {
+                  "x": 1038,
+                  "y": 495
+                },
+                "facing": 1.7,
+                "width": 17,
+                "length": 27,
+                "wallHeight": 5.0,
+                "roofHeight": 3.6,
+                "kind": "barn"
+              },
+              {
+                "id": "frontier-east-storehouse",
+                "position": {
+                  "x": 1064,
+                  "y": 522
+                },
+                "facing": 0.16,
+                "width": 10,
+                "length": 13,
+                "wallHeight": 3.5,
+                "roofHeight": 2.1,
+                "kind": "storehouse"
+              }
+            ],
+            "wheatFields": [
+              {
+                "id": "frontier-east-wheat",
+                "position": {
+                  "x": 732,
+                  "y": 148
+                },
+                "facing": -0.2,
+                "width": 64,
+                "length": 102,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "frontier-south-wheat",
+                "position": {
+                  "x": 641,
+                  "y": 220
+                },
+                "facing": 0.1,
+                "width": 54,
+                "length": 108,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "frontier-south-upper-wheat",
+                "position": {
+                  "x": 470,
+                  "y": 853
+                },
+                "facing": 0.24,
+                "width": 52,
+                "length": 118,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "frontier-south-lower-wheat",
+                "position": {
+                  "x": 285,
+                  "y": 921
+                },
+                "facing": -0.16,
+                "width": 56,
+                "length": 112,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "frontier-east-upper-wheat",
+                "position": {
+                  "x": 1028,
+                  "y": 423
+                },
+                "facing": 0.19,
+                "width": 50,
+                "length": 128,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "frontier-east-lower-wheat",
+                "position": {
+                  "x": 1082,
+                  "y": 578
+                },
+                "facing": 0.14,
+                "width": 60,
+                "length": 112,
+                "musketExposure": 0.96
+              }
+            ],
+            "roads": [
+              {
+                "id": "frontier-north-track",
+                "name": "North Farm track",
+                "points": [
+                  {
+                    "x": 536,
+                    "y": 193
+                  },
+                  {
+                    "x": 588,
+                    "y": 193
+                  },
+                  {
+                    "x": 636,
+                    "y": 176
+                  },
+                  {
+                    "x": 672,
+                    "y": 174
+                  },
+                  {
+                    "x": 672,
+                    "y": 107
+                  },
+                  {
+                    "x": 690,
+                    "y": 70
+                  },
+                  {
+                    "x": 792,
+                    "y": 58
+                  }
+                ],
+                "width": 4.2,
+                "surface": "track",
+                "multiplier": 0.9
+              },
+              {
+                "id": "frontier-south-track",
+                "name": "South Farm track",
+                "points": [
+                  {
+                    "x": 183,
+                    "y": 905
+                  },
+                  {
+                    "x": 223,
+                    "y": 879
+                  },
+                  {
+                    "x": 309,
+                    "y": 868
+                  },
+                  {
+                    "x": 343,
+                    "y": 866
+                  },
+                  {
+                    "x": 348,
+                    "y": 907
+                  },
+                  {
+                    "x": 382,
+                    "y": 908
+                  },
+                  {
+                    "x": 418,
+                    "y": 899
+                  },
+                  {
+                    "x": 460,
+                    "y": 911
+                  },
+                  {
+                    "x": 533,
+                    "y": 944
+                  }
+                ],
+                "width": 4.5,
+                "surface": "track",
+                "multiplier": 0.9
+              },
+              {
+                "id": "frontier-east-track",
+                "name": "East Farm track",
+                "points": [
+                  {
+                    "x": 895,
+                    "y": 485
+                  },
+                  {
+                    "x": 940,
+                    "y": 496
+                  },
+                  {
+                    "x": 982,
+                    "y": 509
+                  },
+                  {
+                    "x": 1023,
+                    "y": 522
+                  },
+                  {
+                    "x": 1054,
+                    "y": 537
+                  },
+                  {
+                    "x": 1114,
+                    "y": 533
+                  },
+                  {
+                    "x": 1195,
+                    "y": 533
+                  }
+                ],
+                "width": 4.7,
+                "surface": "track",
+                "multiplier": 0.9
+              }
+            ],
+            "hedgerows": [
+              {
+                "id": "frontier-north-field-hedge",
+                "points": [
+                  {
+                    "x": 574,
+                    "y": 239
+                  },
+                  {
+                    "x": 605,
+                    "y": 248
+                  },
+                  {
+                    "x": 653,
+                    "y": 256
+                  },
+                  {
+                    "x": 681,
+                    "y": 256
+                  }
+                ],
+                "width": 3.4,
+                "height": 1.35,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "frontier-north-yard-hedge",
+                "points": [
+                  {
+                    "x": 607,
+                    "y": 92
+                  },
+                  {
+                    "x": 631,
+                    "y": 87
+                  },
+                  {
+                    "x": 660,
+                    "y": 94
+                  }
+                ],
+                "width": 3.7,
+                "height": 1.48,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "frontier-south-west-hedge",
+                "points": [
+                  {
+                    "x": 228,
+                    "y": 893
+                  },
+                  {
+                    "x": 217,
+                    "y": 919
+                  },
+                  {
+                    "x": 233,
+                    "y": 949
+                  },
+                  {
+                    "x": 258,
+                    "y": 961
+                  }
+                ],
+                "width": 3.3,
+                "height": 1.28,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "frontier-south-boundary-hedge",
+                "points": [
+                  {
+                    "x": 318,
+                    "y": 955
+                  },
+                  {
+                    "x": 359,
+                    "y": 961
+                  },
+                  {
+                    "x": 406,
+                    "y": 956
+                  },
+                  {
+                    "x": 455,
+                    "y": 943
+                  }
+                ],
+                "width": 3.8,
+                "height": 1.52,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "frontier-south-upper-hedge",
+                "points": [
+                  {
+                    "x": 407,
+                    "y": 811
+                  },
+                  {
+                    "x": 451,
+                    "y": 818
+                  },
+                  {
+                    "x": 495,
+                    "y": 829
+                  },
+                  {
+                    "x": 532,
+                    "y": 838
+                  }
+                ],
+                "width": 3.4,
+                "height": 1.37,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "frontier-east-upper-hedge",
+                "points": [
+                  {
+                    "x": 956,
+                    "y": 389
+                  },
+                  {
+                    "x": 1001,
+                    "y": 393
+                  },
+                  {
+                    "x": 1041,
+                    "y": 396
+                  },
+                  {
+                    "x": 1101,
+                    "y": 409
+                  }
+                ],
+                "width": 3.7,
+                "height": 1.4,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "frontier-east-boundary-hedge",
+                "points": [
+                  {
+                    "x": 1145,
+                    "y": 553
+                  },
+                  {
+                    "x": 1154,
+                    "y": 585
+                  },
+                  {
+                    "x": 1151,
+                    "y": 615
+                  },
+                  {
+                    "x": 1137,
+                    "y": 646
+                  }
+                ],
+                "width": 3.8,
+                "height": 1.51,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "frontier-east-pasture-hedge",
+                "points": [
+                  {
+                    "x": 983,
+                    "y": 587
+                  },
+                  {
+                    "x": 1022,
+                    "y": 609
+                  },
+                  {
+                    "x": 1066,
+                    "y": 620
+                  },
+                  {
+                    "x": 1110,
+                    "y": 623
+                  }
+                ],
+                "width": 3.5,
+                "height": 1.38,
+                "musketExposure": 0.94
+              }
+            ],
+            "ponds": [
+              {
+                "id": "frontier-southwest-pond",
+                "points": [
+                  {
+                    "x": 82.36,
+                    "y": 845.0
+                  },
+                  {
+                    "x": 80.09,
+                    "y": 856.4
+                  },
+                  {
+                    "x": 75.36,
+                    "y": 867.06
+                  },
+                  {
+                    "x": 68.11,
+                    "y": 876.81
+                  },
+                  {
+                    "x": 57.97,
+                    "y": 884.93
+                  },
+                  {
+                    "x": 45.0,
+                    "y": 889.0
+                  },
+                  {
+                    "x": 31.4,
+                    "y": 886.85
+                  },
+                  {
+                    "x": 19.14,
+                    "y": 880.6
+                  },
+                  {
+                    "x": 9.4,
+                    "y": 870.86
+                  },
+                  {
+                    "x": 3.87,
+                    "y": 858.36
+                  },
+                  {
+                    "x": 2.46,
+                    "y": 845.0
+                  },
+                  {
+                    "x": 4.84,
+                    "y": 831.95
+                  },
+                  {
+                    "x": 10.92,
+                    "y": 820.24
+                  },
+                  {
+                    "x": 20.28,
+                    "y": 810.98
+                  },
+                  {
+                    "x": 32.05,
+                    "y": 805.14
+                  },
+                  {
+                    "x": 45.0,
+                    "y": 803.27
+                  },
+                  {
+                    "x": 57.82,
+                    "y": 805.53
+                  },
+                  {
+                    "x": 69.1,
+                    "y": 811.83
+                  },
+                  {
+                    "x": 77.36,
+                    "y": 821.49
+                  },
+                  {
+                    "x": 81.71,
+                    "y": 833.07
+                  }
+                ],
+                "waterHeight": -0.62
+              }
+            ]
           }
         },
         "units": [
@@ -378,7 +1036,7 @@
       "stage": 2,
       "title": "The Forest Road",
       "date": "May 1796",
-      "briefing": "Joseph Louis Cook and the allied detachment join the defence of a wooded road. Stop the column reaching the western exit for six minutes; forcing its army to break also succeeds.",
+      "briefing": "Joseph Louis Cook and the allied detachment join the defence of a wooded road. Hold the western exit for six minutes or break the Prussian army. Expect the Prussians to deploy against defenders along the road.",
       "knownEnemy": "A Prussian marching column with cavalry support.",
       "startingUnits": [],
       "deployment": [
@@ -403,63 +1061,63 @@
           "y": 780
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 160
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 315
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 470
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 625
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 780
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 160
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 315
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 470
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 625
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 780
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 160
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 315
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 470
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 625
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 780
         }
       ],
@@ -493,7 +1151,40 @@
           }
         ],
         "terrain": {
-          "hills": [],
+          "hills": [
+            {
+              "x": 395,
+              "y": 249,
+              "radiusX": 125,
+              "radiusY": 110,
+              "height": 20,
+              "compact": true
+            },
+            {
+              "x": 756,
+              "y": 683,
+              "radiusX": 145,
+              "radiusY": 127,
+              "height": 15,
+              "compact": true
+            },
+            {
+              "x": 1037,
+              "y": 252,
+              "radiusX": 130,
+              "radiusY": 119,
+              "height": 11,
+              "compact": true
+            },
+            {
+              "x": 542,
+              "y": 506,
+              "radiusX": 133,
+              "radiusY": 92,
+              "height": -2.4,
+              "compact": true
+            }
+          ],
           "forests": [
             {
               "x": 430,
@@ -522,8 +1213,68 @@
                     "y": 480
                   },
                   {
-                    "x": 1120,
+                    "x": 140,
                     "y": 480
+                  },
+                  {
+                    "x": 205,
+                    "y": 485
+                  },
+                  {
+                    "x": 270,
+                    "y": 506
+                  },
+                  {
+                    "x": 337,
+                    "y": 524
+                  },
+                  {
+                    "x": 405,
+                    "y": 526
+                  },
+                  {
+                    "x": 476,
+                    "y": 509
+                  },
+                  {
+                    "x": 544,
+                    "y": 483
+                  },
+                  {
+                    "x": 615,
+                    "y": 459
+                  },
+                  {
+                    "x": 684,
+                    "y": 448
+                  },
+                  {
+                    "x": 753,
+                    "y": 456
+                  },
+                  {
+                    "x": 820,
+                    "y": 474
+                  },
+                  {
+                    "x": 886,
+                    "y": 502
+                  },
+                  {
+                    "x": 950,
+                    "y": 523
+                  },
+                  {
+                    "x": 1018,
+                    "y": 525
+                  },
+                  {
+                    "x": 1081,
+                    "y": 519
+                  },
+                  {
+                    "x": 1120,
+                    "y": 512
                   }
                 ],
                 "width": 12,
@@ -608,91 +1359,17 @@
               "duration": 360
             }
           ],
-          "directives": [
+          "assignments": [
             {
-              "unitId": 100,
-              "waypoints": [
-                {
-                  "x": 540,
-                  "y": 480
-                },
-                {
-                  "x": 140,
-                  "y": 480
-                }
-              ],
-              "arrival": 0,
-              "after": "attack",
-              "convoy": false,
-              "formation": "column"
-            },
-            {
-              "unitId": 101,
-              "waypoints": [
-                {
-                  "x": 540,
-                  "y": 480
-                },
-                {
-                  "x": 140,
-                  "y": 480
-                }
-              ],
-              "arrival": 0,
-              "after": "attack",
-              "convoy": false,
-              "formation": "column"
-            },
-            {
-              "unitId": 102,
-              "waypoints": [
-                {
-                  "x": 540,
-                  "y": 480
-                },
-                {
-                  "x": 140,
-                  "y": 480
-                }
-              ],
-              "arrival": 0,
-              "after": "attack",
-              "convoy": false,
-              "formation": "column"
-            },
-            {
-              "unitId": 103,
-              "waypoints": [
-                {
-                  "x": 540,
-                  "y": 480
-                },
-                {
-                  "x": 140,
-                  "y": 480
-                }
-              ],
-              "arrival": 0,
-              "after": "attack",
-              "convoy": false,
-              "formation": "column"
-            },
-            {
-              "unitId": 104,
-              "waypoints": [
-                {
-                  "x": 540,
-                  "y": 480
-                },
-                {
-                  "x": 140,
-                  "y": 480
-                }
-              ],
-              "arrival": 0,
-              "after": "attack",
-              "convoy": false,
-              "formation": "column"
+              "id": "forest-road-prussian-assault",
+              "army": 1,
+              "kind": "assault",
+              "position": {
+                "x": 140,
+                "y": 480
+              },
+              "radius": 90,
+              "objectiveId": "primary"
             }
           ],
           "timeout": 900
@@ -714,7 +1391,7 @@
       "stage": 3,
       "title": "Defence of the Vistula",
       "date": "June 1796",
-      "briefing": "Hold the eastern bank for eight minutes. Despard’s expedition arrives after one minute. Enemy battalions have authored bridge and ford approach orders; all must cross physically.",
+      "briefing": "Hold the eastern bank for eight minutes. Despard’s expedition arrives after one minute. The Prussian battery can fire from the western bank while its infantry assembles for a crossing.",
       "knownEnemy": "Blücher leads infantry and cavalry supported by a battery and a second wave.",
       "startingUnits": [],
       "deployment": [
@@ -739,63 +1416,63 @@
           "y": 770
         },
         {
-          "x": 950,
+          "x": 942,
           "y": 150
         },
         {
-          "x": 950,
+          "x": 942,
           "y": 305
         },
         {
-          "x": 950,
+          "x": 942,
           "y": 460
         },
         {
-          "x": 950,
+          "x": 942,
           "y": 615
         },
         {
-          "x": 950,
+          "x": 942,
           "y": 770
         },
         {
-          "x": 1050,
+          "x": 1033,
           "y": 150
         },
         {
-          "x": 1050,
+          "x": 1033,
           "y": 305
         },
         {
-          "x": 1050,
+          "x": 1033,
           "y": 460
         },
         {
-          "x": 1050,
+          "x": 1033,
           "y": 615
         },
         {
-          "x": 1050,
+          "x": 1033,
           "y": 770
         },
         {
-          "x": 1150,
+          "x": 1125,
           "y": 150
         },
         {
-          "x": 1150,
+          "x": 1125,
           "y": 305
         },
         {
-          "x": 1150,
+          "x": 1125,
           "y": 460
         },
         {
-          "x": 1150,
+          "x": 1125,
           "y": 615
         },
         {
-          "x": 1150,
+          "x": 1125,
           "y": 770
         }
       ],
@@ -829,27 +1506,225 @@
           }
         ],
         "terrain": {
-          "hills": [],
-          "forests": [],
+          "hills": [
+            {
+              "x": 136,
+              "y": 198,
+              "radiusX": 125,
+              "radiusY": 178,
+              "height": 13,
+              "compact": true
+            },
+            {
+              "x": 165,
+              "y": 804,
+              "radiusX": 124,
+              "radiusY": 147,
+              "height": 16,
+              "compact": true
+            },
+            {
+              "x": 344,
+              "y": 248,
+              "radiusX": 112,
+              "radiusY": 100,
+              "height": 3,
+              "compact": true
+            },
+            {
+              "x": 1012,
+              "y": 188,
+              "radiusX": 112,
+              "radiusY": 172,
+              "height": 17,
+              "compact": true
+            },
+            {
+              "x": 1083,
+              "y": 858,
+              "radiusX": 132,
+              "radiusY": 177,
+              "height": 23,
+              "compact": true
+            },
+            {
+              "x": 963,
+              "y": 525,
+              "radiusX": 110,
+              "radiusY": 103,
+              "height": 7,
+              "compact": true
+            },
+            {
+              "x": 337,
+              "y": 828,
+              "radiusX": 86,
+              "radiusY": 108,
+              "height": 5.5,
+              "compact": true
+            }
+          ],
+          "forests": [
+            {
+              "x": 134,
+              "y": 212,
+              "radiusX": 57,
+              "radiusY": 46,
+              "density": 0.52
+            },
+            {
+              "x": 435,
+              "y": 134,
+              "radiusX": 48,
+              "radiusY": 44,
+              "density": 0.54
+            },
+            {
+              "x": 143,
+              "y": 825,
+              "radiusX": 72,
+              "radiusY": 46,
+              "density": 0.6
+            },
+            {
+              "x": 182,
+              "y": 851,
+              "radiusX": 39,
+              "radiusY": 33,
+              "density": 0.35
+            },
+            {
+              "x": 513,
+              "y": 936,
+              "radiusX": 45,
+              "radiusY": 51,
+              "density": 0.54
+            },
+            {
+              "x": 762,
+              "y": 224,
+              "radiusX": 50,
+              "radiusY": 65,
+              "density": 0.52
+            },
+            {
+              "x": 1024,
+              "y": 240,
+              "radiusX": 58,
+              "radiusY": 43,
+              "density": 0.5
+            },
+            {
+              "x": 1154,
+              "y": 536,
+              "radiusX": 37,
+              "radiusY": 67,
+              "density": 0.57
+            },
+            {
+              "x": 1119,
+              "y": 846,
+              "radiusX": 47,
+              "radiusY": 49,
+              "density": 0.5
+            }
+          ],
           "environment": {
             "version": 1,
             "rivers": [
               {
                 "id": "vistula",
-                "name": "River laboratory",
+                "name": "Vistula",
                 "points": [
                   {
-                    "x": 600,
-                    "y": -100
+                    "x": 655,
+                    "y": 1100
+                  },
+                  {
+                    "x": 662,
+                    "y": 1000
+                  },
+                  {
+                    "x": 644,
+                    "y": 900
+                  },
+                  {
+                    "x": 612,
+                    "y": 816
+                  },
+                  {
+                    "x": 593,
+                    "y": 747
+                  },
+                  {
+                    "x": 590,
+                    "y": 682
                   },
                   {
                     "x": 600,
-                    "y": 1100
+                    "y": 610
+                  },
+                  {
+                    "x": 615,
+                    "y": 542
+                  },
+                  {
+                    "x": 610,
+                    "y": 472
+                  },
+                  {
+                    "x": 600,
+                    "y": 400
+                  },
+                  {
+                    "x": 591,
+                    "y": 333
+                  },
+                  {
+                    "x": 570,
+                    "y": 259
+                  },
+                  {
+                    "x": 565,
+                    "y": 193
+                  },
+                  {
+                    "x": 583,
+                    "y": 114
+                  },
+                  {
+                    "x": 610,
+                    "y": 36
+                  },
+                  {
+                    "x": 638,
+                    "y": -95
                   }
                 ],
                 "width": 90,
                 "waterHeight": -0.4,
-                "depth": 2
+                "depth": 2,
+                "widths": [
+                  126,
+                  124,
+                  110,
+                  100,
+                  86,
+                  68,
+                  65,
+                  84,
+                  90,
+                  82,
+                  90,
+                  108,
+                  123,
+                  125,
+                  110,
+                  95
+                ],
+                "bankHeight": 3.2,
+                "bankWidth": 32,
+                "flowSpeed": 2.4
               }
             ],
             "crossings": [
@@ -875,8 +1750,8 @@
                   "y": 650
                 },
                 "facing": 0,
-                "length": 140,
-                "width": 42,
+                "length": 168,
+                "width": 94,
                 "kind": "ford",
                 "fordDepth": "moderate",
                 "speed": 0.45
@@ -888,16 +1763,72 @@
                 "name": "Main road",
                 "points": [
                   {
-                    "x": 100,
+                    "x": 55,
+                    "y": 448
+                  },
+                  {
+                    "x": 110,
+                    "y": 439
+                  },
+                  {
+                    "x": 173,
+                    "y": 425
+                  },
+                  {
+                    "x": 227,
+                    "y": 415
+                  },
+                  {
+                    "x": 278,
+                    "y": 412
+                  },
+                  {
+                    "x": 333,
+                    "y": 419
+                  },
+                  {
+                    "x": 380,
+                    "y": 418
+                  },
+                  {
+                    "x": 435,
                     "y": 400
                   },
                   {
-                    "x": 600,
+                    "x": 530,
                     "y": 400
                   },
                   {
-                    "x": 1100,
+                    "x": 670,
                     "y": 400
+                  },
+                  {
+                    "x": 720,
+                    "y": 400
+                  },
+                  {
+                    "x": 786,
+                    "y": 387
+                  },
+                  {
+                    "x": 856,
+                    "y": 358
+                  },
+                  {
+                    "x": 924,
+                    "y": 345
+                  },
+                  {
+                    "x": 992,
+                    "y": 354
+                  },
+                  {
+                    "x": 1070,
+                    "y": 377
+                  },
+                  {
+                    "x": 1170,
+                    "y": 382
                   }
                 ],
                 "width": 10,
@@ -905,22 +1836,366 @@
               },
               {
                 "id": "ford_track",
-                "name": "Track",
+                "name": "Ford track",
                 "points": [
                   {
-                    "x": 100,
+                    "x": 64,
+                    "y": 691
+                  },
+                  {
+                    "x": 128,
+                    "y": 704
+                  },
+                  {
+                    "x": 198,
+                    "y": 702
+                  },
+                  {
+                    "x": 249,
+                    "y": 682
+                  },
+                  {
+                    "x": 288,
+                    "y": 657
+                  },
+                  {
+                    "x": 343,
+                    "y": 640
+                  },
+                  {
+                    "x": 384,
+                    "y": 638
+                  },
+                  {
+                    "x": 423,
+                    "y": 645
+                  },
+                  {
+                    "x": 457,
                     "y": 650
                   },
                   {
-                    "x": 600,
+                    "x": 516,
                     "y": 650
                   },
                   {
-                    "x": 1100,
+                    "x": 684,
                     "y": 650
+                  },
+                  {
+                    "x": 746,
+                    "y": 650
+                  },
+                  {
+                    "x": 805,
+                    "y": 664
+                  },
+                  {
+                    "x": 870,
+                    "y": 677
+                  },
+                  {
+                    "x": 923,
+                    "y": 685
+                  },
+                  {
+                    "x": 961,
+                    "y": 683
+                  },
+                  {
+                    "x": 1018,
+                    "y": 664
+                  },
+                  {
+                    "x": 1078,
+                    "y": 650
+                  },
+                  {
+                    "x": 1185,
+                    "y": 654
                   }
                 ],
                 "width": 7,
+                "surface": "track"
+              },
+              {
+                "id": "vistula-village-west",
+                "name": "Bending village street",
+                "points": [
+                  {
+                    "x": 278,
+                    "y": 412
+                  },
+                  {
+                    "x": 270,
+                    "y": 385
+                  },
+                  {
+                    "x": 266,
+                    "y": 359
+                  },
+                  {
+                    "x": 266,
+                    "y": 337
+                  },
+                  {
+                    "x": 270,
+                    "y": 313
+                  },
+                  {
+                    "x": 280,
+                    "y": 295
+                  },
+                  {
+                    "x": 294,
+                    "y": 282
+                  },
+                  {
+                    "x": 313,
+                    "y": 278
+                  },
+                  {
+                    "x": 330,
+                    "y": 269
+                  },
+                  {
+                    "x": 341,
+                    "y": 259
+                  },
+                  {
+                    "x": 352,
+                    "y": 242
+                  },
+                  {
+                    "x": 366,
+                    "y": 220
+                  },
+                  {
+                    "x": 374,
+                    "y": 188
+                  }
+                ],
+                "width": 6,
+                "surface": "track"
+              },
+              {
+                "id": "vistula-village-east",
+                "name": "Market lane",
+                "points": [
+                  {
+                    "x": 380,
+                    "y": 418
+                  },
+                  {
+                    "x": 387,
+                    "y": 394
+                  },
+                  {
+                    "x": 391,
+                    "y": 375
+                  },
+                  {
+                    "x": 397,
+                    "y": 347
+                  },
+                  {
+                    "x": 409,
+                    "y": 326
+                  },
+                  {
+                    "x": 402,
+                    "y": 308
+                  },
+                  {
+                    "x": 390,
+                    "y": 299
+                  },
+                  {
+                    "x": 375,
+                    "y": 293
+                  },
+                  {
+                    "x": 350,
+                    "y": 291
+                  },
+                  {
+                    "x": 326,
+                    "y": 284
+                  },
+                  {
+                    "x": 313,
+                    "y": 278
+                  }
+                ],
+                "width": 5,
+                "surface": "track"
+              },
+              {
+                "id": "vistula-village-market",
+                "name": "Orchard lane",
+                "points": [
+                  {
+                    "x": 341,
+                    "y": 259
+                  },
+                  {
+                    "x": 326,
+                    "y": 247
+                  },
+                  {
+                    "x": 316,
+                    "y": 241
+                  },
+                  {
+                    "x": 300,
+                    "y": 216
+                  },
+                  {
+                    "x": 279,
+                    "y": 204
+                  },
+                  {
+                    "x": 260,
+                    "y": 204
+                  },
+                  {
+                    "x": 241,
+                    "y": 209
+                  },
+                  {
+                    "x": 206,
+                    "y": 224
+                  }
+                ],
+                "width": 4.5,
+                "surface": "track"
+              },
+              {
+                "id": "vistula-village-south",
+                "name": "Southern cottages lane",
+                "points": [
+                  {
+                    "x": 333,
+                    "y": 419
+                  },
+                  {
+                    "x": 328,
+                    "y": 448
+                  },
+                  {
+                    "x": 334,
+                    "y": 473
+                  },
+                  {
+                    "x": 346,
+                    "y": 487
+                  },
+                  {
+                    "x": 359,
+                    "y": 499
+                  },
+                  {
+                    "x": 367,
+                    "y": 514
+                  },
+                  {
+                    "x": 377,
+                    "y": 534
+                  },
+                  {
+                    "x": 399,
+                    "y": 554
+                  },
+                  {
+                    "x": 417,
+                    "y": 578
+                  },
+                  {
+                    "x": 425,
+                    "y": 608
+                  },
+                  {
+                    "x": 423,
+                    "y": 645
+                  }
+                ],
+                "width": 5,
+                "surface": "track"
+              },
+              {
+                "id": "vistula-mill-track",
+                "name": "Mill track",
+                "points": [
+                  {
+                    "x": 249,
+                    "y": 682
+                  },
+                  {
+                    "x": 248,
+                    "y": 725
+                  },
+                  {
+                    "x": 253,
+                    "y": 763
+                  },
+                  {
+                    "x": 268,
+                    "y": 790
+                  },
+                  {
+                    "x": 286,
+                    "y": 808
+                  },
+                  {
+                    "x": 311,
+                    "y": 818
+                  },
+                  {
+                    "x": 321,
+                    "y": 823
+                  }
+                ],
+                "width": 4.5,
+                "surface": "track"
+              },
+              {
+                "id": "vistula-east-farm-track",
+                "name": "East farm lane",
+                "points": [
+                  {
+                    "x": 961,
+                    "y": 683
+                  },
+                  {
+                    "x": 946,
+                    "y": 728
+                  },
+                  {
+                    "x": 929,
+                    "y": 764
+                  },
+                  {
+                    "x": 918,
+                    "y": 801
+                  },
+                  {
+                    "x": 919,
+                    "y": 834
+                  },
+                  {
+                    "x": 931,
+                    "y": 854
+                  },
+                  {
+                    "x": 942,
+                    "y": 871
+                  },
+                  {
+                    "x": 942,
+                    "y": 885
+                  }
+                ],
+                "width": 4.5,
                 "surface": "track"
               }
             ],
@@ -956,7 +2231,640 @@
             ],
             "weather": {
               "type": "clear"
-            }
+            },
+            "buildings": [
+              {
+                "id": "vistula-house-01",
+                "position": {
+                  "x": 301,
+                  "y": 255
+                },
+                "facing": -0.5,
+                "width": 8,
+                "length": 14,
+                "wallHeight": 3.0,
+                "roofHeight": 2.9,
+                "kind": "cottage"
+              },
+              {
+                "id": "vistula-house-02",
+                "position": {
+                  "x": 337,
+                  "y": 225
+                },
+                "facing": 0.42,
+                "width": 10,
+                "length": 17,
+                "wallHeight": 3.2,
+                "roofHeight": 2.6,
+                "kind": "cottage"
+              },
+              {
+                "id": "vistula-house-03",
+                "position": {
+                  "x": 351,
+                  "y": 194
+                },
+                "facing": 0.58,
+                "width": 8,
+                "length": 13,
+                "wallHeight": 3.8,
+                "roofHeight": 2.0,
+                "kind": "storehouse"
+              },
+              {
+                "id": "vistula-house-04",
+                "position": {
+                  "x": 394,
+                  "y": 218
+                },
+                "facing": 1.04,
+                "width": 11,
+                "length": 20,
+                "wallHeight": 4.5,
+                "roofHeight": 3.0,
+                "kind": "farmhouse"
+              },
+              {
+                "id": "vistula-house-05",
+                "position": {
+                  "x": 383,
+                  "y": 255
+                },
+                "facing": -0.28,
+                "width": 14,
+                "length": 24,
+                "wallHeight": 6.3,
+                "roofHeight": 3.1,
+                "kind": "manor"
+              },
+              {
+                "id": "vistula-house-06",
+                "position": {
+                  "x": 328,
+                  "y": 301
+                },
+                "facing": 0.2,
+                "width": 10,
+                "length": 15,
+                "wallHeight": 4.2,
+                "roofHeight": 2.8,
+                "kind": "farmhouse"
+              },
+              {
+                "id": "vistula-house-07",
+                "position": {
+                  "x": 349,
+                  "y": 274
+                },
+                "facing": 0.16,
+                "width": 7,
+                "length": 12,
+                "wallHeight": 3.1,
+                "roofHeight": 1.9,
+                "kind": "storehouse"
+              },
+              {
+                "id": "vistula-house-08",
+                "position": {
+                  "x": 375,
+                  "y": 316
+                },
+                "facing": 0.33,
+                "width": 8,
+                "length": 14,
+                "wallHeight": 3.3,
+                "roofHeight": 3.0,
+                "kind": "cottage"
+              },
+              {
+                "id": "vistula-house-09",
+                "position": {
+                  "x": 349,
+                  "y": 327
+                },
+                "facing": -0.3,
+                "width": 10,
+                "length": 16,
+                "wallHeight": 4.3,
+                "roofHeight": 2.6,
+                "kind": "farmhouse"
+              },
+              {
+                "id": "vistula-house-10",
+                "position": {
+                  "x": 308,
+                  "y": 321
+                },
+                "facing": 0.62,
+                "width": 13,
+                "length": 22,
+                "wallHeight": 4.9,
+                "roofHeight": 3.5,
+                "kind": "barn"
+              },
+              {
+                "id": "vistula-house-11",
+                "position": {
+                  "x": 294,
+                  "y": 351
+                },
+                "facing": -0.09,
+                "width": 8,
+                "length": 13,
+                "wallHeight": 3.2,
+                "roofHeight": 2.7,
+                "kind": "cottage"
+              },
+              {
+                "id": "vistula-house-12",
+                "position": {
+                  "x": 401,
+                  "y": 280
+                },
+                "facing": -0.44,
+                "width": 9,
+                "length": 15,
+                "wallHeight": 4.2,
+                "roofHeight": 2.6,
+                "kind": "farmhouse"
+              },
+              {
+                "id": "vistula-house-13",
+                "position": {
+                  "x": 431,
+                  "y": 303
+                },
+                "facing": 0.98,
+                "width": 13,
+                "length": 22,
+                "wallHeight": 5.1,
+                "roofHeight": 3.4,
+                "kind": "barn"
+              },
+              {
+                "id": "vistula-house-14",
+                "position": {
+                  "x": 266,
+                  "y": 246
+                },
+                "facing": 0.2,
+                "width": 9,
+                "length": 13,
+                "wallHeight": 3.2,
+                "roofHeight": 2.7,
+                "kind": "cottage"
+              },
+              {
+                "id": "vistula-house-15",
+                "position": {
+                  "x": 306,
+                  "y": 473
+                },
+                "facing": 0.23,
+                "width": 9,
+                "length": 15,
+                "wallHeight": 3.3,
+                "roofHeight": 2.7,
+                "kind": "cottage"
+              },
+              {
+                "id": "vistula-house-16",
+                "position": {
+                  "x": 336,
+                  "y": 516
+                },
+                "facing": -0.49,
+                "width": 11,
+                "length": 18,
+                "wallHeight": 4.0,
+                "roofHeight": 2.8,
+                "kind": "farmhouse"
+              },
+              {
+                "id": "vistula-house-17",
+                "position": {
+                  "x": 393,
+                  "y": 503
+                },
+                "facing": 0.79,
+                "width": 10,
+                "length": 17,
+                "wallHeight": 4.1,
+                "roofHeight": 2.5,
+                "kind": "barn"
+              },
+              {
+                "id": "vistula-house-18",
+                "position": {
+                  "x": 365,
+                  "y": 554
+                },
+                "facing": -0.62,
+                "width": 7,
+                "length": 11,
+                "wallHeight": 3.1,
+                "roofHeight": 1.9,
+                "kind": "storehouse"
+              },
+              {
+                "id": "vistula-east-farmhouse",
+                "position": {
+                  "x": 964,
+                  "y": 868
+                },
+                "facing": -0.18,
+                "width": 12,
+                "length": 22,
+                "wallHeight": 4.7,
+                "roofHeight": 3.3,
+                "kind": "farmhouse"
+              },
+              {
+                "id": "vistula-east-farm-barn",
+                "position": {
+                  "x": 957,
+                  "y": 903
+                },
+                "facing": 0.78,
+                "width": 14,
+                "length": 27,
+                "wallHeight": 5.0,
+                "roofHeight": 3.8,
+                "kind": "barn"
+              },
+              {
+                "id": "vistula-east-farm-store",
+                "position": {
+                  "x": 922,
+                  "y": 897
+                },
+                "facing": -0.39,
+                "width": 8,
+                "length": 13,
+                "wallHeight": 3.3,
+                "roofHeight": 2.2,
+                "kind": "storehouse"
+              },
+              {
+                "id": "vistula-windmill",
+                "position": {
+                  "x": 339,
+                  "y": 827
+                },
+                "facing": 0.77,
+                "width": 11,
+                "length": 15,
+                "wallHeight": 12,
+                "roofHeight": 3.4,
+                "kind": "windmill"
+              }
+            ],
+            "wheatFields": [
+              {
+                "id": "vistula-mill-north-field",
+                "position": {
+                  "x": 325,
+                  "y": 756
+                },
+                "facing": -0.19,
+                "width": 49,
+                "length": 100,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "vistula-mill-east-field",
+                "position": {
+                  "x": 400,
+                  "y": 834
+                },
+                "facing": 0.47,
+                "width": 46,
+                "length": 69,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "vistula-mill-south-field",
+                "position": {
+                  "x": 329,
+                  "y": 909
+                },
+                "facing": -0.28,
+                "width": 51,
+                "length": 108,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "vistula-mill-west-field",
+                "position": {
+                  "x": 263,
+                  "y": 852
+                },
+                "facing": 0.31,
+                "width": 44,
+                "length": 56,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "vistula-east-farm-west-field",
+                "position": {
+                  "x": 868,
+                  "y": 853
+                },
+                "facing": -0.24,
+                "width": 49,
+                "length": 72,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "vistula-east-farm-north-field",
+                "position": {
+                  "x": 979,
+                  "y": 816
+                },
+                "facing": 0.34,
+                "width": 43,
+                "length": 80,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "vistula-east-farm-south-field",
+                "position": {
+                  "x": 986,
+                  "y": 950
+                },
+                "facing": -0.26,
+                "width": 40,
+                "length": 110,
+                "musketExposure": 0.96
+              }
+            ],
+            "hedgerows": [
+              {
+                "id": "vistula-village-north-hedge",
+                "points": [
+                  {
+                    "x": 240,
+                    "y": 174
+                  },
+                  {
+                    "x": 265,
+                    "y": 173
+                  },
+                  {
+                    "x": 287,
+                    "y": 177
+                  },
+                  {
+                    "x": 308,
+                    "y": 172
+                  }
+                ],
+                "width": 3.2,
+                "height": 1.3,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "vistula-village-orchard-hedge",
+                "points": [
+                  {
+                    "x": 398,
+                    "y": 183
+                  },
+                  {
+                    "x": 421,
+                    "y": 193
+                  },
+                  {
+                    "x": 432,
+                    "y": 214
+                  },
+                  {
+                    "x": 435,
+                    "y": 244
+                  },
+                  {
+                    "x": 446,
+                    "y": 258
+                  }
+                ],
+                "width": 3.4,
+                "height": 1.4,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "vistula-village-south-hedge",
+                "points": [
+                  {
+                    "x": 276,
+                    "y": 512
+                  },
+                  {
+                    "x": 287,
+                    "y": 528
+                  },
+                  {
+                    "x": 291,
+                    "y": 552
+                  },
+                  {
+                    "x": 308,
+                    "y": 571
+                  },
+                  {
+                    "x": 344,
+                    "y": 574
+                  }
+                ],
+                "width": 3.1,
+                "height": 1.2,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "vistula-mill-field-hedge",
+                "points": [
+                  {
+                    "x": 271,
+                    "y": 730
+                  },
+                  {
+                    "x": 295,
+                    "y": 720
+                  },
+                  {
+                    "x": 320,
+                    "y": 722
+                  },
+                  {
+                    "x": 351,
+                    "y": 716
+                  },
+                  {
+                    "x": 371,
+                    "y": 721
+                  }
+                ],
+                "width": 3.2,
+                "height": 1.4,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "vistula-mill-east-hedge",
+                "points": [
+                  {
+                    "x": 440,
+                    "y": 809
+                  },
+                  {
+                    "x": 449,
+                    "y": 831
+                  },
+                  {
+                    "x": 442,
+                    "y": 854
+                  },
+                  {
+                    "x": 427,
+                    "y": 878
+                  }
+                ],
+                "width": 3.4,
+                "height": 1.5,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "vistula-mill-south-hedge",
+                "points": [
+                  {
+                    "x": 267,
+                    "y": 949
+                  },
+                  {
+                    "x": 292,
+                    "y": 951
+                  },
+                  {
+                    "x": 324,
+                    "y": 946
+                  },
+                  {
+                    "x": 351,
+                    "y": 938
+                  },
+                  {
+                    "x": 393,
+                    "y": 931
+                  }
+                ],
+                "width": 3.1,
+                "height": 1.2,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "vistula-east-farm-north-hedge",
+                "points": [
+                  {
+                    "x": 930,
+                    "y": 791
+                  },
+                  {
+                    "x": 956,
+                    "y": 787
+                  },
+                  {
+                    "x": 980,
+                    "y": 792
+                  },
+                  {
+                    "x": 1004,
+                    "y": 795
+                  }
+                ],
+                "width": 3.7,
+                "height": 1.4,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "vistula-east-farm-yard-hedge",
+                "points": [
+                  {
+                    "x": 991,
+                    "y": 853
+                  },
+                  {
+                    "x": 1013,
+                    "y": 859
+                  },
+                  {
+                    "x": 1020,
+                    "y": 879
+                  },
+                  {
+                    "x": 1018,
+                    "y": 898
+                  }
+                ],
+                "width": 3.4,
+                "height": 1.4,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "vistula-east-bank-hedge",
+                "points": [
+                  {
+                    "x": 732,
+                    "y": 512
+                  },
+                  {
+                    "x": 753,
+                    "y": 521
+                  },
+                  {
+                    "x": 769,
+                    "y": 519
+                  },
+                  {
+                    "x": 797,
+                    "y": 530
+                  },
+                  {
+                    "x": 822,
+                    "y": 528
+                  }
+                ],
+                "width": 3.6,
+                "height": 1.45,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "vistula-north-meadow-hedge",
+                "points": [
+                  {
+                    "x": 829,
+                    "y": 226
+                  },
+                  {
+                    "x": 847,
+                    "y": 240
+                  },
+                  {
+                    "x": 868,
+                    "y": 246
+                  },
+                  {
+                    "x": 879,
+                    "y": 268
+                  },
+                  {
+                    "x": 902,
+                    "y": 276
+                  }
+                ],
+                "width": 3.1,
+                "height": 1.35,
+                "musketExposure": 0.94
+              }
+            ]
           }
         },
         "units": [
@@ -1188,7 +3096,35 @@
             }
           ],
           "timeout": 750,
-          "playerZone": "east"
+          "playerZone": "east",
+          "assignments": [
+            {
+              "id": "vistula-battery",
+              "army": 1,
+              "kind": "bombard",
+              "position": { "x": 498, "y": 510 },
+              "units": [103],
+              "objectiveId": "primary",
+              "deployAtPost": true
+            }
+          ],
+          "crossingAssault": {
+            "army": 1,
+            "objectiveId": "primary",
+            "units": [100, 101, 102, 104, 105, 106],
+            "routes": [
+              {
+                "crossing": "main_bridge",
+                "assembly": { "x": 453, "y": 400 },
+                "landing": { "x": 792, "y": 400 }
+              },
+              {
+                "crossing": "south_ford",
+                "assembly": { "x": 475, "y": 650 },
+                "landing": { "x": 756, "y": 650 }
+              }
+            ]
+          }
         }
       },
       "defensiveSlots": [
@@ -1232,63 +3168,63 @@
           "y": 780
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 160
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 315
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 470
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 625
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 780
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 160
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 315
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 470
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 625
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 780
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 160
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 315
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 470
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 625
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 780
         }
       ],
@@ -1508,23 +3444,43 @@
           "y": 750
         },
         {
-          "x": 510,
+          "x": 480,
           "y": 150
         },
         {
-          "x": 510,
+          "x": 480,
           "y": 300
         },
         {
-          "x": 510,
+          "x": 480,
           "y": 450
         },
         {
-          "x": 510,
+          "x": 480,
           "y": 600
         },
         {
-          "x": 510,
+          "x": 480,
+          "y": 750
+        },
+        {
+          "x": 540,
+          "y": 150
+        },
+        {
+          "x": 540,
+          "y": 300
+        },
+        {
+          "x": 540,
+          "y": 450
+        },
+        {
+          "x": 540,
+          "y": 600
+        },
+        {
+          "x": 540,
           "y": 750
         },
         {
@@ -1545,26 +3501,6 @@
         },
         {
           "x": 600,
-          "y": 750
-        },
-        {
-          "x": 690,
-          "y": 150
-        },
-        {
-          "x": 690,
-          "y": 300
-        },
-        {
-          "x": 690,
-          "y": 450
-        },
-        {
-          "x": 690,
-          "y": 600
-        },
-        {
-          "x": 690,
           "y": 750
         }
       ],
@@ -1753,7 +3689,7 @@
       "stage": 5,
       "title": "The Two Eagles",
       "date": "July 1796",
-      "briefing": "Prussia and Russia converge. Hold the road junction for nine minutes or break the offensive. The rescue provides an allied support battalion; severed supplies remove one Russian assault battalion.",
+      "briefing": "Prussia and Russia converge in a rain-soaked valley. Hold the western road junction for nine minutes or break the offensive. Ridge tracks, copses and a smallholding offer alternate approaches. The rescue provides an allied support battalion; severed supplies remove one Russian assault battalion.",
       "knownEnemy": "Blücher, Bagration and Platov coordinate a mixed offensive.",
       "startingUnits": [],
       "deployment": [
@@ -1778,69 +3714,70 @@
           "y": 780
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 160
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 315
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 470
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 625
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 780
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 160
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 315
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 470
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 625
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 780
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 160
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 315
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 470
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 625
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 780
         }
       ],
       "scenario": {
         "version": 1,
         "name": "The Two Eagles",
+        "aiDeploymentAreas": [],
         "width": 1200,
         "height": 1000,
         "duration": 800,
@@ -1868,41 +3805,765 @@
           }
         ],
         "terrain": {
-          "hills": [],
+          "hills": [
+            {
+              "x": 463,
+              "y": 106,
+              "radiusX": 120,
+              "radiusY": 80,
+              "height": 113,
+              "compact": true
+            },
+            {
+              "x": 745,
+              "y": 882,
+              "radiusX": 149,
+              "radiusY": 106,
+              "height": 120,
+              "compact": true
+            },
+            {
+              "x": 960,
+              "y": 895,
+              "radiusX": 112,
+              "radiusY": 96,
+              "height": 65,
+              "compact": true
+            },
+            {
+              "x": 1105,
+              "y": 640,
+              "radiusX": 105,
+              "radiusY": 80,
+              "height": 34,
+              "compact": true
+            },
+            {
+              "x": 241,
+              "y": 820,
+              "radiusX": 103,
+              "radiusY": 114,
+              "height": 52,
+              "compact": true
+            },
+            {
+              "x": 207,
+              "y": 200,
+              "radiusX": 94,
+              "radiusY": 85,
+              "height": 26,
+              "compact": true
+            },
+            {
+              "x": 310,
+              "y": 542,
+              "radiusX": 130,
+              "radiusY": 92,
+              "height": 7,
+              "compact": true
+            },
+            {
+              "x": 650,
+              "y": 528,
+              "radiusX": 130,
+              "radiusY": 89,
+              "height": -2,
+              "compact": true
+            }
+          ],
           "forests": [
             {
-              "x": 550,
-              "y": 200,
-              "radiusX": 150,
-              "radiusY": 120,
+              "x": 360,
+              "y": 124,
+              "radiusX": 63,
+              "radiusY": 53,
+              "density": 0.81
+            },
+            {
+              "x": 520,
+              "y": 158,
+              "radiusX": 87,
+              "radiusY": 68,
+              "density": 0.76
+            },
+            {
+              "x": 614,
+              "y": 286,
+              "radiusX": 56,
+              "radiusY": 46,
+              "density": 0.58
+            },
+            {
+              "x": 806,
+              "y": 243,
+              "radiusX": 79,
+              "radiusY": 63,
+              "density": 0.7
+            },
+            {
+              "x": 1025,
+              "y": 296,
+              "radiusX": 49,
+              "radiusY": 60,
+              "density": 0.62
+            },
+            {
+              "x": 189,
+              "y": 228,
+              "radiusX": 48,
+              "radiusY": 48,
               "density": 0.65
             },
             {
-              "x": 700,
-              "y": 800,
-              "radiusX": 130,
-              "radiusY": 140,
+              "x": 337,
+              "y": 699,
+              "radiusX": 53,
+              "radiusY": 46,
+              "density": 0.54
+            },
+            {
+              "x": 500,
+              "y": 602,
+              "radiusX": 52,
+              "radiusY": 44,
+              "density": 0.68
+            },
+            {
+              "x": 676,
+              "y": 741,
+              "radiusX": 74,
+              "radiusY": 68,
+              "density": 0.77
+            },
+            {
+              "x": 825,
+              "y": 710,
+              "radiusX": 63,
+              "radiusY": 48,
               "density": 0.65
+            },
+            {
+              "x": 956,
+              "y": 861,
+              "radiusX": 72,
+              "radiusY": 61,
+              "density": 0.74
+            },
+            {
+              "x": 1103,
+              "y": 633,
+              "radiusX": 56,
+              "radiusY": 54,
+              "density": 0.59
+            },
+            {
+              "x": 555,
+              "y": 915,
+              "radiusX": 59,
+              "radiusY": 43,
+              "density": 0.62
+            },
+            {
+              "x": 113,
+              "y": 703,
+              "radiusX": 35,
+              "radiusY": 41,
+              "density": 0.46
             }
           ],
           "environment": {
             "version": 1,
             "roads": [
               {
-                "id": "main",
-                "name": "Campaign road",
+                "id": "eagles-post-road",
+                "name": "Post road through the valley",
                 "points": [
                   {
-                    "x": 80,
+                    "x": 0,
+                    "y": 495
+                  },
+                  {
+                    "x": 72,
+                    "y": 487
+                  },
+                  {
+                    "x": 133,
                     "y": 470
                   },
                   {
-                    "x": 1120,
+                    "x": 184,
+                    "y": 459
+                  },
+                  {
+                    "x": 218,
+                    "y": 461
+                  },
+                  {
+                    "x": 250,
                     "y": 470
+                  },
+                  {
+                    "x": 296,
+                    "y": 485
+                  },
+                  {
+                    "x": 345,
+                    "y": 483
+                  },
+                  {
+                    "x": 415,
+                    "y": 458
+                  },
+                  {
+                    "x": 461,
+                    "y": 455
+                  },
+                  {
+                    "x": 500,
+                    "y": 470
+                  },
+                  {
+                    "x": 550,
+                    "y": 488
+                  },
+                  {
+                    "x": 625,
+                    "y": 499
+                  },
+                  {
+                    "x": 706,
+                    "y": 484
+                  },
+                  {
+                    "x": 769,
+                    "y": 454
+                  },
+                  {
+                    "x": 829,
+                    "y": 454
+                  },
+                  {
+                    "x": 903,
+                    "y": 477
+                  },
+                  {
+                    "x": 979,
+                    "y": 484
+                  },
+                  {
+                    "x": 1037,
+                    "y": 477
+                  },
+                  {
+                    "x": 1121,
+                    "y": 459
+                  },
+                  {
+                    "x": 1200,
+                    "y": 452
                   }
                 ],
                 "width": 12,
                 "surface": "mainRoad"
+              },
+              {
+                "id": "eagles-north-road",
+                "name": "North ridge road",
+                "points": [
+                  {
+                    "x": 250,
+                    "y": 470
+                  },
+                  {
+                    "x": 267,
+                    "y": 409
+                  },
+                  {
+                    "x": 304,
+                    "y": 356
+                  },
+                  {
+                    "x": 355,
+                    "y": 324
+                  },
+                  {
+                    "x": 426,
+                    "y": 315
+                  },
+                  {
+                    "x": 484,
+                    "y": 298
+                  },
+                  {
+                    "x": 523,
+                    "y": 269
+                  },
+                  {
+                    "x": 555,
+                    "y": 241
+                  },
+                  {
+                    "x": 582,
+                    "y": 210
+                  },
+                  {
+                    "x": 606,
+                    "y": 161
+                  },
+                  {
+                    "x": 625,
+                    "y": 96
+                  },
+                  {
+                    "x": 674,
+                    "y": 40
+                  },
+                  {
+                    "x": 714,
+                    "y": 0
+                  }
+                ],
+                "width": 7,
+                "surface": "track"
+              },
+              {
+                "id": "eagles-shoulder-track",
+                "name": "Woodcutters’ track",
+                "points": [
+                  {
+                    "x": 426,
+                    "y": 315
+                  },
+                  {
+                    "x": 477,
+                    "y": 336
+                  },
+                  {
+                    "x": 528,
+                    "y": 340
+                  },
+                  {
+                    "x": 588,
+                    "y": 333
+                  },
+                  {
+                    "x": 657,
+                    "y": 316
+                  },
+                  {
+                    "x": 710,
+                    "y": 330
+                  },
+                  {
+                    "x": 764,
+                    "y": 362
+                  },
+                  {
+                    "x": 821,
+                    "y": 376
+                  },
+                  {
+                    "x": 869,
+                    "y": 361
+                  },
+                  {
+                    "x": 920,
+                    "y": 338
+                  },
+                  {
+                    "x": 963,
+                    "y": 342
+                  },
+                  {
+                    "x": 1009,
+                    "y": 376
+                  },
+                  {
+                    "x": 1036,
+                    "y": 428
+                  },
+                  {
+                    "x": 1037,
+                    "y": 477
+                  }
+                ],
+                "width": 5.2,
+                "surface": "track"
+              },
+              {
+                "id": "eagles-farm-lane",
+                "name": "Farm lane",
+                "points": [
+                  {
+                    "x": 345,
+                    "y": 483
+                  },
+                  {
+                    "x": 341,
+                    "y": 531
+                  },
+                  {
+                    "x": 365,
+                    "y": 566
+                  },
+                  {
+                    "x": 423,
+                    "y": 596
+                  },
+                  {
+                    "x": 457,
+                    "y": 637
+                  },
+                  {
+                    "x": 470,
+                    "y": 691
+                  },
+                  {
+                    "x": 506,
+                    "y": 730
+                  },
+                  {
+                    "x": 561,
+                    "y": 759
+                  },
+                  {
+                    "x": 605,
+                    "y": 806
+                  },
+                  {
+                    "x": 618,
+                    "y": 875
+                  },
+                  {
+                    "x": 634,
+                    "y": 938
+                  },
+                  {
+                    "x": 677,
+                    "y": 1000
+                  }
+                ],
+                "width": 6.8,
+                "surface": "track"
+              },
+              {
+                "id": "eagles-common-track",
+                "name": "Track across the common",
+                "points": [
+                  {
+                    "x": 423,
+                    "y": 596
+                  },
+                  {
+                    "x": 469,
+                    "y": 572
+                  },
+                  {
+                    "x": 521,
+                    "y": 580
+                  },
+                  {
+                    "x": 584,
+                    "y": 606
+                  },
+                  {
+                    "x": 645,
+                    "y": 607
+                  },
+                  {
+                    "x": 707,
+                    "y": 586
+                  },
+                  {
+                    "x": 756,
+                    "y": 584
+                  },
+                  {
+                    "x": 805,
+                    "y": 604
+                  },
+                  {
+                    "x": 853,
+                    "y": 591
+                  },
+                  {
+                    "x": 929,
+                    "y": 550
+                  },
+                  {
+                    "x": 979,
+                    "y": 484
+                  }
+                ],
+                "width": 5.8,
+                "surface": "track"
+              },
+              {
+                "id": "eagles-mill-track",
+                "name": "Millers’ track",
+                "points": [
+                  {
+                    "x": 184,
+                    "y": 459
+                  },
+                  {
+                    "x": 171,
+                    "y": 510
+                  },
+                  {
+                    "x": 185,
+                    "y": 555
+                  },
+                  {
+                    "x": 219,
+                    "y": 576
+                  },
+                  {
+                    "x": 270,
+                    "y": 581
+                  },
+                  {
+                    "x": 311,
+                    "y": 576
+                  },
+                  {
+                    "x": 365,
+                    "y": 566
+                  }
+                ],
+                "width": 4.8,
+                "surface": "track"
+              }
+            ],
+            "buildings": [
+              {
+                "id": "eagles-smallholding",
+                "kind": "cottage",
+                "position": {
+                  "x": 381,
+                  "y": 553
+                },
+                "facing": 0.63,
+                "width": 16,
+                "length": 24,
+                "wallHeight": 3.8,
+                "roofHeight": 3.1
+              },
+              {
+                "id": "eagles-threshing-barn",
+                "kind": "barn",
+                "position": {
+                  "x": 412,
+                  "y": 563
+                },
+                "facing": 0.21,
+                "width": 14,
+                "length": 23,
+                "wallHeight": 4.7,
+                "roofHeight": 3.7
+              }
+            ],
+            "wheatFields": [
+              {
+                "id": "eagles-upper-strip",
+                "position": {
+                  "x": 412,
+                  "y": 508
+                },
+                "facing": 0.29,
+                "width": 31,
+                "length": 55,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "eagles-croft",
+                "position": {
+                  "x": 446,
+                  "y": 541
+                },
+                "facing": 0.23,
+                "width": 28,
+                "length": 44,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "eagles-long-strip",
+                "position": {
+                  "x": 385,
+                  "y": 622
+                },
+                "facing": 0.61,
+                "width": 33,
+                "length": 76,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "eagles-southern-strip",
+                "position": {
+                  "x": 421,
+                  "y": 652
+                },
+                "facing": 0.6,
+                "width": 28,
+                "length": 64,
+                "musketExposure": 0.96
+              },
+              {
+                "id": "eagles-junction-strip",
+                "position": {
+                  "x": 286,
+                  "y": 420
+                },
+                "facing": -0.13,
+                "width": 32,
+                "length": 55,
+                "musketExposure": 0.96
+              }
+            ],
+            "hedgerows": [
+              {
+                "id": "eagles-junction-hedge",
+                "points": [
+                  {
+                    "x": 232,
+                    "y": 411
+                  },
+                  {
+                    "x": 255,
+                    "y": 408
+                  },
+                  {
+                    "x": 271,
+                    "y": 405
+                  },
+                  {
+                    "x": 297,
+                    "y": 401
+                  }
+                ],
+                "width": 3.0,
+                "height": 1.35,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "eagles-north-field-hedge",
+                "points": [
+                  {
+                    "x": 359,
+                    "y": 513
+                  },
+                  {
+                    "x": 379,
+                    "y": 502
+                  },
+                  {
+                    "x": 398,
+                    "y": 494
+                  },
+                  {
+                    "x": 419,
+                    "y": 486
+                  }
+                ],
+                "width": 3.0,
+                "height": 1.35,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "eagles-smallholding-hedge",
+                "points": [
+                  {
+                    "x": 443,
+                    "y": 513
+                  },
+                  {
+                    "x": 456,
+                    "y": 528
+                  },
+                  {
+                    "x": 460,
+                    "y": 547
+                  },
+                  {
+                    "x": 461,
+                    "y": 558
+                  }
+                ],
+                "width": 3.0,
+                "height": 1.35,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "eagles-southern-hedge",
+                "points": [
+                  {
+                    "x": 347,
+                    "y": 607
+                  },
+                  {
+                    "x": 355,
+                    "y": 624
+                  },
+                  {
+                    "x": 370,
+                    "y": 645
+                  },
+                  {
+                    "x": 388,
+                    "y": 665
+                  }
+                ],
+                "width": 3.0,
+                "height": 1.35,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "eagles-common-hedge",
+                "points": [
+                  {
+                    "x": 531,
+                    "y": 643
+                  },
+                  {
+                    "x": 552,
+                    "y": 649
+                  },
+                  {
+                    "x": 570,
+                    "y": 660
+                  },
+                  {
+                    "x": 585,
+                    "y": 678
+                  }
+                ],
+                "width": 3.0,
+                "height": 1.35,
+                "musketExposure": 0.94
+              },
+              {
+                "id": "eagles-ridge-hedge",
+                "points": [
+                  {
+                    "x": 679,
+                    "y": 353
+                  },
+                  {
+                    "x": 699,
+                    "y": 355
+                  },
+                  {
+                    "x": 725,
+                    "y": 370
+                  },
+                  {
+                    "x": 745,
+                    "y": 383
+                  }
+                ],
+                "width": 3.0,
+                "height": 1.35,
+                "musketExposure": 0.94
               }
             ],
             "weather": {
@@ -2108,6 +4769,7 @@
             },
             {
               "unitId": 104,
+              "allowArmyRole": true,
               "waypoints": [
                 {
                   "x": 500,
@@ -2124,6 +4786,7 @@
             },
             {
               "unitId": 105,
+              "allowArmyRole": true,
               "waypoints": [
                 {
                   "x": 500,
@@ -2156,6 +4819,7 @@
             },
             {
               "unitId": 107,
+              "allowArmyRole": true,
               "waypoints": [
                 {
                   "x": 500,
@@ -2215,63 +4879,63 @@
           "y": 780
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 160
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 315
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 470
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 625
         },
         {
-          "x": 345,
+          "x": 313,
           "y": 780
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 160
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 315
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 470
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 625
         },
         {
-          "x": 440,
+          "x": 375,
           "y": 780
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 160
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 315
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 470
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 625
         },
         {
-          "x": 535,
+          "x": 438,
           "y": 780
         }
       ],
@@ -2551,6 +5215,7 @@
             },
             {
               "unitId": 104,
+              "allowArmyRole": true,
               "waypoints": [
                 {
                   "x": 500,
@@ -2567,6 +5232,7 @@
             },
             {
               "unitId": 105,
+              "allowArmyRole": true,
               "waypoints": [
                 {
                   "x": 500,
@@ -2599,6 +5265,7 @@
             },
             {
               "unitId": 107,
+              "allowArmyRole": true,
               "waypoints": [
                 {
                   "x": 500,
@@ -2615,6 +5282,7 @@
             },
             {
               "unitId": 108,
+              "allowArmyRole": true,
               "waypoints": [
                 {
                   "x": 500,

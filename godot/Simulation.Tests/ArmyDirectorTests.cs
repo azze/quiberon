@@ -6,14 +6,66 @@ public class ArmyDirectorTests
 {
     static Regiment U(int id,int army,double x,double y=300,string type="infantry",string personality="aggressive")=>new(id,army,$"Unit {id}",Archetypes.Get(type),new(x,y),army*Math.PI,commander:new($"officer-{id}",$"Officer {id}",Personality:personality,Specialization:type.Contains("artillery")?"artillerist":type.Contains("cavalry")?"firebrand":"drillmaster"));
     static BattleSimulation B(params Regiment[] units){var b=new BattleSimulation(units,new(){Width=1400,Height=900,CombatEnabled=true,MoraleEnabled=true,CavalryEnabled=true,ArtilleryEnabled=true,SpecialistsEnabled=true,AiEnabled=true,CommandersEnabled=true});b.Ai.ConfigureArmy(0,"balanced");return b;}
+    [Theory]
+    [InlineData(ArmyAiMode.Roles, false)]
+    [InlineData(ArmyAiMode.Review, true)]
+    public void StalledObjectiveCanReceiveSupportWithoutTakingAPlayerRegiment(ArmyAiMode mode,bool expectsSupport)
+    {
+        var b=new BattleSimulation([U(0,0,290),U(1,0,230,200),U(2,0,360,450),U(3,1,1250)],
+            new(){Width=1400,Height=900,AiEnabled=true});
+        b.Ai.ConfigureArmy(0,"balanced");
+        b.Ai.SetMode(0,mode);
+        b.Issue(new(2,new(OrderKind.Hold)));
+        b.SetMission(new([new("road","delay","Deny road",new(900,300),70,700,Army:1)]));
+        b.Step();
+        var first=b.Ai.Director.Get(0,"balanced").ObjectiveDetail!;
+        Assert.Equal(0,first.Lead);
+        Assert.Null(first.Support);
+        for(int i=0;i<320;i++)b.Step();
+        var review=b.Ai.Director.Get(0,"balanced").ObjectiveDetail!;
+        Assert.Equal(first.Lead,review.Lead);
+        Assert.Equal(expectsSupport?(int?)1:null,review.Support);
+        Assert.True(b.Unit(2)!.PlayerOrder);
+    }
+
+    [Fact]
+    public void ObjectiveGuardIsReplacedWhenTheOrderedGarrisonRouts()
+    {
+        var guard=U(1,0,660);
+        var b=B(U(0,0,290),guard,U(2,1,1200));
+        b.SetMission(new([new("position","delay","Hold position",new(650,300),70,500)]));
+        b.Issue(new(1,new(OrderKind.Hold)));
+        b.Step();
+        Assert.Null(b.Ai.Director.Get(0,"balanced").ObjectiveDetail);
+        guard.State=MoraleState.Routing;
+        b.Ai.Director.Invalidate(0);
+        Assert.Equal(0,b.Ai.Director.Get(0,"balanced").ObjectiveDetail?.Lead);
+    }
+
+    [Fact]
+    public void OneInfantryRegimentInterceptsWhileTheOthersKeepTheirArmyAssignment()
+    {
+        var lead=U(1,0,500);
+        var other=U(2,0,300,450);
+        var wagon=U(3,1,700);
+        wagon.NonCombatant=true;
+        var b=B(lead,other,wagon,U(4,1,1050));
+        b.SetMission(new([new("train","convoy","Intercept",new(1150,400),Units:[3])]));
+        b.Ai.Plan(lead,"balanced");
+        b.Ai.Plan(other,"balanced");
+        Assert.Equal("Interception",lead.AiArmyRole);
+        Assert.Equal(wagon.Id,lead.Order.TargetId);
+        Assert.DoesNotContain("objective-train",other.AiAssignment);
+    }
+
     [Fact] public void FiringPositionCannotSuppressPreparingLineFormation()
     {
         var u=U(0,0,300);u.Formation=Formation.Column;var b=B(u,U(1,1,465));b.Ai.Plan(u,"balanced");
         Assert.Equal(Formation.Line,u.NextFormation);Assert.True(u.TransitionLeft>0);Assert.Null(u.AiFiringPosition);
     }
-    [Fact] public void RiflePositionPreparesSkirmishAndHonoursExplicitFormationPins()
+    [Fact] public void RiflePositionKeepsItsLooseFormationAndAiHonoursExplicitFormationPins()
     {
-        var u=U(0,0,300,type:"revolutionary_rifles");u.Formation=Formation.Column;var b=B(u,U(1,1,510));b.Ai.Plan(u,"balanced");Assert.Equal(Formation.Skirmish,u.NextFormation);
+        var u=U(0,0,300,type:"revolutionary_rifles");var b=B(u,U(1,1,510));b.Ai.Plan(u,"balanced");Assert.Equal(Formation.Skirmish,u.Formation);Assert.Null(u.NextFormation);
         var pinned=U(0,0,300);pinned.Formation=Formation.Column;pinned.PlayerFormationPinned=true;var b2=B(pinned,U(1,1,465));b2.Ai.Plan(pinned,"balanced");Assert.Null(pinned.NextFormation);
     }
     [Fact] public void MountedReserveStaysBehindFriendlyWingInsteadOfWalkingAtEnemy()

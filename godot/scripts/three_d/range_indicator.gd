@@ -8,7 +8,7 @@ func _ready() -> void:
     var m:=StandardMaterial3D.new();m.shading_mode=BaseMaterial3D.SHADING_MODE_UNSHADED;m.vertex_color_use_as_albedo=true;m.transparency=BaseMaterial3D.TRANSPARENCY_ALPHA;m.no_depth_test=true
     material_override=m;cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF;visible=false
 func display(u: Object,pose: Dictionary,surface: Object) -> void:
-    radius=maxf(u.weapon_range,u.info.weapon_range) if u!=null and u.active else 0
+    radius=(u.weapon_range if u.weapon_range>0 else u.info.weapon_range) if u!=null and u.active else 0
     visible=radius>0
     if not visible:last_key=[];return
     var center: Vector2=pose.position;var angle: float=pose.facing

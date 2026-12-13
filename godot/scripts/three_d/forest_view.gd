@@ -12,7 +12,8 @@ func configure(surface: Object, settings: Resource) -> void:
     for child in get_children():child.queue_free()
     groups.clear();tree_positions.clear();count = 0;last_focus = Vector2(INF,INF)
     fade_radius = settings.selected_foliage_radius;distant_span = settings.distant_forest_span
-    var positions: Dictionary = {};var visited: Dictionary = {};var spacing: float = maxf(5,settings.forest_spacing)
+    var positions: Dictionary = {};var visited: Dictionary = {};var spacing: float = maxf(5,surface.model.environment.get("tree_spacing",settings.forest_spacing))
+    var orchards: Array = surface.model.forests.filter(func(f): return f.get("orchard", false))
     for f in surface.model.forests:
         for x in range(int(floor((f.center.x-f.radius.x)/spacing)),int(ceil((f.center.x+f.radius.x)/spacing))+1):
             for z in range(int(floor((f.center.y-f.radius.y)/spacing)),int(ceil((f.center.y+f.radius.y)/spacing))+1):
@@ -23,15 +24,25 @@ func configure(surface: Object, settings: Resource) -> void:
                 var point := Vector2(x*spacing+sin(z*4.1)*spacing*.2,z*spacing+cos(x*3.7)*spacing*.2)
                 var density: float=surface.exact_forest_density(point)
                 if surface.model.is_water(point) or not Rect2(Vector2.ZERO,surface.size).has_point(point) or density<=.05 or noise>=density:continue
-                var chunk := Vector2i(floor(point.x/settings.forest_chunk_metres),floor(point.y/settings.forest_chunk_metres))
+                var orchard := false
+                for plot in orchards:
+                    if not Rect2(plot.center - plot.radius, plot.radius * 2).has_point(point): continue
+                    if surface.forest_value(plot, point) > 0:
+                        orchard = true
+                        break
+                var chunk := Vector3i(floor(point.x/settings.forest_chunk_metres),
+                    floor(point.y/settings.forest_chunk_metres), int(orchard))
                 if not positions.has(chunk):positions[chunk]=[]
                 positions[chunk].append({"point":World.ground(point,surface.height_at(point)),"scale":.8+noise*.45,"yaw":noise*TAU})
-    var trunk_mesh := Kit.tree(false);var canopy_mesh := Kit.tree(true)
+    var tree_meshes: Dictionary = {}
     var trunks_material := Kit.material();var canopy_material := Kit.material(false,true)
     for chunk in positions:
         var items: Array = positions[chunk]
-        var trunks := Kit.batch(trunk_mesh,items.size(),trunks_material)
-        var canopy := Kit.batch(canopy_mesh,items.size(),canopy_material,true)
+        if not tree_meshes.has(chunk.z):
+            tree_meshes[chunk.z] = [Kit.tree(false, chunk.z == 1), Kit.tree(true, chunk.z == 1)]
+        var meshes: Array = tree_meshes[chunk.z]
+        var trunks := Kit.batch(meshes[0],items.size(),trunks_material)
+        var canopy := Kit.batch(meshes[1],items.size(),canopy_material,true)
         add_child(trunks);add_child(canopy)
         for i in range(items.size()):
             var item: Dictionary=items[i]

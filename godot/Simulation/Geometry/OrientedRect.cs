@@ -18,6 +18,11 @@ public readonly struct OrientedRect
     public Vec2 Corner(int i) => i switch { 0 => a, 1 => b, 2 => c, _ => d };
     public bool Contains(Vec2 point) => Math.Abs((point - Position).Dot(Forward)) <= Depth / 2 && Math.Abs((point - Position).Dot(Side)) <= Width / 2;
     public double Extent(Vec2 axis) => Math.Abs(Forward.Dot(axis)) * Depth / 2 + Math.Abs(Side.Dot(axis)) * Width / 2;
+    internal Vec2 ContactTangent(Vec2 point)
+    {
+        var offset = point - Position;
+        return Math.Abs(offset.Dot(Forward)) - Depth / 2 >= Math.Abs(offset.Dot(Side)) - Width / 2 ? Side : Forward;
+    }
     public static bool Touching(OrientedRect a, OrientedRect b, double margin = .75)
     {
         if ((a.Position-b.Position).Length > a.Radius+b.Radius+margin*2) return false;

@@ -13,13 +13,13 @@ public class CommonwealthContentTests
     [Fact] public void ExactlyFifteenCoreTypesAndLegacySandboxRemainAvailable()
     {
         Assert.Equal(Core.Order(),Archetypes.All.Where(a=>a.CampaignCore).Select(a=>a.Id).Order());
-        Assert.Equal(20,Archetypes.All.Count());
+        Assert.Equal(23,Archetypes.All.Count());
         foreach(var id in new[]{"infantry","cavalry","artillery","royal_grenadiers","french_horse_artillery"})Assert.NotNull(Archetypes.Get(id));
-        foreach(var a in Archetypes.All){Assert.InRange(a.Strength,20,400);Assert.InRange(a.Speed,1,10);Assert.InRange(a.TurnRate,.1,2);Assert.Contains(a.DefaultFormation,a.Formations);Assert.False(string.IsNullOrWhiteSpace(a.Role));Assert.InRange(a.Impact,.5,1.5);if(a.Weapon is { } w){Assert.InRange(w.ReloadSeconds,.5,40);Assert.InRange(w.Range,100,500);Assert.InRange(w.Accuracy,.1,3);}}
+        foreach(var a in Archetypes.All){Assert.InRange(a.Strength,20,400);Assert.InRange(a.Speed,1,10);Assert.InRange(a.TurnRate,.1,2);Assert.Contains(a.DefaultFormation,a.Formations);Assert.False(string.IsNullOrWhiteSpace(a.Role));Assert.InRange(a.Impact,.5,1.5);if(a.Weapon is { } w){Assert.InRange(w.ReloadSeconds,.5,40);Assert.InRange(w.Range,100,w.Id=="rocket"?650:500);Assert.InRange(w.Accuracy,.1,3);}}
     }
     [Fact] public void ReusedProfilesPreserveTheExistingBalanceAndIds()
     {
-        Assert.Equal(140,Archetypes.Get("haudenosaunee_skirmishers").Strength);Assert.Equal(3.6,Archetypes.Get("haudenosaunee_skirmishers").Speed);
+        Assert.Equal(60,Archetypes.Get("haudenosaunee_skirmishers").Strength);Assert.Equal(3.6,Archetypes.Get("haudenosaunee_skirmishers").Speed);
         Assert.Equal(235,Archetypes.Get("revolutionary_rifles").Weapon!.Range);Assert.Equal(22,Archetypes.Get("revolutionary_rifles").Weapon!.ReloadSeconds);
         Assert.Equal(80,Archetypes.Get("commonwealth_uhlans").Strength);Assert.Equal("exploit",Archetypes.Get("commonwealth_uhlans").Trait);
         Assert.Equal("drill",Archetypes.Get("prussian_line").Trait);Assert.Equal("prestige",Archetypes.Get("royal_grenadiers").Trait);

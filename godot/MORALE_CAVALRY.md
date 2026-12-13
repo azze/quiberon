@@ -43,6 +43,9 @@ Baseline: 102 xUnit tests pass; matching M2 performance is retained under
   requires range≤100 m, footprint gap≥12 m, alignment<.55 rad, cohesion≥50,
   fatigue<75, cover≤.45/slope≤.25, no detour and a ready/cooldown-cleared charge.
   Max speed12 m/s; acceleration2 m/s²; turning×.5; charge timeout16 s.
+  Flexible cavalry accelerates from its actual approach speed. Terrain and
+  fatigue set the speed cap for the charge, while acceleration limits how
+  quickly the riders can reach it.
 - Momentum = bounded speed above3 m/s × run-distance/12 × cohesion × velocity
   alignment × `(1-.8*cover)/(1+5*slope)`. A short start cannot grant full impact.
 - Readiness belongs to stationary, steady, dense, front-facing infantry. Impact
@@ -122,14 +125,38 @@ tactical relationships, not broad win-rate balance. Distant reserves prevent
 isolated charge/pursuit/rally demonstrations ending prematurely through army
 collapse. The six earlier combat templates also enable M3 in normal live mode.
 
-Right-click an enemy to Attack (cavalry approaches and charges when eligible), or
-ground to Move. **B** charges the current enemy, **U** pursues its routing target,
+Right-click an enemy to Attack, or ground to Move. Cavalry on an attack
+order charges automatically when eligible. **B** orders an infantry charge,
+**U** pursues a routing target with cavalry,
 **X** disengages, **G** reforms by holding for ordinary recovery. **H/V** remain
 Hold/Advance; **L/J/K** formations, Space/pause, ./step, R/reset and speed keys are
 preserved. Reform never instantly resets morale, cohesion or the impact lock.
 Routing/rallying units reject commands until returned to duty. Hold may still
 fight in existing contact; use Disengage to turn and leave. Camera controls remain
 unchanged, including physical dolly zoom and paused follow/navigation.
+
+### Cavalry gaits and fatigue
+
+Select cavalry and choose **Walk (5)**, **Trot (6)** or **Gallop (7)**.
+The gait applies to its current movement order and stays selected for the
+rest of the battle until changed. An autonomous regiment chooses its own
+gait. Running down a target can be ordered with **U**. Mandatory routing
+uses gallop.
+
+| Pace | Speed relative to normal march | Fatigue per moving second |
+|---|---:|---:|
+| Walk | 0.58× | 0.035 |
+| Trot | 1× | 0.16 |
+| Gallop | 1.45× | 0.65 |
+| Automatic charge | Charge speed cap | 1.10 |
+
+Gait speed includes the formation modifier and is capped at 85% of the
+regiment's charge speed before terrain effects. Stationary cavalry outside contact recovers 0.45
+fatigue per second. The charge initiation distance and maximum run at
+commitment are the base reach multiplied by `1 − 0.006 × fatigue`. With
+the default 100 m base, fatigue 50 gives 70 m of reach. At fatigue 75 or
+higher a regiment must rest before it can start another charge. The
+inspector shows current fatigue, gait and charge reach.
 
 ## Reference testing and determinism
 
@@ -183,7 +210,7 @@ optional and has a test proving it does not change state or RNG consumption.
   killed. Original Python and its replay format/RNG are unchanged.
 
 Tuning lives in `Simulation/Core/Rules.cs`, static archetype values in
-`simulation_data/movement_archetypes.json`, and exact terrain profiles in
+`simulation_data/regiment_archetypes.json`, and exact terrain profiles in
 `Terrain/TerrainMap.cs`. Numeric bounds/stacking follow the Python rules. Current
 test counts, measured timings, allocation diagnosis and reproduction commands are
 in [MIGRATION.md](../MIGRATION.md), [PERFORMANCE.md](../PERFORMANCE.md) and

@@ -21,6 +21,7 @@ public sealed class CombatMetrics
     public long ArtilleryShots { get; internal set; }
     public long ProjectileCollisionChecks { get; internal set; }
     public long ProjectileHits { get; internal set; }
+    public long ProjectileTreeHits { get; internal set; }
     public long ProjectileBounces { get; internal set; }
     public long FriendlyFireHits { get; internal set; }
     public int PeakProjectiles { get; internal set; }
@@ -48,6 +49,17 @@ public sealed class CombatMetrics
     public long PursuitLosses { get; internal set; }
     public double PursuitSeconds { get; internal set; }
     // Optional diagnostic pass only; normal benchmark timings leave it off.
+    public double FlexibleSlotAssignmentMilliseconds { get; internal set; }
+    public double FlexibleRouteMilliseconds { get; internal set; }
+    public long CrossingTreeQueries { get; internal set; }
+    public long CrossingTreesBuilt { get; internal set; }
+    public long CompanyPlans { get; internal set; }
+    public long CompanyFallbacks { get; internal set; }
+    public long FlexiblePlans { get; internal set; }
+    public long FlexibleChangedOrderPlans { get; internal set; }
+    public double MovementPlanningMilliseconds { get; internal set; }
+    public double MovementSteeringMilliseconds { get; internal set; }
+    public double MovementContactMilliseconds { get; internal set; }
     public long IntentAllocatedBytes { get; internal set; }
     public long MovementAllocatedBytes { get; internal set; }
     public long CombatAllocatedBytes { get; internal set; }

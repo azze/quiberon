@@ -24,7 +24,7 @@ public class DynamicsReferenceTests
     {
         using var doc=JsonDocument.Parse(json);var row=doc.RootElement;
         var data=JsonSerializer.Deserialize<ScenarioDefinition>(row.GetProperty("input").GetRawText(),ScenarioJson.Options)!;
-        var b=data.Create();var u=b.Units[0];var target=b.Units.Count>1?b.Units[1]:null;
+        var b=data.CreatePythonReference();var u=b.Units[0];var target=b.Units.Count>1?b.Units[1]:null;
         var control=row.GetProperty("control");var extra=new Dictionary<string,object?>();
         switch(row.GetProperty("action").GetString())
         {
@@ -52,7 +52,7 @@ public class DynamicsReferenceTests
         string Run()
         {
             // The unchanged Python oracle uses strict footprint contact.
-            var b=(data with {MeleeDisengageDistance=.75}).Create();var samples=data.SampleTicks.ToHashSet();var frames=new List<object>();
+            var b=(data with {MeleeDisengageDistance=.75}).CreatePythonReference();var samples=data.SampleTicks.ToHashSet();var frames=new List<object>();
             while(true)
             {
                 if(samples.Contains(b.Tick)||b.Result is not null)frames.Add(new{tick=b.Tick,units=b.Units.Select(Describe).ToArray()});

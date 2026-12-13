@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "name": "Movement lab — Flexible march around a farmhouse",
+  "width": 320,
+  "height": 240,
+  "seed": 17,
+  "duration": 120,
+  "sampleTicks": [0, 100, 200, 300, 450, 600, 900, 1200],
+  "flexibleInfantryTrial": true,
+  "units": [
+    {
+      "id": 0,
+      "army": 0,
+      "archetype": "infantry",
+      "name": "Infantry movement detachment",
+      "strength": 36,
+      "formation": "line",
+      "position": { "x": 85, "y": 120 },
+      "facing": 0,
+      "order": {
+        "kind": "move",
+        "destination": { "x": 235, "y": 120 },
+        "facing": 0.45
+      }
+    }
+  ],
+  "terrain": {
+    "environment": {
+      "buildings": [
+        {
+          "id": "test-farmhouse",
+          "kind": "farmhouse",
+          "position": { "x": 160, "y": 120 },
+          "facing": 0.22,
+          "width": 32,
+          "length": 18,
+          "wallHeight": 4,
+          "roofHeight": 3
+        }
+      ]
+    }
+  }
+}

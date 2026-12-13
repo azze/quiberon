@@ -17,18 +17,21 @@ The existing Python game and its campaign remain independent and operational.
 1. Choose a preset or use **+ Add units…** for either army. A separate catalogue
    has All/Infantry/Cavalry/Artillery filters, search, unit statistics, abilities,
    and an amount to add. The main screen lists only chosen archetypes with their
-   counts. All nine archetypes are available, including the six specialists.
+   counts. The catalogue includes all 23 native archetypes.
+   [Regiment stat reference](../simulation_data/regiment_archetypes.md)
    Symmetric rosters can be disabled; mirrored additions and army limits are respected.
 2. Choose battlefield dimensions, terrain preset, battle seed, terrain seed,
    officer seed, army objectives, and regiment limits (default 12 per archetype,
    48 total; configurable up to 64 and 256 respectively).
-3. **Deploy armies** opens the existing 3D battlefield at tick zero. Blue and Red
-   deployment zones have visible outlines. Click either army, right-click terrain
+3. **Deploy armies** opens the battlefield at tick zero. The opposing AI's
+   formations are hidden in both battlefield views until **Start battle**.
+   Both sides can be arranged when Red is set to Manual. Select a regiment, right-click terrain
    to place the selected formation, **hold right mouse and drag** to choose facing,
    or use **Rotate selected 15°**. A translucent formation ghost and arrow show
    the final position/heading before release; invalid placements turn red. Use
    L/J/K or formation buttons to change its initial formation. Invalid
-   candidates do not change the recipe. Starting footprints must stay in their
+   candidates do not change the recipe. At Start, Red AI can arrange its
+   eligible regiments within its deployment zone. Starting footprints must stay in their
    zones and cannot overlap. Reset positions retains regiment/officer identities.
 4. The **AI** dialog edits personalities, starting specializations, and up to
    three compatible acquired abilities per commander. Rerolling generates a fresh
@@ -53,15 +56,39 @@ Unknown archetypes/traits/upgrades, invalid numbers, duplicate identities,
 incompatible abilities, excessive counts and invalid deployments are rejected.
 Between-battle recipes are saved, not in-progress combat state.
 
-Terrain presets use the original sector formulas and a small CPython-compatible
-MT19937 integer-seed stream. Existing terrain seeds reproduce Python hills/forests,
-including negative and signed 64-bit extreme seeds. The original combat and
-commander streams are unchanged and separate. Explicit terrain is saved as the
-canonical feature list. The UI keeps seeds as text to preserve 64-bit precision.
+## Generated battlefields
+
+New terrain recipes use a single seeded generator across the whole battlefield.
+Larger maps add landforms and woodland at different scales and locations. **Open
+Field** stays flat. **Central Hill** has one dominant rise, **Ridge Defence**
+places a curving ridge on one side, and **Rolling Hills** combines broad rises
+with smaller slopes and dips. **Wooded Battlefield** and **Mixed Terrain** vary
+grove sizes, density, and gaps across the map.
+
+Choose **Farming Countryside** for rolling ground, scattered copses, a winding
+main road, and clusters of farmhouses and outbuildings linked by tracks. The
+farms use the existing terrain rules. Buildings block movement and sight,
+wheat and hedgerows provide light cover, and roads affect movement. The setup
+places starting regiments clear of structures. There are no generated rivers
+in this preset.
+
+Changing the terrain preset, dimensions, or terrain seed generates a fresh map.
+Select **Regenerate terrain** to rebuild a saved map using the same inputs and
+the current generator. Regeneration resets deployments. The setup keeps seeds
+as text so signed 64-bit numbers round-trip exactly. Terrain uses a separate RNG
+from combat and commanders.
+
+Saves keep the generated feature lists and a `terrain_generator` version in
+the existing version-1 battle recipe. Explicit terrain is authoritative.
+Older recipes that supply only a terrain seed use the original sector
+generator until regenerated. The legacy hills and forests retain Python
+reference parity. Native countryside features use the simulation environment
+schema and require the Godot/C# simulation for their gameplay effects.
 
 ## Infantry bayonet charges
 
-**B / Charge** now supports infantry as well as cavalry. Infantry approaches its
+**B / Charge** commands infantry. Cavalry attacks with a right-click and charges
+automatically. Infantry approaches its
 specified enemy, aligns within 0.7 radians, and starts a bayonet rush within 55 m
 with at least 4 m of footprint clearance, cohesion 35+, and fatigue below 85.
 Speed cap is normal formation speed ×1.20, acceleration 0.8 m/s², and turning ×.85.
@@ -126,9 +153,15 @@ rallies. Export saves the frozen report as JSON. Caused casualties include frien
 fire; escaping does not count survivors as killed. Counters are retained per unit,
 so the bounded transient event queue cannot truncate battle totals.
 
+- The bottom order bar shows illustrated commands for the selected friendly
+  unit. Each button shows its shortcut in the upper-left corner. During deployment the bar shows
+  formation commands, and while paused the Step button advances one tick.
+- For artillery, click **Hold fire** / **Fire at will** or press **Y** to
+  switch the selected battery’s fire policy. Fire at will uses the normal
+  targeting and reload rules.
 - Tab: report; Tab/Escape closes it.
 - F5 or R: same-seed restart. F6: new combat seed. F7: edit setup.
-- B: charge selected/current enemy (infantry or cavalry). U remains cavalry pursuit.
+- B: infantry charge. U: cavalry pursuit. 5/6/7: cavalry walk, trot and gallop.
 - Hold right mouse on ground, drag toward the desired front, release to commit.
   The initial click fixes the destination; an 8-pixel deadzone preserves ordinary
   click-to-move. A plain movement click keeps automatic facing; a plain deployment
@@ -232,3 +265,228 @@ Validation: **482 native tests**, **672 pytest tests**, the existing Godot regre
 scripts, and **22 new shared-view assertions** pass. The shared-view tests also run
 on the actual GPU, covering retained live/replay state, queued commands, 2D picking,
 oriented movement, deployment and returning to 3D.
+
+## Battlefield Designer
+
+In **Custom Battle**, set the map size and base terrain, then choose **Design
+map…**. Use **Open Field** for a blank starting map, choose a generated preset
+to reshape it, or use **Load file** to edit the map in a saved battle.
+
+Use the icons at the top of the left palette to browse **Buildings**,
+**Natural features**, **Rivers**, and **Roads**. Choose an illustrated option
+to activate its tool. **Select / Move** is available in every category.
+
+- With **Woodland** or **Wheat field**, click the corners of an outline,
+  then right-click or choose **Finish path**. The outline determines woodland
+  density or field cover as well as what you see in the battle. Inward bends
+  are supported. Edges must not cross.
+- With **Hill / Hollow**, click and drag up to raise ground or down to lower
+  it. Higher **Steepness** makes new hills and hollows narrower for the same
+  elevation change. Drag from an existing hill's centre to change its height.
+- With **Main road**, **Track**, or **River**, hold and drag as with a pen.
+  Releasing commits the path and simplifies near-straight samples while
+  keeping bends. For precision, click successive points and right-click or
+  choose **Finish path**.
+- Place buildings and defensive works with a click. Draw
+  hedges and pond shorelines with successive clicks. A pond shoreline needs
+  at least three points and must be convex. Set its water level above the
+  underlying terrain or add a shallow hollow. The sidebar can fine-tune
+  selected features.
+- Click on a river to place a bridge or ford. The initial crossing runs across
+  the nearest river segment. Adjust its length or angle if the banks curve.
+  The simulation requires both ends to reach dry ground.
+- Use **Select / Move** to drag a feature. Drag the white handles to adjust
+  individual path points. Middle-drag pans the map.
+  The dashed lines mark the inner deployment limits. Deleting a river also
+  deletes its crossings. Undo restores both.
+
+Turn on **Heightmap layer** for direct ground edits. Choose **Raise**, **Lower**,
+or **Smooth**, then set the brush diameter and strength. Paint a stroke to make
+slopes, hollows, embankments, or gradual transitions. The colour preview and
+cursor readout show the composite ground height before river and crossing
+geometry is applied. One undo removes the whole stroke. Toggle the layer off
+to return to the feature tools.
+
+These edits add elevation offsets to both generated terrain and placed hills.
+They are saved in the battle recipe on an approximately 20 m grid. The C#
+simulation blends between points, so the sculpted ground affects movement,
+line of sight, and projectile impacts. Existing river channels and crossing
+surfaces retain their own elevation rules.
+
+Custom Battle and Battlefield Designer each use the full game screen. The
+designer’s **Custom Battle** button returns to the army setup. **Use map**
+returns with the current draft applied. File choosers open only when needed.
+
+Choose **Orchard** under **Natural features** and draw its outline as you would
+for sparse forest. Orchards use the same default density (0.35) and woodland
+rules, with shorter trees and rounded crowns in the 3D preview and battlefield.
+
+Choose **Dense forest** (0.90 density) or **Sparse forest** (0.35 density)
+and draw its outline. The Buildings palette includes a church, tavern, timber
+house, and brick house. Click a building, crossing, or defence with
+**Select / Move**, then scroll to rotate it in 15° steps. **Ctrl + scroll**
+zooms while an object is selected. Rotation participates in Undo and Redo.
+Wheat surfaces follow the rendered terrain triangles on slopes.
+
+**Use map** validates the draft against the simulation's terrain rules and
+returns to Custom Battle. It resets deployment positions for the edited map.
+**Save file** keeps the map in the battle recipe. **Deploy armies** opens the
+map in the live battle. Changing the terrain seed, dimensions, or preset
+replaces the layout, as does **Regenerate terrain**. The map editor is
+top-down. Use live deployment to inspect the result in 3D.
+
+Toggle **3D preview** to inspect the draft beside the editor. It refreshes
+after edits. Left-drag in the preview to orbit, middle-drag to pan, and scroll
+to zoom. Invalid terrain keeps the last valid preview visible while you fix it.
+
+### Standalone maps and campaign terrain
+
+Use **Save map…** and **Load map…** inside the designer to work with maps
+independently of Custom Battle recipes. A standalone file contains the
+battlefield dimensions, relief, heightmap, environment, and weather. It can
+be saved straight from the editor, before applying it to any army. **Use map**
+applies the terrain and dimensions to Custom Battle and keeps the selected army
+compositions.
+
+The designer accepts any number of buildings, rivers, crossings, roads,
+defences, wheat fields, hedgerows, and ponds within the map file size and
+terrain spatial-index limits. Each feature must have valid geometry.
+
+For campaign work, choose an encounter from **Open campaign map…**. Save the
+edited map under its suggested filename in [the campaign maps
+directory](../simulation_data/campaign/maps/README.md), then rebuild with
+`bash tools/dotnet.sh build godot/Quiberon.csproj`. Campaign terrain files are
+embedded in the simulation. The same override is used by Godot and headless
+campaign runs, and the encounter keeps its authored dimensions, objectives,
+armies, and orders. Test crossings and spawn locations after changing them.
+
+### Flexible regiment movement
+
+Custom battles use flexible movement for eligible infantry and cavalry
+regiments of up to 240 soldiers or riders. Each available artillery gun has
+its own route. Batteries retain their limbering and deployment delays, and
+mounted regiments retain charge acceleration, momentum and pursuit speed
+limits. Riders and guns require more clearance than infantry. A move across a river selects a permitted bridge or ford
+with reachable approaches, or follows the crossing explicitly requested by
+the order. Each soldier, rider or gun routes through a reachable part of the opening and
+continues from the far bank to their ordered slot. There are no assembly
+positions at either end. Regiments of the same category and clearance share
+the static obstacle graph for the battle. It includes corners around buildings
+and waypoints beyond pond shorelines so soldiers can detour and reform on the
+far side. If the formation centre is over an obstacle when an order changes,
+soldiers plan from their own locations. The viewer hides a current-position
+outline that would overlap impassable terrain and still shows the soldiers.
+Soldiers, riders, and guns use circular clearance against ponds so a change of
+heading on the bank cannot widen their footprint. A stalled straggler can
+find a new route to its slot even after reaching its last waypoint.
+When a direct crossing approach or
+exit is obstructed, the first route request builds a shortest-path tree for
+that lane endpoint. Subsequent soldiers connect their own position or
+destination slot to a reachable corner and follow the cached path. The
+crossing's speed and cohesion settings still
+apply, and swept checks keep soldiers within the usable surface. Opposing flexible columns wait at narrow bridges under 24 m
+wide when the span is occupied by traffic coming the other way.
+
+Eligible infantry use flexible paths as they close on an attack target.
+When they can fire from their position, they walk to new firing slots if
+they need to change facing. Survivors keep their positions and paths when
+the unit takes casualties while using flexible movement. Close contact and
+routing keep the same agents. Retreats use the morale system's escape
+heading and flexible terrain routes. If the heading leads to an unusable
+route, the regiment tries nearby headings along the bank or toward another
+field edge. The flexible route planner currently tries one crossing per order. Use separate move orders for a
+route that spans multiple rivers or requires intermediate waypoints.
+
+In loose formation, infantry deploy in staggered ranks with individual forward
+and sideways offsets. Each regiment has a repeatable pattern that rotates and
+translates with its orders. These are the simulation positions used by round
+shot and melee, and generating them consumes no combat random draws.
+
+At soldier-detail zoom, custom battles show one model per surviving infantry
+soldier or cavalry rider. Artillery uses gun models. The `--figures=N`
+launch option caps the figure count for performance comparisons.
+
+
+An eligible infantry regiment uses individual movement for a bayonet charge
+approach. Charge momentum and impact use the existing regiment combat
+rules. [Live melee figures](VIEWER_3D.md#live-melee-figures) spread along the
+contact line and regroup as combat ends. Combat uses simulation positions.
+
+Both armies use flexible movement in the campaign and Custom Battle,
+including specialist infantry and artillery. Infantry and cavalry have one
+movement agent per surviving soldier or rider. Artillery has one agent per
+operational gun. The 240-soldier limit applies to the dedicated movement
+trials. Campaign convoy wagons follow their authored regiment-level route.
+Standalone scenarios can select the regiment-level controller for reference
+comparisons.
+
+### Company movement for line infantry
+
+Company movement is enabled by default in Custom Battle and applies to
+line infantry and grenadiers in Custom Battle and campaign encounters.
+This includes Standard Line Infantry, Commonwealth Regular Infantry,
+Prussian Line Infantry, Revolutionary Line Infantry, and Russian Musketeers.
+Each battalion has four persistent companies sized to its starting strength.
+A full-strength 240-soldier battalion has 60 soldiers per company.
+French Royal, Prussian, and Russian grenadiers each field 200 soldiers
+in four companies of 50. They use the same line, column, and square drills.
+The Custom Battle checkbox is saved as `battalion_companies`. Older recipes
+with positions that only fit the legacy formations retain their layout.
+To convert those recipes, enable the option and redeploy the armies. Select the battalion and use **J** for column
+(three files per company), **L** for line (two ranks side by side), or **M**
+for square (one outward-facing company per side, three ranks per company).
+
+Companies share routes and use three files during longer moves. Soldiers
+keep their company after redirects and casualties, and local steps still
+check terrain and contact. A tight approach can use the existing individual
+routing when a company route cannot be joined safely. The battalion remains
+the unit of command and combat. Square has an outward-facing soldier layout
+and its own movement profile. Combat still evaluates the battalion as a
+single unit.
+
+The British riflemen, Austrian Girardoni Jägers, and Haudenosaunee woodland
+skirmishers are 60-soldier light infantry detachments. Their formation is Loose.
+Each detachment can still move, turn, and use crossings through the flexible
+movement system. Saved line or column placements for these detachments load in
+Loose. Campaign saves preserve the fraction of surviving troops when
+converting to the new roster strengths.
+
+[Benchmarks and validation](../PERFORMANCE.md#battalion-company-trial-on-newvist)
+
+For a company crossing, the planner checks room for the files from 9 m
+before the entrance to 12 m past the exit. It assigns separate lanes where
+there is space. Companies in the same battalion can queue for a shared
+lane. The company follows the lane onto dry ground before forming up.
+
+### Round shot and soldiers
+
+In Custom Battles, round shot sweeps through the live infantry and cavalry
+poses. Each struck soldier or rider is removed from the formation and counts
+as one casualty. A ball can pass between files or over their heads. A hit
+uses the soldier's ground elevation and a body-sized collision volume. The
+cannonball loses some energy and can continue through additional soldiers,
+including friendlies. Units without individual poses use the formation
+collision model, as do gun batteries. Canister, shells and rockets keep
+their existing resolution.
+
+Cavalry uses the same shared routing with four squadrons when **Company and
+squadron movement** is enabled. Standard Cavalry has 96 riders, 24 per
+squadron. **L** forms two ranks and **J** forms a four-file column. Other
+cavalry archetypes keep their roster strengths and divide them evenly
+between four squadrons at full strength.
+
+### Advance in formation
+
+Select a friendly infantry or cavalry unit during battle and press **N** or
+click **Keep formation**. Ordinary movement runs at 65% of its usual pace.
+On clear ground, soldiers walk directly to their destination slots, including
+when the order specifies a different arrival facing. The current formation
+button stays highlighted during deployment and battle. When the footprint
+cannot fit along the route, the unit can
+use its normal obstacle or crossing paths and reform after the obstruction.
+Charge, pursuit and rout movement use their normal pace.
+
+Infantry that halts to engage a target dresses its assigned ranks before
+firing, even if it is already facing the enemy. Troops using **Keep formation**
+can fire as soon as they halt if their ranks are still aligned. Troops that
+had to break formation for terrain still need to dress their ranks.

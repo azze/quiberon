@@ -1,10 +1,9 @@
 # Battlefield environment
 
 Environmental terrain is implemented in the standalone C# simulation and the
-existing Godot live renderer. These are development battlefields, not campaign
-missions. Python combat/replay files and legacy Clear scenarios remain supported.
-No crossing-operation AI, construction/destruction, objectives, campaign state or
-changing weather has been added.
+Godot live renderer. It is used by development battlefields and authored
+campaign missions. Python combat/replay files and legacy Clear scenarios remain
+supported.
 
 ## Try it
 
@@ -38,15 +37,26 @@ Right-click dry ground on the other bank to route through a suitable crossing.
 **Route: Auto / crossing ID** in the top toolbar pins a specific crossing for the
 next movement order, including right-drag arrival facing. Select Auto to release
 the preference. Infantry explicitly pinned to a wide line waits: issue **Column**
-to permit a narrow crossing. Pause, speeds, stepping, range rings, focus/follow,
-WASD, panning, rotation, zoom and same-battle **2D / 3D** switching are unchanged.
+to permit a narrow crossing. Right-click the deck to stop there, or press **H**
+to halt during a crossing. Press **Z** or select **About-turn** to reverse facing.
+A move order toward the entry bank also reverses the regiment automatically when
+the turn and return route fit.
 
-**F8** extends the existing combat debug display: banks, crossing limits and
-entry/exit, active route segments, lane owner and waiting IDs. The selected-unit
+**F8** extends the existing combat debug display with banks, crossing limits and
+entry/exit, building and wheat footprints, hedge lines, active route segments,
+live crossing occupants, waiting regiment IDs and their blockers. The selected-unit
 inspector shows crossing/formation/waiting/blocked-route status and road surface.
 Static meshes are retained; debug route geometry is updated only while enabled.
 
 ## Authoring and format
+
+Terrain can also define an optional `heightLayer` with an `offsets` array.
+Entries are signed decimetres within ±200 m. The dimensions are
+`ceil(width / 20) + 1` columns and `ceil(height / 20) + 1` rows, in row-major
+order across the whole battlefield. The simulation bilinearly interpolates the
+offsets and adds them to the analytic hills before applying river geometry.
+The [Battlefield Designer](SANDBOX.md#battlefield-designer) can author this
+layer in Custom Battle, and live Godot terrain samples the result from C#.
 
 Coordinates are simulation metres. A position is `{ "x": 600, "y": 400 }`;
 facing is radians, zero towards +X, positive towards +Y. Formation width is
@@ -114,14 +124,86 @@ reference a river, have their centre in it, and both endpoints on dry banks.
 A native move order may include `viaCrossing: "ford"`; the custom placement-order
 wrapper uses `via_crossing`. Unknown crossing IDs are rejected.
 
+## Farms, wheat and hedgerows
+
+The optional lists `buildings`, `wheatFields` and `hedgerows` are available in
+version-1 `terrain.environment` data. Both Godot views place them from the
+authoritative definitions. Distances, widths and heights are metres and facing
+is in radians. A rectangle's `length` follows its facing and its `width` runs
+across it.
+
+```json
+{
+  "version": 1,
+  "buildings": [{
+    "id": "farmhouse", "kind": "farmhouse", "position": {"x": 615, "y": 153},
+    "facing": -0.2, "width": 13, "length": 25, "wallHeight": 4.3, "roofHeight": 3
+  }],
+  "wheatFields": [{
+    "id": "wheat", "position": {"x": 641, "y": 220}, "facing": 0.1,
+    "width": 54, "length": 108, "musketExposure": 0.96
+  }],
+  "hedgerows": [{
+    "id": "wheat-hedge", "points": [{"x": 574, "y": 239}, {"x": 605, "y": 248}, {"x": 653, "y": 256}],
+    "width": 3.4, "height": 1.35, "musketExposure": 0.94
+  }]
+}
+```
+
+| Feature | Gameplay |
+| --- | --- |
+| Building | A solid oriented footprint. Formation movement can detour around it. Sight and artillery use the walls and gabled roof above the terrain at the building centre. Visual styles include `farmhouse`, `barn`, `storehouse`, `cottage`, `manor`, and `windmill`. The windmill's rotating sails and building chimneys are decorative. |
+| Wheat | Passable ground with full visibility. Incoming musket and rifle hit probability uses `1 − (1 − musketExposure) × overlap fraction`. The overlap is based on the defender's formation footprint. |
+| Low hedgerow | A strip per polyline segment. Infantry on the opposite side from the shooter receives the exposure multiplier if the shot crosses the strip within 16 m of the defender's centre. Regiments can move and see through a hedge. Hedge height controls the 3D profile and accepts 0.4–1.65 m. The rendered strip follows the terrain surface. |
+
+For wheat and hedges, `musketExposure` ranges from `0.90` to `1`. Lower values
+give stronger cover. Wheat, hedge and defensive-work exposure use the strongest
+applicable modifier. Charge resistance still comes from defensive works.
+Omit any unused list. Ids share the existing environment namespace.
+
+On [The Frontier](../docs/COMMONWEALTH_CAMPAIGN.md#the-frontier-countryside), the
+farmsteads also use ordinary `roads` entries for cart tracks and
+`terrain.forests` entries for copses. For gentle relief, use broad elevation
+features in `terrain.hills` with small positive and negative `height` values.
+All 3D maps bake low-contrast seeded grass shading at load time. Farm plots
+add their own crop tones and furrows.
+
+### Skies and the 3D horizon
+
+Clear weather uses a blue sky and scattered clouds. Rain uses an overcast
+sky and world-space streaks across the 3D viewport. The shader animates
+fixed world grids and draws nearby cells, so the camera can pan across the
+rain. Orthographic views blend two grid scales to keep rain visible when
+zoomed out. Terrain and buildings occlude streaks through ordinary depth
+testing. Fog uses a diffuse sky and distance fog. Legacy recordings default
+to Clear.
+
+The 3D renderer extends the terrain beyond the map into distant hills. The
+extension begins with the playable mesh's edge heights, normals and colours,
+then blends into a procedural landscape. It is rebuilt when the map changes.
+The simulation, orders, and picking still use the original battlefield
+bounds. The 2D view continues to show those bounds, and authored roads and
+waterways remain within the scenario geometry.
+
 ## Rivers, footprints and navigation
 
-A river is a constant-width polyline. Each segment is a cached **convex capsule
-polygon**, with eight edges per semicircular end. The exact same polygons are
+Standalone ponds use the optional `terrain.environment.ponds` list. Each pond
+has an `id`, a convex shoreline in `points` (3–64 vertices), and a flat
+`waterHeight`. Place the shoreline along the desired elevation contour. The
+authored ground is the pond bed. The water surface appears in both views and
+uses the same footprint for projectile impacts and impassable terrain.
+
+A river is a polyline. Supply `widths` with one full width per centreline point
+for tapered banks, or use `width` for a uniform corridor. Each segment is a
+cached convex polygon spanning its two rounded ends. The exact same polygons are
 exported for water rendering (clipped only to battlefield bounds). A static 100 m
-spatial index filters overlap tests. Geometry and collection sizes are validated
-and bounded; split very long diagonal polylines to avoid large AABB grid budgets.
+spatial index filters overlap tests. Each feature's geometry is validated.
+Split very long diagonal polylines to reduce the number of grid cells they cover.
 There is no hydrology, swimming or independent Godot navigation/physics layer.
+
+Set `flowSpeed` above zero to show flow from the first centreline point to the
+last. Godot animates streaks along the river in 3D and draws current arrows in
+2D. Flow speed is a visual rate in metres per second.
 
 The whole **oriented formation footprint**, with 0.1 m clearance, must remain dry
 or have all water-overlap geometry inside a permitted crossing rectangle. Swept
@@ -134,11 +216,13 @@ rejected, not teleported onto the far bank.
 
 Crossings expose entry/exit points and a distance-only visibility graph. Dry links
 are joined to compatible crossing edges using deterministic Dijkstra selection;
-fords have twice the route cost per metre. Graph links are cached. A 46 m dry
-approach extension provides turning/formation clearance; static links conservatively
-check a 90 m footprint. A preferred crossing constrains its river, without
-preventing use of crossings on other rivers. Unreachable routes wait with a useful
-status and retry at most every three simulated seconds for unchanged goals.
+fords have twice the route cost per metre. Dry links use the travelling
+regiment's footprint, and approach points use the first dry setback with
+turning clearance. Columns centre on the approach before lining up with the
+deck. A preferred crossing constrains its river and allows crossings on other
+rivers. Changing the preference replans on dry ground, even when the destination
+is the same. An unreachable route retries at most every three simulated seconds
+for unchanged goals.
 Routing units use reachable, bounded movement along a bank when no crossing route
 exists. Normal threat-based fleeing and escape rules remain in use.
 
@@ -147,6 +231,23 @@ not choose a strategically safe crossing, coordinate armies, or solve intricate
 concave-bank mazes. Author broad, clear approaches and keep the approach nodes
 inside the map. Infantry without an allowed Column cannot use a narrow crossing.
 The player can deliberately approach another crossing or pin it in the toolbar.
+
+Custom Battle and the Map Designer preview grade custom rivers on both sides
+of the waterline. The submerged shelf blends into the bed over 20% of nominal
+river width (1–12 m). Dry ground meets the water surface, rises toward the
+bank crest halfway across `bankWidth`, and blends back into local terrain at
+the outer edge (32 m by default). Adjust **Bank width (m)** on a selected
+river to lengthen or shorten the slope. These heights feed both gameplay and the 3D
+terrain grid. Crossing permissions still follow the river outline. Set
+`smoothBanks: false` on a river to retain the original bank profile.
+Standalone scenarios and campaign definitions can opt in with `smoothBanks: true`.
+
+For the original bank profile, set a river's `bankHeight` (metres of relief at the shore)
+and `bankWidth` (metres over which the relief fades back into the original
+ground). The Vistula uses **3.2 m** and **32 m**. Relief follows the actual water
+polygons on both sides. It fades around bridge and ford approaches so the route
+surface retains its grade. Elevation, sight lines and rendered terrain share
+the same height data. A river without a bank height uses its existing terrain.
 
 ### Bridges and traffic
 
@@ -163,13 +264,36 @@ travel footprints, **12 × 60 m** and **12 × 42 m** respectively, when their or
 width does not fit. They take four seconds to reform once safely clear. Artillery
 retains limber/setup/reload state and cannot fire in compact transit.
 
-A FIFO queue, ordered by arrival tick then stable regiment ID, grants one friendly
-formation passage at a time. A formation already traversing continues its route to
-clear the exit before an ordinary stop; obsolete/dead queue entries are removed.
-Opposite friendly traffic is tested. Enemy presence remains an ordinary collision
-and melee obstacle, not a friendly pass-through exception. Deliberately holding a
-formation on a crossing or fighting over its exit may of course prevent passage.
-There is no bridge destruction or construction.
+A route across a bridge gives a regiment a dry approach and a landing. The
+approach belongs only to that formation. A distant artillery battery can plan
+its route first and a nearby column can still enter ahead of it. Entry is decided
+locally when the leading rank is within **5 m** of the deck. The whole travelling
+footprint must fit. Long columns keep moving until their rear ranks have turning
+room on the landing.
+
+Friendly columns heading the same way can follow as space opens on the deck.
+Oncoming friends with conflicting footprints yield on their own bank. After
+**8 simulated seconds** of local waiting, the opposing bank gets a turn when
+existing traffic clears. Physical occupants come from active regiment footprints
+each tick. A destroyed or withdrawn regiment releases its space immediately.
+A live regiment holding the deck or landing can block entry. Enemy occupation
+uses ordinary combat.
+
+Navigation compares a normal wheel to an about-turn plus any remaining wheel
+toward the next waypoint or arrival facing. It reverses only when that saves time
+and the remaining turn fits the terrain. On a bridge it checks the route to
+the bank before reversing. An about-turn exchanges the front and rear ranks in place. It takes **40%** of
+the normal time to wheel 180°, up to **3 seconds**, rounded up to a simulation
+tick. The formation holds that footprint during the turn. A regiment cannot
+start the manoeuvre in melee, while reforming or while routing or rallying.
+Unless it has a pending move, it holds its new facing after the turn.
+A battery that stops on the deck stays limbered. A regiment turning back can
+use the entry bank as its exit, subject to the usual spacing and enemy contact.
+
+The headless suite covers distant orders, casualty removal at the front and
+middle of a column, two-way traffic, oblique decks and a full AI approach to
+the campaign bridge. On the Vistula, use **F8** to distinguish a regiment
+waiting for a particular friend from one reforming or turning at the bank.
 
 ### Fords
 
@@ -178,6 +302,14 @@ infantry and cavalry; **shallow** additionally permits artillery. Permissions ar
 configurable. Default speed is **0.45**, with **0.10 cohesion loss per metre** of
 movement added while the footprint overlaps water. Stationary units do not receive
 movement disorder. Full-footprint width requirements still apply.
+
+A legal straight or diagonal movement order through shallow ground uses the
+ordinary destination, including destinations inside the ford. Orders can change
+in the water. For an indirect approach the crossing graph guides the regiment
+towards the ford, and local steering can pass a stationary friend on either side
+when the footprint fits. There is no direction queue in the shallows. In 2D
+and 3D the pale gravel bed shows the intersection of the authored ford and
+the actual river polygons. The bank markers identify both ends.
 
 While fording, charge distance resets to zero and momentum is capped at **0.15**;
 crossing navigation cancels charge/pursuit acceleration in favour of marching.
@@ -218,6 +350,10 @@ and total terrain speed at ×1.30. Slope, forest, formation and congestion still
 apply. Charging receives no marching road bonus. Road navigation is not a network
 planner; units benefit naturally when their path lies along the strip.
 
+The 3D renderer joins bends and draws worn wheel paths and softer verges over
+the same terrain surface. The Two Eagles post road and its five branches use
+this shared road geometry in both battlefield views.
+
 ## Directional works
 
 Earthworks and barricades share configurable mechanics and have distinct simple
@@ -242,7 +378,7 @@ construction/destruction and an AI occupation planner remain future work.
 | Preset | Authoritative effect | Presentation |
 | --- | --- | --- |
 | Clear | Exact legacy movement/reload/LOS path when no new features exist | Original light/terrain |
-| Rain | Off-road infantry ×0.90, cavalry ×0.88, artillery ×0.80; firearm reload ×1.08, artillery reload ×1.03 | Dimmer light and 200 camera-local deterministic shader rain streaks |
+| Rain | Off-road infantry ×0.90, cavalry ×0.88, artillery ×0.80; firearm reload ×1.08, artillery reload ×1.03 | Dimmer light and a world-space rain field drawn in one instanced batch |
 | Fog | Default hard visibility limit **180 m**; beyond 55% of limit transmission fades from 1 to 0.35 at limit | Distance atmosphere; unobserved enemies hidden from 3D/2D/picking/markers |
 
 Rain increases existing movement-disorder loss by **×1.12**, plus **0.004 cohesion
@@ -413,10 +549,10 @@ profile them again with actual campaign deployments and objectives.
   crossing endpoints near map boundaries, or deliberate enemy/held formations on
   the deck can block routes. Broader navigation and tactical AI should be tested
   with the actual six campaign maps, not inferred from these laboratories.
-- Bridge lanes serialize friendly traffic mechanically; they are not a capacity
-  model or a guarantee of passage through a defended exit. Compact transit has
-  timed footprints, not individual-file soldier simulation.
-- Rivers use constant-width segments and simple fixed banks. Rendering samples
+- A bridge with an occupied landing or a ford completely filled by held formations
+  may require a player order to clear space. Compact transit uses timed regiment
+  footprints.
+- Rivers use tapered or uniform segments with authored banks. Rendering samples
   bank height at 5 m; there is no erosion, continuous ford hydrodynamics, variable
   soil, seasons or weather transitions. Author forest regions sensibly around
   riverbanks; forest definitions remain the existing analytic regions.
@@ -431,3 +567,44 @@ profile them again with actual campaign deployments and objectives.
 Next: author the campaign battlefields and crossing approaches with these data
 helpers, then evaluate objective-driven AI on them. Add coordinated crossings and
 fortification occupation only when those concrete campaign behaviours require it.
+
+## Terrain3D renderer trial
+
+The opt-in Terrain3D 1.1.0 trial is available on Linux x86-64. Install the
+pinned upstream binary, then launch the
+Vistula campaign laboratory:
+
+```bash
+bash tools/install-terrain3d-trial.sh
+bash tools/godot.sh -- --campaign-stage=3 --paused --terrain3d-trial
+```
+
+Omit `--terrain3d-trial` to compare with the standard renderer. The flag also
+works with `--combat-scenario=environment-vistula`. Both versions use the
+same authoritative C# terrain and the same scenery and formations. The trial
+imports the existing rendered heights into Terrain3D at 2 m spacing. Its
+collision is disabled, so the existing picking and grounding rules remain in
+use. The import is sampled and may differ visually along steep banks or
+playable boundaries. The Battlefield Designer continues using its standard
+preview. The optional binary is installed locally under `godot/addons/terrain_3d`.
+Grass and dirt materials live in [terrain_trial](resources/terrain_trial/README.md).
+The trial paints dirt from the authored road centreline and width, with a
+soft shoulder blended into grass. The original road mesh is hidden only
+while the trial is active. Terrain3D uses its physically based material
+shader with the existing battlefield sun, ambient fill, and weather lighting.
+
+On the GTX 1080 development machine, a 120-frame paused run of the campaign
+Vistula measured 1.1 ms median / 1.9 ms p95 with the standard renderer and
+1.7 ms median / 3.2 ms p95 with Terrain3D. This comparison uses a fixed camera
+and does not measure large-map scaling or active combat.
+
+Bridge decks in both renderers have their own plank material. Painted roads
+stop at the bridge footprint. The Terrain3D trial lowers only the rendered
+height samples under the deck to avoid competing surfaces. The bridge's
+simulation height and crossing rules still come from the scenario.
+
+
+Custom-battle flexible movement uses the same crossing surfaces as the
+formation controller. Individual route checks test swept footprints against
+deep water and the usable bridge or ford deck. See the [custom battle
+guide](SANDBOX.md#flexible-regiment-movement) for eligibility and limits.

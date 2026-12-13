@@ -1,0 +1,843 @@
+namespace Quiberon.Simulation;
+
+public readonly record struct MarchSoldierSnapshot(Vec2 Position, double Facing, bool Yielding = false, int Identity = 0);
+public sealed record MarchDestinationSnapshot(Vec2 Position, double Facing, IReadOnlyList<Vec2> Slots);
+
+/// <summary>Live formation movement with shared routes and individual obstacle detours.</summary>
+internal sealed partial class FlexibleMarch
+{
+    internal const int MaximumTrialSoldiers = 240;
+    internal const double BuildingClearance = .55;
+    internal const double SoldierSpacing = .72;
+    internal static int AgentCount(Regiment unit) => unit.Archetype.Category == UnitCategory.Artillery
+        ? Math.Max(1, unit.AvailableGuns) : unit.Strength;
+    internal double AgentRadius => unit.Archetype.Category == UnitCategory.Artillery ? 1.2 :
+        unit.Archetype.Category == UnitCategory.Cavalry ? .65 : .28;
+    private const double AboutFaceTolerance = Math.PI / 18;
+    private static readonly double[] SidestepAngles = [.35, -.35, .7, -.7, 1.15, -1.15];
+    private const double CellSize = 2;
+    private readonly Regiment unit;
+    private readonly TerrainMap terrain;
+    private readonly Rules rules;
+    private readonly SharedMarchSpace? sharedSpace;
+    private Soldier[] soldiers;
+    private Soldier[] marchOrder;
+    private readonly Dictionary<(int X, int Y), Soldier> nearby = new();
+    private readonly MarchNavigationGraph navigationGraph;
+    private Order? planned;
+    private Formation plannedFormation;
+    private bool replan;
+    private Vec2? destination;
+    private double facing;
+    private bool blocked;
+    private bool followingFormation;
+    private bool formed = true;
+    private double bestRemainingDistance;
+    private double stalledSeconds;
+    public MarchDestinationSnapshot? Destination { get; private set; }
+
+    private sealed class Soldier(int id, Vec2 position, double facing)
+    {
+        public readonly int Identity = id;
+        public int Id = id;
+        public int Company;
+        public Soldier? NextMeleeNeighbor, MeleeOpponent;
+        public int OpponentRegiment = -1, LastFightStep = -100, NextSearch;
+        public bool AtMeleeFront, RecoverMeleeFacing;
+        public Vec2 MeleeOrigin, MeleeAxis;
+        public Vec2 Position = position;
+        public Vec2 Start;
+        public Vec2 SharedStart = position;
+        public Vec2 Rest = position, Displacement, Interval;
+        public int StuckTicks, GhostTicks;
+        public Vec2 PreviousPosition = position;
+        public double Facing = facing;
+        public Vec2[] Path = [];
+        public int Next;
+        public Soldier? NextInCell;
+        public bool Moved;
+        public int YieldTicks;
+        public double Remaining;
+        public bool SlotClaimed;
+
+    }
+
+    public FlexibleMarch(Regiment unit, TerrainMap terrain, Rules rules, SharedMarchSpace? sharedSpace = null)
+    {
+        this.unit = unit;
+        this.terrain = terrain;
+        this.rules = rules;
+        this.sharedSpace = sharedSpace;
+        plannedFormation = unit.Formation;
+        soldiers = Slots(unit.Position, unit.Facing).Select((p, id) => new Soldier(id, p, unit.UsesCompanies ? CompanyHeading(CompanyOf(id, AgentCount(unit)), unit.Facing) : unit.Facing) { Company = CompanyOf(id, AgentCount(unit)) }).ToArray();
+        marchOrder = soldiers.ToArray();
+        if (unit.Archetype.Category == UnitCategory.Artillery)
+            crewIdentities = [.. Enumerable.Range(0, unit.Strength)];
+        navigationGraph = sharedSpace?.NavigationGraph(terrain.Environment, rules, unit.Archetype.Category, AgentRadius)
+            ?? new MarchNavigationGraph(terrain.Environment, rules, unit.Archetype.Category, AgentRadius);
+        Plan();
+    }
+
+    public MarchSoldierSnapshot[] Snapshot() =>
+        soldiers.Select(s => new MarchSoldierSnapshot(s.Position, s.Facing, s.YieldTicks > 0, s.Identity)).ToArray();
+
+    internal void UpdateStrength()
+    {
+        if (crewIdentities is { } crew && crew.Count > unit.Strength)
+        {
+            crew.RemoveRange(unit.Strength, crew.Count - unit.Strength);
+            crewSnapshot = null;
+        }
+        int count = AgentCount(unit);
+        if (count >= soldiers.Length || count <= 0) return;
+        // Keep surviving positions and paths, including soldiers already on a crossing.
+        // Sample evenly across the previous ranks so losses do not erase a whole flank.
+        var survivors = new Soldier[count];
+        for (int i = 0; i < survivors.Length; i++)
+        {
+            var soldier = soldiers[(int)((i + .5) * soldiers.Length / survivors.Length)];
+            soldier.Id = i;
+            survivors[i] = soldier;
+        }
+        SetSurvivors(survivors);
+    }
+
+    internal int IdentityAt(int index) => soldiers[index].Identity;
+
+    internal bool RemoveSoldier(int identity)
+    {
+        int index = Array.FindIndex(soldiers, s => s.Identity == identity);
+        if (index < 0) return false;
+        var survivors = new Soldier[soldiers.Length - 1];
+        Array.Copy(soldiers, 0, survivors, 0, index);
+        Array.Copy(soldiers, index + 1, survivors, index, survivors.Length - index);
+        for (int i = index; i < survivors.Length; i++) survivors[i].Id = i;
+        SetSurvivors(survivors);
+        return true;
+    }
+
+    private void SetSurvivors(Soldier[] survivors)
+    {
+        crewSnapshot = null;
+        meleeGridTick = -1;
+        soldiers = survivors;
+        marchOrder = soldiers.ToArray();
+        if (Destination is { } preview)
+            Destination = preview with { Slots = Array.AsReadOnly(soldiers.Select(s => s.Rest).ToArray()) };
+    }
+
+    private double? firingHeading;
+    private bool dressingAtHalt;
+    internal bool ReformingToFire =>
+        (!blocked && !formed && (firingHeading.HasValue || dressingAtHalt)) ||
+        (unit.Archetype.Category == UnitCategory.Infantry && plannedFormation != unit.Formation);
+
+    private bool MarchFormationIntact(Vec2 goal)
+    {
+        var translation = unit.Position - goal;
+        foreach (var soldier in soldiers)
+        {
+            double heading = unit.UsesCompanies ? CompanyHeading(soldier.Company, facing) : facing;
+            if ((soldier.Position - soldier.Rest - translation).LengthSquared > .35 * .35 ||
+                Math.Abs(Vec2.AngleDelta(soldier.Facing, heading)) >= Math.PI / 36)
+                return false;
+        }
+        return true;
+    }
+
+    internal static Vec2 RoutExit(Regiment u, Vec2 direction, Rules rules)
+    {
+        double heading = Math.Atan2(direction.Y, direction.X);
+        var footprint = new OrientedRect(u.Position, heading, u.Width, u.Depth);
+        double x = footprint.Extent(new(1,0)) + .05;
+        double y = footprint.Extent(new(0,1)) + .05;
+        double alongX = Math.Abs(direction.X) < 1e-8 ? double.PositiveInfinity
+            : ((direction.X > 0 ? rules.Width-x : x) - u.Position.X) / direction.X;
+        double alongY = Math.Abs(direction.Y) < 1e-8 ? double.PositiveInfinity
+            : ((direction.Y > 0 ? rules.Height-y : y) - u.Position.Y) / direction.Y;
+        var edge = u.Position + direction * Math.Max(0, Math.Min(alongX, alongY));
+        return new(Math.Clamp(edge.X, x, rules.Width-x), Math.Clamp(edge.Y, y, rules.Height-y));
+    }
+
+    private Vec2? approachGoal;
+    private MoraleState plannedMorale;
+    public void BeginSharedTick(double? aim = null, Vec2? approach = null)
+    {
+        foreach (var soldier in soldiers) soldier.SharedStart = soldier.Position;
+        if (approach is { } goal && (approachGoal is null || (goal-approachGoal.Value).LengthSquared > 25))
+        {
+            approachGoal = goal;
+            replan = true;
+        }
+        else if (approach is null && approachGoal.HasValue)
+        {
+            approachGoal = null;
+            replan = true;
+        }
+        bool haltToFire = aim.HasValue && approachGoal is null && unit.Archetype.Category == UnitCategory.Infantry;
+        bool formationChanged = plannedFormation != unit.Formation;
+        if (haltToFire && aim is { } stopHeading && !formationChanged &&
+            followingFormation && destination is { } marchGoal &&
+            Math.Abs(Vec2.AngleDelta(facing, stopHeading)) < Math.PI / 36 && MarchFormationIntact(marchGoal))
+        {
+            // The formation is already dressed around its current centre.
+            // Freeze its translated slots instead of running a second march.
+            inFormation = formed = true;
+            replan = true;
+        }
+        if (!aim.HasValue && firingHeading.HasValue)
+        {
+            firingHeading = null;
+            replan = true;
+        }
+        else if (aim is { } heading && (!firingHeading.HasValue || formed || blocked) &&
+                 (Math.Abs(Vec2.AngleDelta(firingHeading ?? unit.Facing, heading)) >= Math.PI / 36 ||
+                  haltToFire && !firingHeading.HasValue && (!inFormation || formationChanged)))
+        {
+            firingHeading = heading;
+            replan = true;
+        }
+        if (replan && aim.HasValue && firingHeading.HasValue) firingHeading = aim;
+        if (unit.TransitionLeft == 0 && (replan || planned != unit.Order || plannedFormation != unit.Formation || plannedMorale != unit.State)) Plan();
+
+    }
+
+    public bool WouldEnter(OrientedRect before, OrientedRect after)
+    {
+        double reach = after.Radius + SoldierSpacing;
+        if ((after.Position - unit.Position).LengthSquared > Math.Pow(reach + SharedExtent, 2)) return false;
+        foreach (var soldier in soldiers)
+            if ((soldier.Position - after.Position).LengthSquared <= reach * reach &&
+                OrientedRect.Segment(soldier.Position, soldier.Position, after, SoldierSpacing) is not null &&
+                OrientedRect.Segment(soldier.Position, soldier.Position, before, SoldierSpacing) is null)
+                return true;
+        return false;
+    }
+
+    internal Bounds2 SweptBounds { get; private set; }
+    internal Bounds2 NextStepBounds { get; private set; }
+    private double SharedExtent { get; set; }
+
+    public void UpdateSharedExtent()
+    {
+        crewSnapshot = null;
+        double radiusSquared = 0;
+        double x0 = double.PositiveInfinity, x1 = double.NegativeInfinity;
+        double y0 = x0, y1 = x1;
+        foreach (var soldier in soldiers)
+        {
+            var p = soldier.Position;
+            var q = soldier.SharedStart;
+            radiusSquared = Math.Max(radiusSquared, (p - unit.Position).LengthSquared);
+            x0 = Math.Min(x0, Math.Min(p.X, q.X)); x1 = Math.Max(x1, Math.Max(p.X, q.X));
+            y0 = Math.Min(y0, Math.Min(p.Y, q.Y)); y1 = Math.Max(y1, Math.Max(p.Y, q.Y));
+        }
+        SweptBounds = new(x0, y0, x1, y1);
+        // All trial foot speeds, including column/road bonuses, fit this conservative tick bound.
+        double pad = SoldierSpacing + Math.Max(2, unit.Archetype.Speed * Rules.Dt * 4);
+        NextStepBounds = new(x0 - pad, y0 - pad, x1 + pad, y1 + pad);
+        SharedExtent = Math.Sqrt(radiusSquared);
+    }
+
+    public void Replan() => replan = true;
+
+    public string State => unit.TransitionLeft > 0 ? "changing formation" :
+        blocked ? "blocked" : ReformingToFire ? "reforming to fire" : destination is null ? "holding" : formed ? "arrived" :
+        phase switch
+        {
+            Phase.Pivot => "about turn",
+            Phase.Align => "settling",
+            Phase.Flow => "marching through traffic",
+            Phase.Detour => unit.Speed <= .01 ? "waiting" : "flexible march",
+            _ => "walking to slots"
+        };
+
+    private Vec2[] Slots(Vec2 anchor, double heading, Formation? travel = null)
+    {
+        if (unit.UsesCompanies && travel is null) return CompanySlots(anchor, heading);
+        double width = travel.HasValue ? Formations.Get(travel.Value).Width : unit.Width;
+        double depth = travel.HasValue ? Formations.Get(travel.Value).Depth : unit.Depth;
+        int count = AgentCount(unit);
+        var side = Vec2.Direction(heading + Math.PI / 2);
+        if (unit.Archetype.Category == UnitCategory.Artillery)
+            return Enumerable.Range(0, count)
+                .Select(i => anchor + side * (((i + .5) / count - .5) * width * .88)).ToArray();
+        int columns = Math.Clamp((int)Math.Round(Math.Sqrt(count * width / depth)), 1, count);
+        int rows = (count + columns - 1) / columns;
+        if (count % 2 != 0 && rows % 2 == 0) rows++;
+        bool loose = unit.Archetype.Category == UnitCategory.Infantry && (travel ?? unit.Formation) == Formation.Skirmish;
+        int extra = count % rows;
+        var forward = Vec2.Direction(heading);
+        var offsets = new Vec2[count];
+        int index = 0;
+        for (int row = 0; row < rows; row++)
+        {
+            // Balance the extra files across opposite ranks so a half turn has the same world slots.
+            int mirroredRank = Math.Min(row, rows - 1 - row);
+            bool largerRank = mirroredRank < extra / 2 || (extra % 2 != 0 && row == rows / 2);
+            int inRank = count / rows + (largerRank ? 1 : 0);
+            // Stagger opposite ranks in opposite directions, leaving room at either edge.
+            double stagger = loose ? Math.Sign(rows - 1 - 2 * row) * (mirroredRank % 2 == 0 ? .30 : -.30) : 0;
+            for (int col = 0; col < inRank; col++)
+            {
+                double rankOffset = (.5 - (row + .5) / rows) * depth * .8;
+                double fileOffset = ((col + .5 + stagger) / inRank - .5) * width * .88;
+                offsets[index++] = forward * rankOffset + side * fileOffset;
+            }
+        }
+        if (loose)
+        {
+            // A local stream reproduces the same slots on every preview and redirect.
+            // Opposite offsets preserve the formation centre and in-place about turns.
+            var layout = new SimulationRandom(unit.Id);
+            for (int i = 0; i < count / 2; i++)
+            {
+                double lateral = (layout.NextDouble() - .5) * .68 * width * .88 / columns;
+                double longitudinal = (layout.NextDouble() - .5) * .70 * depth * .8 / rows;
+                var scatter = side * lateral + forward * longitudinal;
+                offsets[i] += scatter;
+                offsets[count - 1 - i] -= scatter;
+            }
+        }
+        var centre = offsets.Aggregate(Vec2.Zero, (sum, p) => sum + p) / count;
+        return offsets.Select(p => anchor + (p - centre)).ToArray();
+    }
+
+    private bool Inside(Vec2 p, double margin = BuildingClearance) =>
+        p.X >= margin && p.X <= rules.Width - margin && p.Y >= margin && p.Y <= rules.Height - margin;
+
+    private bool Clear(Vec2 from, Vec2 to) => navigationGraph.Clear(from, to);
+
+    public MarchDestinationSnapshot? Preview(Vec2 target, double? heading)
+    {
+        if (!target.Finite || heading is { } angle && !double.IsFinite(angle)) return null;
+        var targetFacing = heading ?? (unit.AdvanceInFormation && unit.Effective || (target - unit.Position).Length < .01
+            ? unit.Facing : Vec2.AngleTo(unit.Position, target));
+        var footprint = new OrientedRect(target, targetFacing, unit.Width, unit.Depth);
+        for (int i = 0; i < 4; i++)
+            if (!Inside(footprint.Corner(i), 0)) return null;
+        return terrain.Environment.Passable(footprint, unit.Archetype.Category)
+            ? new(target, targetFacing, Array.AsReadOnly(Slots(target, targetFacing))) : null;
+    }
+
+    private Vec2[]? FindPath(Vec2 start, Vec2 goal) => navigationGraph.FindPath(start, goal);
+
+    private string? RequiredCrossing { get; set; }
+
+    private void PlanEscapeAlternative()
+    {
+        if (unit.State != MoraleState.Routing || unit.RoutHeading is not { } direction) return;
+        var heading = Math.Atan2(direction.Y, direction.X);
+        ReadOnlySpan<double> offsets = [Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2];
+        foreach (double offset in offsets)
+        {
+            unit.RoutHeading = Vec2.Direction(heading + offset);
+            approachGoal = RoutExit(unit, unit.RoutHeading.Value, rules);
+            Plan(allowEscapeAlternative: false);
+            if (!blocked) return;
+        }
+        unit.RoutHeading = direction;
+        approachGoal = RoutExit(unit, direction, rules);
+    }
+
+    private void Plan(bool allowEscapeAlternative = true)
+    {
+        if (sharedSpace?.Profile is { } profile)
+        {
+            profile.FlexiblePlans++;
+            if (planned != unit.Order) profile.FlexibleChangedOrderPlans++;
+        }
+        foreach (var s in soldiers)
+        {
+            s.Rest = s.Position;
+            s.StuckTicks = s.GhostTicks = 0;
+            s.Interval = s.Displacement = Vec2.Zero;
+        }
+        bool formationChanged = plannedFormation != unit.Formation;
+        inFormation &= !formationChanged;
+        plannedFormation = unit.Formation;
+        planned = unit.Order;
+        replan = false;
+        plannedMorale = unit.State;
+        destination = unit.State is MoraleState.Routing or MoraleState.Rallying
+            ? approachGoal : approachGoal ?? (unit.Order.Kind switch
+            {
+                OrderKind.Move => unit.Order.Destination,
+                OrderKind.AboutTurn => unit.Position,
+                _ => firingHeading.HasValue ? unit.Position : null
+            });
+        dressingAtHalt = formationChanged && unit.Archetype.Category == UnitCategory.Infantry && destination is null;
+        if (destination is null && formationChanged) destination = unit.Position;
+        blocked = false;
+        followingFormation = false;
+        Destination = null;
+        stalledSeconds = 0;
+        foreach (var soldier in soldiers) soldier.YieldTicks = 0;
+        companyLanes = [];
+        crossingRoute = null;
+        crossingDirection = 0;
+        if (destination is not { } target)
+        {
+            unit.Navigation.Status = "Holding current soldier positions";
+            return;
+        }
+        if (unit.Effective && unit.Order.Kind == OrderKind.AboutTurn && !unit.UsesCompanies)
+        {
+            facing = Vec2.AngleDelta(0, unit.Facing + Math.PI);
+            Destination = PreviewAboutFace();
+            formed = false;
+            BeginPivot();
+            return;
+        }
+        double? arrival = unit.State == MoraleState.Routing && unit.RoutHeading is { } escape
+            ? Math.Atan2(escape.Y, escape.X)
+            : unit.Order.Kind == OrderKind.AboutTurn ? unit.Facing + Math.PI
+            : firingHeading ?? (approachGoal.HasValue && target != unit.Order.Destination ? null : unit.Order.Facing);
+        if (Preview(target, arrival) is not { } preview)
+        {
+            Block("Destination has no room to reform");
+            if (allowEscapeAlternative) PlanEscapeAlternative();
+            return;
+        }
+
+        facing = preview.Facing;
+        Destination = preview;
+        formed = false;
+        double turn = Math.Abs(Vec2.AngleDelta(unit.Facing, facing));
+        pivotOnArrival = !unit.UsesCompanies && !firingHeading.HasValue && inFormation && turn >= Math.PI - AboutFaceTolerance;
+        bool straightMarch = inFormation && turn < 1e-8;
+        var slots = unit.UsesCompanies || unit.Archetype.Category == UnitCategory.Artillery
+            ? preview.Slots.ToArray() : straightMarch && sharedSpace is null ? soldiers.Select(s => target + (s.Position - unit.Position)).ToArray()
+            : AssignFinalSlots(preview.Slots, target);
+        inFormation = straightMarch;
+        if (sharedSpace is not null)
+        {
+            PlanSharedMarch(target, slots);
+            if (blocked && allowEscapeAlternative) PlanEscapeAlternative();
+            return;
+        }
+        if (TryPlanDirect(slots)) return;
+        PlanLocalPaths(slots);
+    }
+
+    private void PlanLocalPaths(Vec2[] slots)
+    {
+        phase = Phase.Detour;
+        inFormation = false;
+        for (int i = 0; i < soldiers.Length; i++)
+        {
+            var soldier = soldiers[i];
+            if (FindPath(soldier.Position, slots[i]) is not { } path)
+            {
+                Block("No clear path for the full detachment");
+                return;
+            }
+            soldier.Path = path;
+            soldier.Next = 0;
+            soldier.SlotClaimed = false;
+        }
+        bestRemainingDistance = RemainingDistance();
+        unit.Navigation.Status = "Taking local paths to the ordered slots";
+    }
+
+    private Vec2[] AssignFinalSlots(IReadOnlyList<Vec2> slots, Vec2 target)
+    {
+        if (sharedSpace?.Profile is not { } profile) return MatchSlots(slots,target);
+        long stamp = System.Diagnostics.Stopwatch.GetTimestamp();
+        var result = MatchSlots(slots,target);
+        profile.FlexibleSlotAssignmentMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(stamp).TotalMilliseconds;
+        return result;
+    }
+
+    private Vec2[] MatchSlots(IReadOnlyList<Vec2> slots, Vec2 target)
+    {
+        int count = soldiers.Length;
+        bool sameSlots = true;
+        for (int i = 0; i < count && sameSlots; i++)
+            sameSlots = ((soldiers[i].Position - unit.Position) - (slots[i] - target)).LengthSquared < 1e-12;
+        if (sameSlots) return slots.ToArray();
+        var costs = new double[count, count];
+        for (int soldier = 0; soldier < count; soldier++)
+        for (int slot = 0; slot < count; slot++)
+        {
+            var difference = (soldiers[soldier].Position - unit.Position) - (slots[slot] - target);
+            costs[soldier, slot] = difference.LengthSquared;
+        }
+
+        // Hungarian assignment minimizes squared travel distance. Exchanging two soldiers
+        // with crossing straight paths lowers this cost, so the optimum favours uncrossed slots.
+        // Index zero is the temporary unassigned slot used to grow each augmenting path.
+        var owner = new int[count + 1];
+        var predecessor = new int[count + 1];
+        var soldierCost = new double[count + 1];
+        var slotCost = new double[count + 1];
+        var minimum = new double[count + 1];
+        var visited = new bool[count + 1];
+        for (int soldier = 1; soldier <= count; soldier++)
+        {
+            owner[0] = soldier;
+            Array.Fill(minimum, double.PositiveInfinity);
+            Array.Clear(visited);
+            int current = 0;
+            do
+            {
+                visited[current] = true;
+                int candidate = owner[current];
+                int next = 0;
+                double adjustment = double.PositiveInfinity;
+                for (int slot = 1; slot <= count; slot++)
+                {
+                    if (visited[slot]) continue;
+                    double cost = costs[candidate - 1, slot - 1] - soldierCost[candidate] - slotCost[slot];
+                    if (cost < minimum[slot])
+                    {
+                        minimum[slot] = cost;
+                        predecessor[slot] = current;
+                    }
+                    if (minimum[slot] >= adjustment) continue;
+                    adjustment = minimum[slot];
+                    next = slot;
+                }
+                for (int slot = 0; slot <= count; slot++)
+                {
+                    if (visited[slot])
+                    {
+                        soldierCost[owner[slot]] += adjustment;
+                        slotCost[slot] -= adjustment;
+                    }
+                    else minimum[slot] -= adjustment;
+                }
+                current = next;
+            } while (owner[current] != 0);
+
+            while (current != 0)
+            {
+                int previous = predecessor[current];
+                owner[current] = owner[previous];
+                current = previous;
+            }
+        }
+        var result = new Vec2[count];
+        for (int slot = 1; slot <= count; slot++) result[owner[slot] - 1] = slots[slot - 1];
+        return result;
+    }
+
+    private void Block(string reason)
+    {
+        foreach (var s in soldiers) s.Rest = s.Position;
+        blocked = true;
+        Destination = null;
+        unit.Navigation.Status = reason;
+    }
+
+    private static (int X, int Y) Cell(Vec2 point) =>
+        ((int)Math.Floor(point.X / CellSize), (int)Math.Floor(point.Y / CellSize));
+
+    private Soldier? FindBlocker(Soldier soldier, Vec2 position, double stride)
+    {
+        // All buckets contain the tick's starting positions; a soldier can move by at most one stride.
+        double margin = SoldierSpacing + stride;
+        var min = Cell(new(Math.Min(position.X, soldier.Position.X) - margin, Math.Min(position.Y, soldier.Position.Y) - margin));
+        var max = Cell(new(Math.Max(position.X, soldier.Position.X) + margin, Math.Max(position.Y, soldier.Position.Y) + margin));
+        Soldier? blocker = null;
+        double nearest = SoldierSpacing * SoldierSpacing;
+        for (int y = min.Y; y <= max.Y; y++)
+        for (int x = min.X; x <= max.X; x++)
+        {
+            for (var other = nearby.GetValueOrDefault((x, y)); other is not null; other = other.NextInCell)
+            {
+                if (other == soldier) continue;
+                var start = soldier.Position - other.PreviousPosition;
+                var change = (position - other.Position) - start;
+                double gap = DistanceToSegmentSquared(Vec2.Zero, start, change);
+                if (gap >= nearest) continue;
+                nearest = gap;
+                blocker = other;
+            }
+        }
+        return blocker;
+    }
+
+    private static double DistanceToSegmentSquared(Vec2 point, Vec2 start, Vec2 segment)
+    {
+        double length = segment.LengthSquared;
+        double fraction = length > 1e-16 ? Math.Clamp((point - start).Dot(segment) / length, 0, 1) : 0;
+        return (point - start - segment * fraction).LengthSquared;
+    }
+
+    private void TakeStep(Soldier soldier, Vec2 next)
+    {
+        double remaining = soldier.Next == soldier.Path.Length - 1
+            ? (soldier.Path[^1] - soldier.Position).Length : double.PositiveInfinity;
+        if (followingFormation && unit.FormedAdvance)
+            TurnSoldier(soldier, unit.UsesCompanies ? CompanyHeading(soldier.Company, facing) : facing);
+        else
+            FaceWhileWalking(soldier, next, remaining);
+        soldier.Position = next;
+        soldier.Moved = true;
+    }
+
+    private bool TryStep(Soldier soldier, Vec2 next, double stride)
+    {
+        if ((next - soldier.Position).LengthSquared < 1e-16 ||
+            !Clear(soldier.Position, next) ||
+            FindBlocker(soldier, next, stride) is not null) return false;
+        TakeStep(soldier, next);
+        return true;
+    }
+
+    private bool Yield(Soldier blocker, Soldier requester, Vec2 heading, double stride)
+    {
+        if (blocker.Moved || stride < .001) return false;
+        var side = new Vec2(-heading.Y, heading.X);
+        var lookAhead = heading * (SoldierSpacing * 2);
+        var origin = blocker.Position;
+        var goal = blocker.Path[Math.Min(blocker.Next, blocker.Path.Length - 1)];
+        var best = origin;
+        double clearance = DistanceToSegmentSquared(origin, requester.Position, lookAhead);
+        Span<Vec2> directions = [side, side * -1, (side + heading).Normalized, (heading - side).Normalized];
+        foreach (var direction in directions)
+        {
+            var candidate = origin + direction * stride;
+            double gap = DistanceToSegmentSquared(candidate, requester.Position, lookAhead);
+            if (gap <= clearance + .005 || !Clear(origin, candidate) || !Clear(candidate, goal) ||
+                FindBlocker(blocker, candidate, stride) is not null) continue;
+            best = candidate;
+            clearance = gap;
+        }
+        if (best == origin) return false;
+        TakeStep(blocker, best);
+        blocker.Next = Math.Min(blocker.Next, blocker.Path.Length - 1);
+        blocker.YieldTicks = 5;
+        return true;
+    }
+
+    private void MoveSoldier(Soldier soldier, double stride)
+    {
+        if (soldier.Moved || soldier.YieldTicks > 0) return;
+        if (soldier.Next == soldier.Path.Length)
+        {
+            if (!pivotOnArrival) TurnSoldier(soldier, facing);
+            return;
+        }
+        ReserveArrivalSlot(soldier);
+        Vec2 waypoint = soldier.Path[soldier.Next];
+        var offset = waypoint - soldier.Position;
+        double distance = offset.Length;
+        if (distance <= stride && (distance < 1e-8 || TryStep(soldier, waypoint, stride)))
+        {
+            soldier.Next++;
+            return;
+        }
+        // A shared corner need only be passed, so a clear onward link can release the queue.
+        if (soldier.Next + 1 < soldier.Path.Length && distance < 4 && Clear(soldier.Position, soldier.Path[soldier.Next + 1]))
+        {
+            soldier.Next++;
+            return;
+        }
+        var heading = Vec2.AngleTo(soldier.Position, waypoint);
+        double length = Math.Min(stride, distance);
+        var forward = Vec2.Direction(heading);
+        var next = soldier.Position + forward * length;
+        if (distance > stride && TryStep(soldier, next, stride)) return;
+        if (Clear(soldier.Position, next) && FindBlocker(soldier, next, stride) is { } blocker &&
+            Yield(blocker, soldier, forward, stride) && TryStep(soldier, next, stride))
+        {
+            if (distance <= stride) soldier.Next++;
+            return;
+        }
+        foreach (double angle in SidestepAngles)
+        {
+            var sidestep = soldier.Position + Vec2.Direction(heading + angle) * length;
+            if (Clear(sidestep, waypoint) && TryStep(soldier, sidestep, stride)) return;
+        }
+    }
+
+    private void ReserveArrivalSlot(Soldier soldier)
+    {
+        if (soldier.SlotClaimed || soldier.Next != soldier.Path.Length - 1 || soldier.Remaining > 6) return;
+        soldier.SlotClaimed = true;
+        var goal = soldier.Path[^1];
+        var entry = (goal - soldier.Position).Normalized;
+        if (entry.LengthSquared == 0) return;
+
+        // Let the first soldier entering a file take a deeper free slot, so the file stays open.
+        // Only exchange with someone approaching the same file from behind.
+        Soldier? deeper = null;
+        double depth = .8;
+        foreach (var other in soldiers)
+        {
+            if (other.SlotClaimed || other.Moved || other.Remaining < soldier.Remaining + 3) continue;
+            var delta = other.Path[^1] - goal;
+            double along = delta.Dot(entry);
+            if (along <= depth || Math.Abs(Vec2.Cross(entry, delta)) > SoldierSpacing * .65 ||
+                (other.Position - soldier.Position).Dot(entry) > 0 ||
+                !Clear(soldier.Position, other.Path[^1])) continue;
+            depth = along;
+            deeper = other;
+        }
+        if (deeper is null || FindPath(deeper.Position, goal) is not { } redirected) return;
+        soldier.Path[^1] = deeper.Path[^1];
+        deeper.Path = redirected;
+        deeper.Next = 0;
+        deeper.Remaining = 0;
+        var from = deeper.Position;
+        foreach (var waypoint in redirected)
+        {
+            deeper.Remaining += (waypoint - from).Length;
+            from = waypoint;
+        }
+    }
+
+    private void Recover()
+    {
+        double rate = unit.Speed < .1 ? rules.CohesionRestRecovery : rules.CohesionMoveRecovery;
+        unit.Cohesion = Math.Min(100, unit.Cohesion + Rules.Dt * rate *
+            Math.Min(1.5, unit.Archetype.Recovery * CommanderSystem.Recovery(unit)));
+    }
+
+    private double RemainingDistance()
+    {
+        double remaining = 0;
+        foreach (var soldier in soldiers)
+        {
+            double distance = 0;
+            var from = soldier.Position;
+            for (int i = soldier.Next; i < soldier.Path.Length; i++)
+            {
+                distance += (soldier.Path[i] - from).Length;
+                from = soldier.Path[i];
+            }
+            soldier.Remaining = distance;
+            remaining += distance;
+        }
+        return remaining;
+    }
+
+    private void IndexSoldiers()
+    {
+        nearby.Clear();
+        foreach (var soldier in soldiers)
+        {
+            soldier.PreviousPosition = soldier.Position;
+            soldier.Moved = false;
+            if (soldier.YieldTicks > 0) soldier.YieldTicks--;
+            var cell = Cell(soldier.Position);
+            soldier.NextInCell = nearby.GetValueOrDefault(cell);
+            nearby[cell] = soldier;
+        }
+    }
+
+    public void Step(double? rushSpeed = null, double turnMultiplier = 1, double? acceleration = null)
+    {
+        double previousSpeed = unit.Speed;
+        unit.Speed = 0;
+        unit.Velocity = Vec2.Zero;
+        unit.TerrainLoss = 0;
+        if (unit.TransitionLeft > 0)
+        {
+            var stationary = terrain.MovementEffect(unit, Vec2.Zero);
+            unit.ForestCover = stationary.Forest;
+            unit.GroundSlope = stationary.Slope;
+            unit.TerrainSpeed = stationary.Speed;
+            MovementSystem.AdvanceFormationTransition(unit);
+            return;
+        }
+        if (replan || planned != unit.Order || plannedFormation != unit.Formation) Plan();
+        if (unit.Archetype.Category == UnitCategory.Artillery &&
+            !MovementSystem.AdvanceBatteryTransit(unit, terrain,
+                !blocked && !formed && !firingHeading.HasValue && phase is not (Phase.Pivot or Phase.Align) && destination.HasValue))
+            return;
+        if (blocked || destination is not { } target || formed)
+        {
+            if (sharedSpace is not null) RestoreRestSlots();
+            if (formed) Recover();
+            return;
+        }
+
+        var before = unit.Position;
+        if (phase == Phase.Pivot)
+        {
+            StepPivot();
+            return;
+        }
+        var direction = (target - before).Normalized;
+        var effect = terrain.MovementEffect(unit, direction, applyCrossing: !unit.UsesCompanies || crossingRoute is null);
+        unit.TerrainSpeed = effect.Speed;
+        unit.ForestCover = effect.Forest;
+        unit.GroundSlope = effect.Slope;
+        if (!followingFormation && (approachGoal.HasValue || unit.Archetype.Category != UnitCategory.Infantry && !firingHeading.HasValue) &&
+            (target-before).LengthSquared > 1)
+        {
+            double turn = Vec2.AngleDelta(unit.Facing, Vec2.AngleTo(before, target));
+            double limit = unit.Archetype.TurnRate * Rules.Dt * turnMultiplier;
+            unit.Facing += Math.Clamp(turn, -limit, limit);
+        }
+        double speed = (rushSpeed ?? (unit.Archetype.Speed * Formations.Get(unit.Formation).Speed)) *
+            effect.Speed * (1 - unit.Fatigue * .003);
+        if (unit.FormedAdvance) speed *= Regiment.FormedAdvanceSpeed;
+        // The previous measured speed already includes terrain and fatigue.
+        if (acceleration is { } gain) speed = Math.Min(speed, previousSpeed + gain * Rules.Dt);
+        double stride = speed * Rules.Dt;
+        if (phase == Phase.Direct)
+        {
+            StepDirect(target, stride, effect.LossPerMetre);
+            return;
+        }
+        if (phase == Phase.Align)
+        {
+            StepAlign();
+            return;
+        }
+        if (phase == Phase.Flow)
+        {
+            StepSharedMarch(stride, effect.LossPerMetre);
+            return;
+        }
+        IndexSoldiers();
+        Array.Sort(marchOrder, static (a, b) =>
+        {
+            int closer = a.Remaining.CompareTo(b.Remaining);
+            return closer != 0 ? closer : a.Id.CompareTo(b.Id);
+        });
+        foreach (var soldier in marchOrder)
+        {
+            MoveSoldier(soldier, stride);
+        }
+
+        unit.Position = soldiers.Aggregate(Vec2.Zero, (sum, soldier) => sum + soldier.Position) / soldiers.Length;
+        unit.Velocity = (unit.Position - before) / Rules.Dt;
+        unit.Speed = unit.Velocity.Value.Length;
+        bool atSlots = soldiers.All(s => s.Next == s.Path.Length);
+        if (atSlots)
+        {
+            unit.Position = target;
+            ReachFinalSlots();
+            return;
+        }
+
+        double travel = (unit.Position - before).Length;
+        // Measure the detachment's shape relative to its assembly slots.
+        double drift = 0;
+        foreach (var soldier in soldiers)
+        {
+            double offset = ((soldier.Position - unit.Position) - (soldier.Path[^1] - target)).Length;
+            drift += offset;
+        }
+        inFormation = false;
+        double meanDrift = drift / soldiers.Length;
+        double disorder = Math.Clamp((meanDrift - 4) / 10, 0, 1);
+        ApplyMarchCost(travel, effect.LossPerMetre, disorder);
+
+        double remaining = RemainingDistance();
+        if (remaining < bestRemainingDistance - .5)
+        {
+            bestRemainingDistance = remaining;
+            stalledSeconds = 0;
+        }
+        else if ((stalledSeconds += Rules.Dt) >= 12)
+        {
+            Block("Soldiers could not clear their paths; issue a new move order");
+        }
+    }
+}

@@ -616,3 +616,582 @@ Actual Godot .NET live GPU samples, Open Field, default **Debug** assembly, 1280
 These are one sample per count, with live fixed ticks/interpolation and no dropped backlog. All fit a 60 Hz budget here. They are not comparable to prior Mixed Terrain recorded battles: live has no combat/projectiles, different terrain and a taller map at 60. The driver measures monotonic wall time, avoiding Godot's potentially capped process delta, and retains debt beyond its 16-tick processing budget. The renderer keeps existing visual objects; snapshots are mapped in memory once per tick, without JSON.
 
 Raw results: `benchmark-results/csharp-movement.*` and `benchmark-results/live-{12,24,36,60}.*`. Reproduce with `python -m migration_tools.benchmark_movement --repeats 3` and `python -m migration_tools.benchmark_live --frames 600`. SDK/build/fixture/test instructions and detailed limits are in [MIGRATION.md](MIGRATION.md), [godot/README.md](godot/README.md), and [godot/LIVE_SIMULATION.md](godot/LIVE_SIMULATION.md).
+
+## Flexible movement and larger native battles
+
+Release C# measurements on a Ryzen 5 7600X3D, seed 17. These figures are
+medians across three runs. Each battle ran for 700 ticks, with the first
+100 excluded from timings. Final snapshot checksums matched across repeats.
+The 120-regiment case extends the 60-regiment battlefield by 3,300 m in Y
+and adds a copy of the roster shifted by that distance, with unique IDs.
+It stresses a wide front. Dense fights on a smaller map may cost more.
+
+| Stock AI battle | Starting strength | Mean tick | p95 tick | Casualties in 70 s |
+| --- | ---: | ---: | ---: | ---: |
+| 24 regiments | 3,280 | 1.12 ms | 1.59 ms | 386 |
+| 60 regiments | 8,200 | 2.95 ms | 5.48 ms | 987 |
+| 120 regiments | 16,400 | 3.81 ms | 9.77 ms | 1,872 |
+
+The flexible solver runs only in the dry-ground lab. For an isolated
+240-soldier regiment, a matched open-ground 90° move averaged 0.032 ms
+per tick with flexible movement and 0.005 ms with the rigid solver. A
+matched farmhouse move averaged 0.788 ms and 0.011 ms respectively.
+These comparisons cover ticks 51–500. The rigid and flexible solvers
+can take different routes under the same order.
+
+An uncapped Godot 4.7.2 Compatibility run at 1280 × 720 on a GTX 1080
+sampled 600 frames per case at 4× speed after 60 frames of warm-up.
+The 60-regiment battle with a 32-figure cap averaged 23.0 ms per frame
+(p95 42.7 ms). With a 64-figure cap it averaged 26.4 ms (p95 83.3 ms).
+The 240-figure farmhouse lab averaged 1.47 ms (p95 2.48 ms). These were
+single runs with different simulated durations. Figure caps also
+affect regiments outside the camera view, and the lab has its own terrain
+and camera setup. These numbers characterize the tested scenes.
+
+To reproduce the stock battle and its render workload:
+
+```bash
+bash tools/dotnet.sh build godot/Simulation.Runner -c Release
+bash tools/dotnet.sh godot/Simulation.Runner/bin/Release/net10.0/Simulation.Runner.dll \
+  --combat-scenario benchmark-ai-60 --benchmark --duration 70 --warmup 100
+bash tools/godot.sh --resolution 1280x720 -- --combat-scenario=benchmark-ai-60 \
+  --focus-id=14 --camera-span=950 --figures=32 --live-warmup-ticks=180 \
+  --live-speed=4 --benchmark-frames=600
+```
+
+### Concurrent detour stress test
+
+A separate Release harness stepped the 60-regiment AI battle and
+independent copies of the 240-soldier farmhouse lab on the same thread.
+It ran three repeats per count and measured ticks 201–500. The timing
+includes simulation updates. The detachments have independent terrain,
+no interactions with the AI battle, and no rendering or snapshot export.
+
+| Extra detachments | Extra soldiers | Mean per combined tick | p95 |
+| ---: | ---: | ---: | ---: |
+| 0 | 0 | 3.42 ms | 5.08 ms |
+| 12 | 2,880 | 3.74 ms | 8.67 ms |
+| 24 | 5,760 | 4.34 ms | 6.73 ms |
+| 60 | 14,400 | 7.14 ms | 10.50 ms |
+
+This measures capacity for simultaneous local movement. Inter-regiment
+collision, contested crossings, bridge snapshots, and rendering thousands
+of individual figures together need a shared-world test before rollout.
+
+## Shared battlefield trial
+
+The 26-regiment fixture runs two full-strength infantry
+columns on intersecting routes, with a farmhouse on the eastbound
+column's route. The remaining 24 regiments fight under the existing
+combat and AI rules on the same field. The standard-movement control
+uses the exact same scenario data, orders, and seed.
+
+| Movement | Mean tick | p95 tick | Allocated per tick | Both columns arrived by |
+| --- | ---: | ---: | ---: | ---: |
+| Standard | 0.79 ms | 1.19 ms | 181 KiB | 100 s |
+| Two flexible columns | 1.83 ms | 3.52 ms | 212 KiB | 120 s |
+
+The timing is the median of three Release runs at seed 17, over ticks
+101–1200. Final-state checksums agreed within each mode. Arrival was
+checked at the fixture sample ticks. The flexible run made room at the
+crossing and negotiated the farmhouse, with 145 volleys and 128 artillery
+shots fired across the battlefield by the end of the 140 s trace. The
+test verifies swept clearance between soldiers from different regiments
+during the passing manoeuvre.
+
+Single rendered runs on the GTX 1080 at 1280 × 720 and 4× speed used the
+explicit `--figures=32` cap. They averaged 8.70 ms per frame for standard movement
+(p95 13.88 ms) and 13.48 ms for flexible movement (p95 26.13 ms).
+Each run measured 400 frames after warm-up, starting from the same
+pre-roll. The simulated duration differed because frames were sampled
+while the battle was running.
+
+```bash
+bash tools/dotnet.sh build godot/Simulation.Runner -c Release
+runner=godot/Simulation.Runner/bin/Release/net10.0/Simulation.Runner.dll
+for id in flexible-shared-battle-rigid flexible-shared-battle; do
+  bash tools/dotnet.sh "$runner" --combat-scenario "$id" --benchmark --duration 120 --warmup 100
+done
+```
+
+### Soldiers passing in files
+
+Each run uses seed 17, 240 soldiers in each column, 1,400 fixed ticks, and
+identical starting positions and orders for the previous and revised movement.
+The three isolated layouts separate traffic from combat. The fourth runs the
+existing shared battlefield with 24 other regiments fighting. Timings are the
+median of three paired Release runs, averaged over ticks 101–1,400, with .NET
+tiered compilation disabled. Only simulation steps are timed. Snapshot
+inspection, initial order setup and Godot rendering are outside these timings.
+
+| Layout | Last column formed, old → new (s) | Dense waiting, old → new (soldier-s) | Lateral reversals, old → new | Mean tick, old → new (ms) | p95 tick, old → new (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Open crossing | 101.8 → 84.2 | 1,007.5 → 1.8 | 3,238 → 0 | 0.16 → 0.11 | 0.51 → 0.21 |
+| Head-on | 88.4 → 90.2 | 30.2 → 0 | 83 → 480 | 0.10 → 0.12 | 0.23 → 0.24 |
+| Crossing beside the farmhouse | 110.4 → 130.0 | 2,565.8 → 68.0 | 9,548 → 240 | 0.27 → 0.14 | 0.91 → 0.23 |
+| Shared battlefield | 116.7 → 89.9 | 2,599.1 → 1.7 | 7,761 → 240 | 0.68 → 0.45 | 1.74 → 0.76 |
+
+Dense waiting counts soldiers moving less than 0.03 m in a tick with at
+least five neighbours within 1.75 m, including someone from the other
+column. A lateral reversal is a change in sign between sideways steps
+exceeding 0.04 m. In the revised head-on pass every soldier steps out and
+comes back once. The slower farmhouse pass also stretches the column: the
+eastbound first-to-last settling interval rises from 22.9 to 25.5 seconds.
+The other column settles over 17.8 seconds (previously 22.9). In the
+26-regiment fixture, leading ranks ease their pace after crossing and all
+soldiers in each column finish within 0.4 seconds of their first arrival.
+
+An exploratory crossing near the farmhouse with the full background battle
+showed a separate limitation. Roaming allied cavalry can park across the
+requested final slots. The trial checks clearance and cannot guarantee
+reformation at an occupied destination.
+
+```bash
+bash tools/dotnet.sh build godot/Simulation.Runner -c Release
+runner=godot/Simulation.Runner/bin/Release/net10.0/Simulation.Runner.dll
+DOTNET_TieredCompilation=0 bash tools/dotnet.sh "$runner" --march-traffic-trial \
+  flexible-cross-open flexible-cross-head-on flexible-cross-farm flexible-shared-battle
+```
+
+### Shared flow fields for head-on passes
+
+A perfectly aligned pair of columns passed in the previous trial, but directing
+the westbound column from (315, 184) to (80, 169) with automatic arrival facing
+bypassed its passing rule. The new live scenario **Off-axis head-on pass**
+reproduces that order. Both units have 240 soldiers.
+
+Peak crowd counts soldiers with at least five neighbours within 1.75 m,
+including someone from the other column, regardless of speed. The runner also
+totals exposure while moving and while nearly stopped. In the off-axis case,
+the previous simulation accumulated 1,824.5 moving and 11,420.3 near-stationary
+soldier-seconds in mixed crowds. Both totals fell to zero.
+
+| Layout | Last column formed, previous → flow (simulated s) | Peak crowd, previous → flow | p95 simulation tick, previous → flow (ms) |
+| --- | ---: | ---: | ---: |
+| Aligned head-on | 90.2 → 85.4 | 0 → 0 | 0.24 → 0.02 |
+| Off-axis head-on | Timeout at 140 → 85.8 | 424 → 0 | 0.50 → 0.02 |
+| Redirect issued at tick 50 | 95.8 → 91.6 | 317 → 0 | 0.23 → 0.02 |
+| Westbound column initially facing east | 86.6 → 87.4 | 475 → 0 | 0.23 → 0.02 |
+| Off-axis pass with the farmhouse | Timeout at 140 → 91.1 | 180 → 0 | 0.44 → 0.02 |
+| 26-regiment battlefield with perpendicular crossing | 89.9 → 89.9 | 1 → 1 | 0.77 → 0.54 |
+
+Same scenario inputs and seed 17 for each comparison. Timings are the median
+of three Release runs per version, with .NET tiered compilation disabled.
+The measured interval includes ticks 101–1,400, including settled time.
+Snapshot analysis and the initial field build are outside that interval. The
+runner prints setup and first-tick time separately. In a separate final run,
+the off-axis scenario ran first in a fresh process and took 126.57 ms to
+create the battle and 43.69 ms for its first tick (including JIT). In the
+same process the subsequent aligned case took 1.26 / 0.16 ms, and the
+farmhouse case took 15.13 / 4.48 ms. The perpendicular
+fixture exercises the cheaper spatial collision checks and its existing
+file-yielding rule.
+
+The rendered off-axis test on a GTX 1080 at 1280 × 720, with all 480 figures
+visible at 4× speed, measured 2.66 ms mean / 3.59 ms p95 over 300 frames.
+This was one rendered run. The old/new timing comparison above measures the
+headless simulator.
+
+```bash
+bash tools/dotnet.sh build godot/Simulation.Runner -c Release
+runner=godot/Simulation.Runner/bin/Release/net10.0/Simulation.Runner.dll
+DOTNET_TieredCompilation=0 bash tools/dotnet.sh "$runner" --march-traffic-trial flexible-cross-off-axis flexible-cross-head-on flexible-shared-battle
+bash tools/godot.sh -- --combat-scenario=flexible-cross-off-axis --live-warmup-ticks=365 --focus-id=0 --camera-span=118 --live-speed=1
+```
+
+### Soft friendly passage
+
+Seed 17, 240 simulated soldiers in each trial regiment, Release build,
+tiered compilation disabled. The timing covers simulation ticks 101–1,400
+in one run per layout, including time after arrival. Snapshot collection and
+crowd analysis run outside the tick timer. A dense soldier has at least five
+neighbours within 1.75 m, including one from another regiment. A near-stop
+is a step under 0.03 m. Moving mixed crowds are expected in this experiment.
+
+| Layout | Last column formed (simulated s) | Peak soldiers in a mixed crowd | Dense near-stop soldier-seconds | Mean / p95 tick (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Perpendicular, open | 84.2 | 182 | 0.0 | 0.09 / 0.14 |
+| Aligned head-on | 84.3 | 475 | 0.0 | 0.09 / 0.14 |
+| Off-axis head-on | 85.0 | 448 | 0.0 | 0.09 / 0.13 |
+| Perpendicular, farmhouse | 95.7 | 352 | 0.0 | 0.11 / 0.17 |
+| 26-regiment battle, including two flexible columns | 95.5 | 184 | 0.0 | 0.32 / 0.41 |
+
+The earlier separated-lane head-on benchmark recorded 0.02 ms p95 and
+85.4 simulated seconds to form. Individual contact resolution adds tick
+cost. At the farmhouse the eastbound column's first and last soldiers
+settled about nine seconds apart. A rendered run during passage through a
+held line displayed all 480 soldiers at 1280 × 720, at 4× speed, on a GTX
+1080. Over 300 frames, mean frame time was 2.38 ms and p95 was 3.32 ms.
+
+```bash
+bash tools/dotnet.sh build godot/Simulation.Runner -c Release
+runner=godot/Simulation.Runner/bin/Release/net10.0/Simulation.Runner.dll
+DOTNET_TieredCompilation=0 bash tools/dotnet.sh "$runner" --march-traffic-trial flexible-cross-open flexible-cross-head-on flexible-cross-off-axis flexible-cross-farm flexible-shared-battle
+bash tools/godot.sh --resolution 1280x720 -- --combat-scenario=flexible-cross-held-line --focus-id=0 --camera-span=95 --live-warmup-ticks=565 --live-speed=4 --benchmark-frames=300
+```
+
+### Flexible infantry skirmish
+
+Both variants use the same 12 regiments, terrain, starting orders and seed 17.
+The crossing window covers ticks 751–1,100. The longer window measures
+ticks 101–2,400. Headless results are medians of three Release runs with
+tiered compilation disabled. The live game has a 100 ms simulation tick
+budget at normal speed.
+
+| Measurement | Standard movement | Flexible infantry |
+| --- | ---: | ---: |
+| Crossing mean / p95 tick | 0.19 / 0.26 ms | 0.41 / 0.49 ms |
+| Crossing throughput | 5,264 ticks/s | 2,459 ticks/s |
+| Crossing allocation per tick | 144,168 bytes | 146,440 bytes |
+| Longer window mean / p95 tick | 0.18 / 0.29 ms | 0.33 / 0.52 ms |
+| Longer window casualties / volleys / artillery shots | 520 / 53 / 56 | 557 / 62 / 56 |
+| Godot mean / p95 frame | 2.53 / 3.02 ms | 4.58 / 6.97 ms |
+| Godot visible soldier figures at end of sample | 328 | 1,160 |
+
+The Godot numbers are one 450-frame sample per variant at normal speed,
+starting from tick 805, at 1280 × 720 on a GTX 1080. The comparison includes
+the cost of rendering more soldier figures. Both sides completed their
+friendly passages in the flexible fixture. Neither variant had a battle
+result by tick 2,400, and the casualty totals describe these specific runs.
+
+```bash
+bash tools/dotnet.sh build godot/Simulation.Runner -c Release
+runner=godot/Simulation.Runner/bin/Release/net10.0/Simulation.Runner.dll
+for layout in flexible-skirmish-standard flexible-skirmish; do
+  DOTNET_TieredCompilation=0 bash tools/dotnet.sh "$runner" --combat-scenario "$layout" --benchmark --duration 110 --warmup 750
+  DOTNET_TieredCompilation=0 bash tools/dotnet.sh "$runner" --combat-scenario "$layout" --benchmark --duration 240 --warmup 100
+  bash tools/godot.sh --resolution 1280x720 -- --combat-scenario="$layout" --focus-id=0 --camera-span=640 --live-warmup-ticks=805 --benchmark-frames=450
+done
+```
+
+### Custom battle movement profile
+
+Measured with 24 regiments and seed 17. The approach probes used mirrored
+forces built from the flexible skirmish roster, with AI controlling the
+supporting units. The farm variant placed 18 buildings across the centre.
+The contact probe started regiments 50 m apart with opposing charge orders.
+Each headless sample covered 950 ticks. These were controlled reproductions
+of the slowdown.
+
+| Probe | Mean tick | p95 tick | Slot assignment per tick | Route construction per tick | Friendly contact per tick |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Open approach | 10.32 ms | 30.96 ms | 7.89 ms | 0.78 ms | 0.93 ms |
+| Farm approach | 10.26 ms | 32.14 ms | 6.76 ms | 1.94 ms | 0.95 ms |
+| Close contact | 1.08 ms | 1.95 ms | 0.05 ms | 0.13 ms | 0.58 ms |
+
+The open approach generated 741 flexible plans. A changed order triggered
+285 plans. Other triggers include changed goals, firing headings, formation
+and morale. Slot assignment runs a Hungarian match when the current soldiers
+cannot reuse their ordered slots directly. Standard-only control runs averaged
+0.48 ms on the open approach and 0.21 ms in close contact.
+
+In Godot at 1280 × 720 on a GTX 1080, the open approach averaged 6.57 ms
+per frame in the regiment renderer with 3,776 visible models and 1.30 ms
+with the 32-figure cap. The close-contact probe averaged 19.10 ms with
+3,424 visible models and 4.92 ms with the cap. The renderer searches
+sampled opposing poses for each visible melee model each frame. Render
+samples covered 300 frames starting at tick 120. The two figure counts
+ran for different amounts of simulation time over those frames.
+
+The headless `--allocation-profile` option includes cumulative planning,
+slot assignment, route construction, steering and contact timings under
+`metrics`. Godot `--benchmark-frames=N` includes the regiment renderer
+under `unit_presentation_cpu`.
+
+### Campaign and newvist map profile
+
+A bench run on the Ryzen 5 7600X3D and GTX 1080 compared the actual campaign
+missions with a Custom Battle on the designer's `godot/newvist.json`.
+Both sides used AI. Campaign used seed 1796 and the starting roster, with the
+usual scenario allies, enemies and Vistula laboratory reinforcement. The
+expanded Frontier laboratory roster failed to deploy its eighth regiment on
+the current terrain. The recorded Frontier run uses the valid starting roster.
+Each standalone input was exported from the corresponding Godot setup.
+
+| Encounter | Regiments | Standalone mean / p95 tick, ms | Godot mean / p95 frame, ms |
+| --- | ---: | ---: | ---: |
+| The Frontier | 9 | 0.25 / 0.37 | 2.00 / 2.28 |
+| The Forest Road | 10 | 0.40 / 0.47 | 2.38 / 2.94 |
+| Defence of the Vistula | 13 | 0.79 / 1.12 | 2.28 / 2.56 |
+| A Dangerous Choice, rescue | 10 | 0.18 / 0.19 | 2.57 / 2.94 |
+| A Dangerous Choice, intercept | 10 | 0.14 / 0.20 | 2.16 / 2.69 |
+| The Two Eagles | 13 | 0.94 / 1.25 | 2.59 / 2.96 |
+| The Road to Warsaw | 15 | 0.23 / 0.33 | 2.63 / 3.15 |
+| Custom flat control | 24 | 18.07 / 134.66 | 28.69 / 111.89 |
+| Custom newvist | 24 | 107.68 / 426.80 | 150 s survey timeout; focused runs below |
+
+Standalone times are medians of repeated Release runs with tiered compilation
+disabled, excluding creation and the first 100 ticks. Campaign ran three times
+to tick 1,200 or mission completion. Rescue finished at tick 638 and interception
+at 429. Custom ran twice to tick 600. Final snapshot checksums matched across
+repeats. Live figures are uncapped, free-running 300-frame samples, 1× speed,
+1280 × 720, Compatibility renderer, perspective, shadows, span 650 m centred on
+the map, starting after 400 simulation ticks and 60 warm-up frames. Godot loads
+its normal Debug C# assembly. Wall time **per frame** includes display, simulation
+steps when due, snapshot conversion, UI and engine overhead. Standalone time
+**per tick** measures a single 0.1 s simulation step. Neither measures GPU
+execution time in isolation. Short live windows characterize the view at that
+stage of the battle.
+
+Campaign uses regiment movement and draws up to 32 figures per ordinary
+regiment by default. Custom uses per-soldier movement and its full-strength
+visuals. For the map-only comparison both custom battles had six infantry, two
+cavalry, two batteries, one rifle corps and one woodland skirmisher regiment
+per side, with the same seed, strategies, bounds and automatic placement rules.
+Routes and subsequent contacts can differ with terrain. The supplied 1,200 ×
+1,000 m map has two rivers, three crossings, 32 buildings and six roads.
+
+#### Where the time goes on newvist
+
+The two baseline runs spent 105–111 ms per tick on average, with about **135 MB
+allocated per tick** on the simulation thread. At normal speed the entire tick
+budget is 100 ms. The same saved deployment using the regiment movement
+controller averaged 4.51 ms per tick (p95 22.23 ms, 9.19 MB/tick). This is a
+diagnostic control with different movement behaviour.
+
+A separate instrumented run reproduced the baseline final snapshot. Timers
+were differenced across each measured tick, so warm-up and initialization
+are excluded. Across ticks 101–600, the mean was 111.32 ms:
+
+| Component | ms/tick | Measurement boundary |
+| --- | ---: | --- |
+| Flexible movement planning | 106.89 | Includes the next two rows |
+| Route construction | 96.52 | Excludes nested slot matching |
+| Slot matching | 10.34 | Both final formation and travel slots |
+| Movement and steering | 1.59 | After planning, before shared contact resolution |
+| Friendly contact resolution | 1.13 | Spatial hash and push-out |
+| Tactical AI update | 0.22 | Decision computation |
+
+There were 976 plan attempts in the 500 measured ticks. The mean was 191 ms during ticks 201–300. The slowest measured
+tick, 144, ran six plans and took 721 ms. Route construction took 674 ms and
+the tick allocated 739 MB. The slowest 25 ticks averaged 492 ms of route
+construction and 36 ms of slot assignment. Artillery and melee had little
+opportunity to affect these measurements; first engagement was at 54.9 s.
+
+Managed stack sampling over the 600-tick run attributed **85.7%** of sampled
+time under `BattleSimulation.Step` to `FlexibleMarch.TryPlanCrossing`, including
+**83.0%** in `FindPath`. The latter tries a straight walk, then searches a
+visibility graph around buildings when blocked. Each crossing plan tries
+ranked lanes per soldier and can search separately from the soldier to an
+entrance and from the exit to the soldier's goal. Of time beneath the tick,
+35.7% included `FarmTerrain.BlocksFootpath`, 32.8% included
+`BattleEnvironment.FootpathWaterClear`, and 9.1% included `MatchSlots`.
+These are inclusive, overlapping stack measurements, subject to managed
+sampling bias. Method timers and the no-profiler runs corroborate the ranking.
+The multi-cell feature query allocates a fresh hash set and the water polygon
+clip constructs lists per edge; both lie directly on the sampled path.
+
+Two terrain controls used copies of the exported newvist encounter, seed,
+armies and orders. Removing the rivers and crossings gave **19.96 ms/tick**,
+2.81 ms in routes and 3.53 MB/tick. Keeping the rivers and removing just
+the buildings gave **13.83 ms/tick**, 1.42 ms in routes and 8.06 MB/tick.
+Both covered the same 500 ticks as the main profile. Editing the terrain
+changes deployment and routes, so these numbers measure the cost of the
+resulting encounters. Together with the call stacks they isolate the
+interaction between crossing-lane searches and building detours.
+
+#### What the player sees
+
+The following three viewer runs start at tick 80, warm up for 60 frames,
+then measure the same 300 frames across ticks 90–140. Each frame advances
+the clock by 1/60 s of simulated input time. All three reached identical
+AI decision, target evaluation, volley, shot and casualty counts at tick
+140. Wall times are measured independently of the test clock.
+
+| newvist, same ticks | Detailed figures | Mean frame | Median frame | p95 frame | Advance and refresh per frame | Regiment presentation per frame |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Normal Godot 3D | 3,864 | 66.10 ms | 8.66 ms | 418.18 ms | 52.47 ms | 7.35 ms |
+| Normal Godot 3D, 32-figure cap | 664 | 60.26 ms | 2.88 ms | 401.62 ms | 52.43 ms | 1.67 ms |
+| Godot headless, same scene | 3,864 requested | 64.25 ms | 7.28 ms | 404.86 ms | 52.16 ms | 7.06 ms |
+
+Headless Godot still runs the presentation scripts and prepares instance
+transforms. The standalone runner omits that work. Over these exact 50 ticks,
+standalone Debug averaged **319.28 ms/tick** and Release **90.34 ms/tick**.
+At one tick in six frames, the Debug simulation alone explains approximately
+53 ms/frame. Build configuration matters when comparing native gameplay and
+the Release benchmark. The drawing cap helped ordinary frames but left the
+long frames largely intact.
+
+Two additional 1× wall-clock runs demonstrated the effect on input and
+presentation. A bounded sample from ticks 400–503 produced 16 frames in
+15.2 s, with a longest frame of 3.94 s. Another sample started with simulation
+debt after warm-up and produced seven frames across ticks 700–812. Every
+frame advanced the maximum 16 ticks; playback advancement averaged 1.23 s
+per frame and the regiment display averaged 7.73 ms. These are short overload
+observations, not typical FPS estimates. Frame intervals measure time since
+the preceding frame; CPU scopes measure the current update, so their averages
+can differ at the ends of these short samples.
+
+#### Optimization order
+
+1. **Share crossing approaches and exits.** Build a route per usable lane
+   and clearance class. Cache the static building-corner graph and shortest
+   paths to and from lane portals. Connect each soldier to the shared route
+   locally. Keep per-soldier clearance checks at entry, around blockers and
+   on exit. Retain the valid crossing route when only a distant target slot
+   drifts. Measure saved path searches and rerun the congestion, routing and
+   bridge about-turn cases.
+2. **Remove allocation from repeated terrain checks.** Reuse query visitation
+   storage instead of constructing a hash set per multi-cell query. Use
+   scratch buffers for clipping convex water polygons. Check the same
+   geometric tolerances, categories and crossing permissions against the
+   current implementation. Track bytes per tick and p99 alongside mean time.
+3. **Reuse formation assignments.** Minor destination changes can preserve
+   the soldier-to-slot mapping for a compatible formation. Keep full
+   reassignment for actual formation changes and invalid mappings. This
+   addresses the second cost on newvist and the largest one on open ground.
+4. **Keep the viewer responsive during spikes.** Benchmark an optimized
+   simulation build inside Godot and experiment with a per-render-frame
+   catch-up budget that retains fixed-step simulation debt. A tighter
+   budget can improve camera and input latency while simulation time falls
+   behind. It cannot supply the missing simulation throughput.
+
+Rerun the same input and camera after each change. The immediate targets are
+a p95 tick below the 100 ms simulation step, lower transient allocation, and
+frame-time tails that improve with full-strength regiments. Changes that
+alter route choice need geometry and progression checks alongside timing.
+
+#### Reproducing the measurements
+
+For the campaign, substitute stages 1–6; stage 4 accepts
+`--campaign-branch=rescue` or `--campaign-branch=intercept`. Use a separate
+Godot data directory for benchmark launches.
+
+```bash
+bash tools/dotnet.sh build godot/Quiberon.csproj
+bash tools/dotnet.sh build godot/Simulation.Runner -c Release
+out="$PWD/benchmark-results/map-survey"
+mkdir -p "$out"
+game_data=$(mktemp -d)
+export XDG_DATA_HOME="$game_data" XDG_CONFIG_HOME="$game_data"
+bash tools/godot.sh --resolution 1280x720 -- --campaign-stage=3 --starting-roster \
+  --camera-span=650 --live-warmup-ticks=400 --benchmark-frames=300 \
+  "--benchmark-export-scenario=$out/vistula.json" "--benchmark-output=$out/vistula-view.json"
+runner=godot/Simulation.Runner/bin/Release/net10.0/Simulation.Runner.dll
+DOTNET_TieredCompilation=0 bash tools/dotnet.sh "$runner" --scenario "$out/vistula.json" \
+  --benchmark --warmup 100 --duration 120 --output "$out/vistula-release.json"
+```
+
+To reconstruct the newvist recipe, convert the designer map's forest radii
+to the existing custom recipe schema, keeping its polygon vertices and
+environment. The original map stays intact.
+
+```bash
+jq '(.terrain.forests[] |= (.radius_x=.radiusX | .radius_y=.radiusY | del(.radiusX,.radiusY)))
+  | {width,height,terrain,name:"newvist",seed:1796,ai_armies:[0,1]}
+  | .blue={infantry:6,cavalry:2,artillery:2,specialists:{revolutionary_rifles:1,haudenosaunee_skirmishers:1}}
+  | .red=.blue' godot/newvist.json > "$out/newvist-recipe.json"
+bash tools/godot.sh --resolution 1280x720 -- "--battle-config=$out/newvist-recipe.json" \
+  --camera-span=650 --live-warmup-ticks=80 --benchmark-fixed-fps=60 --benchmark-frames=300 \
+  "--benchmark-export-scenario=$out/newvist.json" "--benchmark-output=$out/newvist-view.json"
+DOTNET_TieredCompilation=0 bash tools/dotnet.sh "$runner" --scenario "$out/newvist.json" \
+  --warmup 100 --duration 60 --tick-profile "$out/newvist-ticks.json" --output "$out/newvist-profile.json"
+```
+
+Omit `--tick-profile` and use `--benchmark` for the baseline. For sampled call
+stacks, launch that runner with `dotnet-trace collect --profile
+dotnet-sampled-thread-time --format Speedscope -- dotnet ...`. The fixed-FPS
+benchmark option supplies a synthetic **playback delta** to sample identical
+simulation ticks across render variants; reported frame times still use the
+wall clock. Omit it for normal play speed. Add `--figures=32` to cap models,
+or launch Godot with `--headless` to exercise the scene and adapter without the
+normal display backend. For overloaded live scenes, bound the observation with
+`--benchmark-max-seconds=N` and choose `--benchmark-warmup-frames=N` explicitly.
+
+### Shared crossing paths on newvist
+
+The crossing planner now builds a building-corner graph for each category and
+clearance used in a battle. Soldiers with a blocked direct approach or exit
+can use a shortest-path tree rooted at the lane endpoint. Each soldier checks
+its own connection to the tree. The cache holds static terrain only; bridge
+traffic and enemy contact continue to use current positions.
+
+The same 24-regiment newvist encounter, seed 1796, was replayed before and
+after this change. The standalone benchmark used Release, tiered compilation
+disabled, ticks 101–600. The GPU sample used the earlier fixed-clock settings
+on the GTX 1080 with all 3,864 figures and covered ticks 90–140. The live
+baseline is from the preceding map survey.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Standalone mean tick | 105.45 ms | 20.19 ms |
+| Standalone p95 / p99 tick | 419.06 / 584.54 ms | 55.71 / 83.91 ms |
+| Allocated per measured tick | 135.28 MB | 16.93 MB |
+| Godot mean / p95 frame | 66.10 / 418.18 ms | 20.37 / 89.59 ms |
+| Godot longest frame in the 300-frame sample | 1,592 ms | 333 ms |
+
+Two additional optimized Release runs averaged 19.93–19.95 ms per tick.
+The final snapshot checksum matched the original in every run. The updated
+diagnostic pass recorded 67,833 non-direct lane queries and 109 tree builds
+over the full 600 ticks. In the 500 measured ticks, route construction fell
+from the earlier 96.52 ms/tick to 5.88 ms/tick. Slot assignment now leads
+at 10.04 ms/tick. In a separate normal-speed viewer run starting near tick
+400, 300 frames averaged 25.99 ms with a p95 of 116.48 ms.
+
+On the same terrain a 36-soldier infantry column crossed the bridge and
+both fords in both directions. Every soldier entered the ordered crossing,
+passed swept water and building checks on each step, and reformed at the
+destination. A separate path comparison checked 252 queries using infantry,
+cavalry and gun clearances, including 92 building detours and 114 unreachable
+queries. Reachability and path lengths matched the point-to-point search.
+The reproduction commands above use the same encounter and viewer settings.
+
+### Battalion company trial on newvist
+
+The Custom Battle checkbox enables company movement for standard infantry.
+Six 240-soldier battalions were run on the exported newvist terrain, with
+identical orders, starting positions and seed for each paired workload.
+Three profiled Release runs were made per variant with tiered compilation
+disabled. Results are medians across the three runs. All battalions reached
+their destinations. Snapshot checksums repeated within each variant.
+
+| Workload | Existing mean / p95 / p99 | Companies mean / p95 / p99 |
+| --- | ---: | ---: |
+| Six battalions, 66 move and redirect orders, 1,250 ticks | 1.225 / 0.877 / 1.561 ms | 0.784 / 1.050 / 1.411 ms |
+| Three battalions at the bridge and three at the ford, 4,400 ticks | 1.245 / 3.020 / 3.622 ms | 1.181 / 3.479 / 4.097 ms |
+
+In the redirect run, total slot matching dropped from about 701 ms to zero
+while route construction took 44 ms with existing movement and 47 ms with
+companies. The company planner built all 66 plans without the individual
+routing fallback. In the crossing run, both planners built only six plans.
+The company planner spent 48 ms on routes, compared with 16 ms before.
+Tick costs include terrain and contact checks for individual soldiers.
+The live bridge supplies all 240 figures in the Godot snapshot, and this trial
+measured CPU simulation ticks independently of rendering.
+
+Inputs, per-tick timings and summaries are in
+`benchmark-results/battalion-companies/`. To repeat the redirect benchmark:
+
+```bash
+runner=godot/Simulation.Runner/bin/Release/net10.0/Simulation.Runner.dll
+for mode in standard companies; do
+    DOTNET_TieredCompilation=0 bash tools/dotnet.sh "$runner" \
+      --scenario "benchmark-results/battalion-companies/$mode-redirect.json" \
+      --warmup 0 --duration 125 --benchmark --allocation-profile
+done
+```
+
+The crossing inputs are `standard.json` and `companies.json` in the same
+directory. Use a duration of 440 seconds. The battalion company test suite
+also checks the full-strength line, column and outward-facing square,
+plus redirects around a pond and across a bridge.
+
+#### Width-aware company crossings
+
+Reused the six-battalion newvist crossing fixture above. At plan time the
+company planner checks continuous three-file lanes across the crossing and
+onto dry ground at both ends. It assigns separate lanes when available and
+spaces companies sharing a lane within the same battalion. Fixed lane
+waypoints are checked once, while walking steps continue to perform swept
+clearance checks.
+
+| Six battalions, 4,400 ticks | Mean tick | p95 tick | p99 tick |
+| --- | ---: | ---: | ---: |
+| Previous company planner | 1.181 ms | 3.479 ms | 4.097 ms |
+| Width-aware planner and certified waypoints | 0.941 ms | 2.806 ms | 3.323 ms |
+
+The new figures are medians of three profiled Release runs. All six
+battalions reached their destinations and all six plans used companies.
+A single intermediate run with width-aware lanes and repeated waypoint
+checks averaged 1.193 ms with p95 of 3.751 ms. The combined improvement
+includes eliminating the redundant waypoint queries.

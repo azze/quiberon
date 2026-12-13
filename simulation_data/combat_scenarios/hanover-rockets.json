@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "name": "Hanover Mounted Rocket Battery",
+  "seed": 17,
+  "width": 1400,
+  "height": 800,
+  "duration": 70,
+  "combatEnabled": true,
+  "moraleEnabled": true,
+  "artilleryEnabled": true,
+  "units": [
+    { "id": 0, "army": 0, "name": "Hanover Rocket Battery", "archetype": "hanover_rocket_artillery", "position": { "x": 300, "y": 350 }, "facing": 0 },
+    { "id": 1, "army": 1, "name": "Red First Line", "archetype": "infantry", "position": { "x": 850, "y": 350 }, "facing": 3.141592653589793 },
+    { "id": 2, "army": 1, "name": "Red Second Line", "archetype": "infantry", "position": { "x": 885, "y": 420 }, "facing": 3.141592653589793 }
+  ],
+  "commands": [
+    { "tick": 0, "regimentId": 0, "order": { "kind": "attack", "targetId": 1 } }
+  ]
+}

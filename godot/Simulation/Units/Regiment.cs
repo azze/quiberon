@@ -2,6 +2,7 @@ namespace Quiberon.Simulation;
 
 public enum MoraleState { Steady, Shaken, Wavering, Routing, Rallying }
 public enum CavalryState { Approach, Charging, Melee, Pursuit, Recoil, Reforming }
+public enum CavalryGait { Walk, Trot, Gallop }
 
 /// <summary>Authoritative regiment state, including commander identity and transient ability timers. No scene nodes.</summary>
 public sealed class Regiment
@@ -61,6 +62,7 @@ public sealed class Regiment
     public bool TransitCompact {get;internal set;}
     public bool? TransitTarget {get;internal set;}
     public double WeatherReload {get;internal set;}=1;
+    internal bool MoraleSupported { get; set; }
     public string RoadId {get;internal set;}="";
     public double CommandShock { get; internal set; } = 1;
     public double CommandRecovery { get; internal set; } = 1;
@@ -73,6 +75,7 @@ public sealed class Regiment
     public bool PlayerOrder { get; internal set; }
     public double Speed { get; internal set; }
     public Vec2? Velocity { get; set; }
+    public int AboutTurnTicks { get; internal set; }
     public double TransitionLeft { get; internal set; }
     public Formation? NextFormation { get; internal set; }
     public bool Withdrawn { get; internal set; }
@@ -82,18 +85,36 @@ public sealed class Regiment
     public bool SpecialistsEnabled { get; internal set; }
     public bool ArtilleryEnabled { get; internal set; }
     public bool HoldFire { get; internal set; }
+    public ArtilleryAmmunition Ammunition { get; internal set; }
+    public bool CanSelectAmmunition => Archetype.Category==UnitCategory.Artillery && Archetype.Weapon?.Id is "round_shot" or "shell";
+    public double CanisterRange => CanSelectAmmunition ? Archetype.CanisterRange>0 ? Archetype.CanisterRange : 95 : 0;
+    public double FiringRange => Ammunition==ArtilleryAmmunition.Canister ? CanisterRange : Archetype.Weapon?.Range??0;
     internal HashSet<string> ActivatedAbilities = new();
-    public int AvailableGuns => Archetype.Category == UnitCategory.Artillery && Active ? Math.Min(Archetype.Guns,(int)Math.Ceiling(Archetype.Guns*Strength/(double)MaximumStrength)) : 0;
-    public string BatteryState => !Active ? "unavailable" : LimberLeft>0 ? "limbering" : Speed>.1 || Limbered && SetupLeft<=0 ? "travelling" : SetupLeft>0 ? "deploying" : HoldFire ? "hold fire" : ReloadLeft>0 ? "reloading" : "deployed";
+    internal int DisabledGuns { get; set; }
+    public int AvailableGuns => Archetype.Category == UnitCategory.Artillery && Active
+        ? Math.Min(Archetype.Guns - DisabledGuns, (int)Math.Ceiling(Archetype.Guns * Strength / (double)MaximumStrength))
+        : 0;
+    public string BatteryState => !Active || AvailableGuns == 0 ? "unavailable" : LimberLeft>0 ? "limbering" : Speed>.1 || Limbered && SetupLeft<=0 ? "travelling" : SetupLeft>0 ? "deploying" : HoldFire ? "hold fire" : ReloadLeft>0 ? "reloading" : "deployed";
     public bool CombatCapable => Archetype.Weapon is not null && (Archetype.Category == UnitCategory.Artillery ? ArtilleryEnabled : Archetype.Id == "infantry" || SpecialistsEnabled);
     public CombatState CombatState { get; internal set; }
     public int? TargetId { get; internal set; }
     public double ReloadLeft { get; internal set; }
+    internal RepeatingFire? RepeatingFire { get; set; }
+    private int magazineRounds;
+    public int MagazineRounds
+    {
+        get => RepeatingFire is null ? Strength * (Archetype.Weapon?.MagazineCapacity ?? 0) : magazineRounds;
+        internal set => magazineRounds = value;
+    }
+    public int ReloadingRifles { get; internal set; }
+    public bool MagazineReloading => MagazineRounds==0 && Archetype.Weapon is { MagazineCapacity: >0 };
     public double FireLaneFactor { get; internal set; } = 1;
     public string SightState { get; internal set; } = "none";
     public double SightTransmission { get; internal set; } = 1;
     public double LastVolleyProbability { get; internal set; }
     public int LastVolleyShots { get; internal set; }
+    public VolleyRank? LastVolleyRank { get; internal set; }
+    internal VolleyRank NextLineRank { get; set; }
     public Vec2? LastSeenTargetPosition { get; internal set; }
     public double SafeTime { get; set; }
     public Vec2? RoutHeading { get; internal set; }
@@ -101,6 +122,8 @@ public sealed class Regiment
     public int? LastAttackerId { get; internal set; }
     public string StateReason { get; internal set; } = "Standing orders";
     public CavalryState CavalryState { get; internal set; }
+    public CavalryGait Gait { get; internal set; } = CavalryGait.Trot;
+    internal double ChargeRunLimit { get; set; }
     public int? CavalryTargetId { get; internal set; }
     public int? PursuitId { get; internal set; }
     public double? PursuitSpeedLimit { get; internal set; }
@@ -129,8 +152,19 @@ public sealed class Regiment
     public int Charges { get; internal set; }
     public int RoutEvents { get; internal set; }
     public int RallyEvents { get; internal set; }
-    public double Width => TransitCompact?12:Archetype.Category == UnitCategory.Infantry ? Formations.Get(Formation).Width : Archetype.Category == UnitCategory.Cavalry ? 40 : 28;
-    public double Depth => TransitCompact?(Archetype.Category==UnitCategory.Cavalry?60:42):Archetype.Category == UnitCategory.Infantry ? Formations.Get(Formation).Depth : 18;
+    public bool AdvanceInFormation { get; internal set; }
+    internal bool CanAdvanceInFormation => !NonCombatant && Archetype.Category is UnitCategory.Infantry or UnitCategory.Cavalry;
+    internal bool FormedAdvance => AdvanceInFormation && Effective && !InfantryCharging &&
+        CavalryState == CavalryState.Approach &&
+        Order.Kind is OrderKind.Move or OrderKind.Advance or OrderKind.Attack or OrderKind.Defend;
+    internal const double FormedAdvanceSpeed = .65;
+    internal bool UsesCompanies { get; set; }
+    public FormationProfile Footprint(Formation formation) => !UsesCompanies ? Formations.Get(formation)
+        : Archetype.Category == UnitCategory.Cavalry
+            ? Formations.Get(formation) with { Width = formation == Formation.Column ? 8 : 74, Depth = formation == Formation.Column ? 82 : 10 }
+            : Formations.Battalion(formation);
+    public double Width => TransitCompact?12:(UsesCompanies || Archetype.Category == UnitCategory.Infantry) ? Footprint(Formation).Width : Archetype.Category == UnitCategory.Cavalry ? 40 : 28;
+    public double Depth => TransitCompact?(Archetype.Category==UnitCategory.Cavalry?60:42):(UsesCompanies || Archetype.Category == UnitCategory.Infantry) ? Footprint(Formation).Depth : 18;
     public double Congestion { get; internal set; }
     public double CongestionSpeed { get; internal set; } = 1;
     public double CongestionLoss { get; internal set; }
@@ -167,7 +201,7 @@ public sealed class Regiment
             return cachedRect;
         }
     }
-    public string MovementState => TransitionLeft > 0 ? "changing formation" : LimberLeft > 0 ? "limbering" : SetupLeft > 0 && Speed < .1 ? "deploying" : EnemyContact ? "enemy contact" : Speed > .1 && (Velocity?.Length ?? 0) > .1 ? "moving" : SettlingGoal is not null && (SettlingGoal.Value - Position).Length > 1 ? "separating" : Order.Destination is { } goal && (goal - Position).Length < 1 && (Order.Facing is null || Math.Abs(Vec2.AngleDelta(Facing, Order.Facing.Value)) < .001) ? "arrived" : "holding";
+    public string MovementState => AboutTurnTicks > 0 ? "about turn" : TransitionLeft > 0 ? "changing formation" : LimberLeft > 0 ? "limbering" : SetupLeft > 0 && Speed < .1 ? "deploying" : EnemyContact ? "enemy contact" : Speed > .1 && (Velocity?.Length ?? 0) > .1 ? "moving" : SettlingGoal is not null && (SettlingGoal.Value - Position).Length > 1 ? "separating" : Order.Destination is { } goal && (goal - Position).Length < 1 && (Order.Facing is null || Math.Abs(Vec2.AngleDelta(Facing, Order.Facing.Value)) < .001) ? "arrived" : "holding";
     public Regiment(int id, int army, string name, RegimentArchetype archetype, Vec2 position, double facing = 0, Formation? formation = null, CommanderIdentity? commander = null)
     {
         Id = id; Army = army; Name = name; Archetype = archetype; Position = position; Facing = facing;

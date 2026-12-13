@@ -19,6 +19,21 @@ public class SpecialistTests
     [Fact]public void ConcealmentIsObserverSpecificAndNeverBypassesRidge(){var b=B([U("haudenosaunee_skirmishers"),U("infantry",1,1,new(460,300))],new(forests:[new(430,300,120,100,.5)]));var a=b.Units[0];var t=b.Units[1];Assert.True(b.Combat.Sight(a,t).Transmission>b.Combat.Sight(t,a).Transmission);Assert.True(b.Combat.Sight(a,t).Visible);}
     [Fact]public void GrenadierAuraIsBoundedNonStackingAndInactiveWhenBroken(){double Run(int sources,bool broken=false){var units=new List<Regiment>{U("infantry")};units[0].Morale=50;for(int i=1;i<=sources;i++)units.Add(U("royal_grenadiers",i,0,new(350,300+i*20)));var b=B(units.ToArray());if(broken)foreach(var a in units.Skip(1))a.State=MoraleState.Routing;b.MoraleSystem.Update();return units[0].Morale-(.35+.08*(broken?0:sources))*.1;}Assert.Equal(Run(1),Run(3),8);Assert.Equal(50.022,Run(1),8);Assert.True(Run(1,true)<=50);}
     [Fact]public void RifleRangeAndAimedBonusRequireStationaryClearFire(){var b=B([U("revolutionary_rifles"),U("infantry",1,1,new(610,300))]);var a=b.Units[0];var t=b.Units[1];Assert.True(b.Combat.CanFire(a,t));Assert.False(b.Combat.CanFire(t,a));Assert.Equal(1.35,SpecialistSystem.Aimed(a,1),8);a.Speed=1;Assert.Equal(1,SpecialistSystem.Aimed(a,1));Assert.Equal(22,SpecialistSystem.Reload(a));Assert.True(b.Combat.Fire(a,t));Assert.Equal(22,a.ReloadLeft);}
+    [Theory]
+    [InlineData("revolutionary_rifles",60,30,22)]
+    [InlineData("revolutionary_rifles",41,20,22)]
+    [InlineData("haudenosaunee_skirmishers",60,24,11)]
+    [InlineData("haudenosaunee_skirmishers",41,16,11)]
+    public void LooseDetachmentsFireTheirConfiguredShareOfCurrentStrength(string archetype,int strength,int shots,double reload)
+    {
+        var detachment=U(archetype);detachment.Strength=strength;
+        var target=U("infantry",1,1,new(520,300));
+        var battle=B([detachment,target]);
+        Assert.Equal(Formation.Skirmish,detachment.Formation);
+        Assert.True(battle.Combat.Fire(detachment,target));
+        Assert.Equal(shots,detachment.LastVolleyShots);
+        Assert.Equal(reload,detachment.ReloadLeft);
+    }
     [Fact]public void UhlanBonusOnlyExploitsVulnerableTargets(){var b=B([U("commonwealth_uhlans"),U("infantry",1,1,new(490,300))]);var a=b.Units[0];var t=b.Units[1];a.Speed=8;Assert.Equal(1,SpecialistSystem.Exploit(a,t,false));t.State=MoraleState.Wavering;Assert.Equal(1.65,SpecialistSystem.Exploit(a,t,false));Assert.Equal(1,SpecialistSystem.Exploit(a,t,true));a.Speed=0;Assert.Equal(1,SpecialistSystem.Exploit(a,t,false));Assert.Equal(1.25,a.Archetype.Pursuit);}
     [Fact]public void AuraCannotCrossRidgeAndTraitsDoNotLeakIntoGenericUnits(){var b=B([U("infantry"),U("royal_grenadiers",1,0,new(500,300))],new([new(450,300,15,70,20,true)]));Assert.Null(SpecialistSystem.Support(b,b.Units[0]));Assert.Equal(0,SpecialistSystem.Drill(b.Units[0]));Assert.Equal(1,SpecialistSystem.Aimed(b.Units[0],1));Assert.Equal(1,SpecialistSystem.Manoeuvre(b.Units[0]));}
 }

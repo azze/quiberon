@@ -6,7 +6,34 @@ namespace Quiberon.Simulation;
 public sealed class CampaignSession
 {
     public CampaignState State {get;}
-    public CampaignSession(CampaignState state){State=state;Validate();}
+    public CampaignSession(CampaignState state)
+    {
+        State=state;
+        if (State.Roster is { } roster)
+            for (int i = 0; i < roster.Count; i++)
+            {
+                var regiment = roster[i];
+                var archetype = Archetypes.Get(regiment.Archetype);
+                bool oldMaximum = regiment.Maximum == Archetypes.PreviousRosterStrength(archetype) ||
+                    archetype.LightDetachment && regiment.Maximum == 80;
+                if (regiment.Maximum == archetype.Strength || !oldMaximum ||
+                    regiment.Strength < 1 || regiment.Strength > regiment.Maximum) continue;
+                int strength = Math.Max(1, (int)Math.Round(regiment.Strength * (double)archetype.Strength / regiment.Maximum));
+                roster[i] = regiment with { Strength = strength, Maximum = archetype.Strength };
+            }
+        Validate();
+        if (State.Encounter is { } encounter)
+        {
+            var playerStrengths = State.Roster.ToDictionary(regiment => regiment.Id, regiment => regiment.Strength);
+            State.Encounter = encounter with
+            {
+                FlexibleCustomMovement = true,
+                BattalionCompanies = true,
+                Units = encounter.Units.Select(unit => unit.Army == 0 && playerStrengths.TryGetValue(unit.Id, out int strength)
+                    ? unit with { Strength = strength } : unit).ToArray()
+            };
+        }
+    }
     public static long StreamSeed(long seed,string stream)=>System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes($"commonwealth:{seed}:{stream}")))&long.MaxValue;
     public static CampaignSession New(long seed,CampaignRules? rules=null)
     {
@@ -19,9 +46,13 @@ public sealed class CampaignSession
     public void Validate()
     {
         var s=State;
-        if(s.Rules is null || s.Roster is null || s.Commanders is null || s.Rewards is null || s.History is null || s.Flags is null)throw new ArgumentException("Campaign collections/rules are missing.");
+        if(s.Rules is null || s.Roster is null || s.RestingRegiments is null || s.Commanders is null || s.Rewards is null || s.History is null || s.Flags is null)throw new ArgumentException("Campaign collections/rules are missing.");
         if(s.Version!=1 || s.CampaignId!="defence-commonwealth-1796" || s.Stage is <1 or >6 || !new[]{"overview","battle","rewards","event","ended"}.Contains(s.Phase) || s.Rules.Capacity is <5 or >20 || s.Rules.UpgradeLimit is <1 or >3 || !double.IsFinite(s.Rules.AutoReplenish+s.Rules.RewardReplenish+s.Rules.DecisiveSurvival) || s.Rules.AutoReplenish is <0 or >1 || s.Rules.RewardReplenish is <=0 or >1 || s.Rules.DecisiveSurvival is <0 or >1 || s.Roster.Count>s.Rules.Capacity || s.Roster.Select(r=>r.Id).Distinct().Count()!=s.Roster.Count || s.Commanders.Select(c=>c.Id).Distinct().Count()!=s.Commanders.Count || s.Roster.Select(r=>r.CommanderId).Distinct().Count()!=s.Roster.Count || s.History.Select(r=>r.Stage).Distinct().Count()!=s.History.Count)throw new ArgumentException("Invalid campaign save/state.");
         if(s.Branch!="" && s.Branch is not ("rescue" or "intercept"))throw new ArgumentException("Invalid campaign branch.");
+        if(!double.IsFinite(s.Rules.ReserveRecoveryBonus) || s.Rules.ReserveRecoveryBonus is <0 or >1 ||
+            s.RestingRegiments.Any(id=>s.Roster.All(r=>r.Id!=id)) ||
+            s.Phase=="overview" && s.Roster.Count>0 && s.Roster.All(r=>s.RestingRegiments.Contains(r.Id)))
+            throw new ArgumentException("Invalid campaign reserve or recovery rule.");
         if(s.Commanders.Where(c=>c.DefinitionId!="").Select(c=>c.DefinitionId).Distinct().Count()!=s.Commanders.Count(c=>c.DefinitionId!=""))throw new ArgumentException("Duplicate historical commander.");
         foreach(var c in s.Commanders)
         {
@@ -58,14 +89,68 @@ public sealed class CampaignSession
         if(j>=0 && j!=i){var old=State.Commanders.Single(c=>c.Id==r.CommanderId);var other=State.Roster[j];CommanderSystem.Validate(old,Archetypes.Get(other.Archetype).Category);UpgradeSystem.Validate(old,Archetypes.Get(other.Archetype));State.Roster[j]=other with{CommanderId=r.CommanderId};}
         State.Roster[i]=r with{CommanderId=commanderId};State.Encounter=null;
     }
+    public void SetResting(int regimentId,bool resting)
+    {
+        if (State.Phase!="overview" || State.Roster.All(r=>r.Id!=regimentId))
+            throw new ArgumentException("Regiments can only be rested from the campaign roster before battle.");
+        if (resting && !State.Roster.Any(r=>r.Id!=regimentId && !State.RestingRegiments.Contains(r.Id)))
+            throw new ArgumentException("Select at least one regiment to take into battle.");
+        if (resting ? State.RestingRegiments.Add(regimentId) : State.RestingRegiments.Remove(regimentId))
+            State.Encounter=null;
+    }
+
+    private static DeploymentArea DeploymentFor(CampaignEncounter encounter) =>
+        encounter.Scenario.PlayerDeploymentArea ?? (encounter.Scenario.Mission?.PlayerZone=="east"
+            ? new(0,new(815,90),new(1155,850))
+            : encounter.Id=="danger-intercept"
+                ? new(0,new(360,90),new(665,845))
+                : new(0,new(140,90),new(470,850)));
+
+    private static void FitRosterToDeployment(List<UnitDefinition> units, DeploymentArea area, TerrainDefinition? terrain)
+    {
+        var environment = new BattleEnvironment(terrain?.Environment);
+        var footprints = units.Select(unit => new Regiment(unit.Id, unit.Army, unit.Name,
+            ScenarioDefinition.MovementArchetype(unit.Archetype, true), unit.Position, unit.Facing, unit.Formation)
+        {
+            UsesCompanies = !unit.NonCombatant && ScenarioDefinition.UsesSubunits(Archetypes.Get(unit.Archetype))
+        }).ToArray();
+        const int spacing = 8;
+        var candidates =
+            from x in Enumerable.Range(0, 1 + (int)((area.Max.X - area.Min.X) / spacing))
+            from y in Enumerable.Range(0, 1 + (int)((area.Max.Y - area.Min.Y) / spacing))
+            select area.Min + new Vec2(x * spacing, y * spacing);
+        for (int i = 0; i < units.Count; i++)
+        {
+            var unit = footprints[i];
+            if (unit.Army != area.Army || unit.Id >= 800) continue;
+            bool Fits(OrientedRect rect) =>
+                area.Contains(rect) && environment.Passable(rect, unit.Archetype.Category, crossings: false);
+            if (Fits(unit.Rect)) continue;
+            var replacement = candidates.OrderBy(point => (point - unit.Position).LengthSquared)
+                .Select(point => new OrientedRect(point, unit.Facing, unit.Width, unit.Depth))
+                .Where(rect => Fits(rect) && footprints.All(other =>
+                    other == unit || !OrientedRect.Touching(rect, other.Rect, 3)))
+                .Select(rect => (Vec2?)rect.Position).FirstOrDefault();
+            if (replacement is not { } position)
+                throw new ArgumentException($"No clear deployment position for {unit.Name}.");
+            unit.Position = position;
+            units[i] = units[i] with { Position = position };
+        }
+    }
+
     public ScenarioDefinition PrepareBattle(bool autoPlayer=false)
     {
         if(State.Phase!="overview" || State.Roster.Count==0)throw new ArgumentException("Campaign is not ready for battle.");
         var authored=Current;var def=authored.Scenario;var units=def.Units.ToList();
-        for(int i=0;i<State.Roster.Count;i++)
+        var deployment=DeploymentFor(authored);
+        var selected=State.Roster.Where(r=>!State.RestingRegiments.Contains(r.Id)).ToArray();
+        if (!selected.Any(r=>r.ArrivalStage!=State.Stage))
+            throw new ArgumentException("Bring at least one regiment that can start on the field.");
+        for(int i=0;i<selected.Length;i++)
         {
-            var r=State.Roster[i];var p=authored.Deployment[i];units.Add(new(){Id=r.Id,Army=0,Name=r.Name,Archetype=r.Archetype,Position=p,Facing=State.Stage==3?Math.PI:0,Strength=r.Strength,Commander=State.Commanders.Single(c=>c.Id==r.CommanderId)});
+            var r=selected[i];var p=authored.Deployment[i];units.Add(new(){Id=r.Id,Army=0,Name=r.Name,Archetype=r.Archetype,Position=p,Facing=def.Mission?.PlayerZone=="east"?Math.PI:0,Strength=r.Strength,Commander=State.Commanders.Single(c=>c.Id==r.CommanderId)});
         }
+        FitRosterToDeployment(units, deployment, def.Terrain);
         var directives=(def.Mission!.Directives??[]).ToList();
         if(autoPlayer)
         {
@@ -83,24 +168,51 @@ public sealed class CampaignSession
         {var weakened=units.FirstOrDefault(u=>u.Army==1 && u.Archetype=="russian_grenadiers");if(weakened is not null)units.Remove(weakened);directives.RemoveAll(p=>p.UnitId==weakened?.Id);}
         if(State.Stage==5 && State.Flags.Contains("allies_saved"))units.Add(new(){Id=850,Army=0,Name="Rescued allied support",Archetype="commonwealth_regulars",Position=new(180,750),Autonomy=AutonomyMode.Autonomous});
         directives=directives.Select(p=>p.Arrival>0 && units.Any(u=>u.Id==p.UnitId && u.Army==1)?p with{Arrival=p.Arrival+(State.Stage==5 && State.Flags.Contains("enemy_delay")?45:0)+StreamSeed(State.Seed,$"arrival-{State.Stage}-{p.UnitId}")%21-10}:p).ToList();
-        def=def with{Units=units.ToArray(),Seed=StreamSeed(State.Seed,$"combat-{State.Stage}-{(State.Stage>=4?State.Branch:"")}"),CommanderSeed=StreamSeed(State.Seed,$"commanders-{State.Stage}"),AiArmies=autoPlayer?[0,1]:[1],Mission=def.Mission with{Directives=directives.ToArray()}};
+        def=def with{FlexibleCustomMovement=true,BattalionCompanies=true,Units=units.ToArray(),Seed=StreamSeed(State.Seed,$"combat-{State.Stage}-{(State.Stage>=4?State.Branch:"")}"),CommanderSeed=StreamSeed(State.Seed,$"commanders-{State.Stage}"),AiArmies=autoPlayer?[0,1]:[1],Mission=def.Mission with{Directives=directives.ToArray()},PlayerDeploymentArea=deployment};
+        // Keep the invaders' placement outside the player's deployment zone.
+        if (def.AiDeploymentAreas is null)
+        {
+            double left = def.Mission.PlayerZone == "east" ? 20 : Math.Max(deployment.Max.X+60,def.Width*.55);
+            double right = def.Mission.PlayerZone == "east" ? def.Width*.5-25 : def.Width-20;
+            if (right-left > 80)
+                def = def with { AiDeploymentAreas = [new(1,new(left,20),new(right,def.Height-20))] };
+        }
         State.Encounter=def;return def;
     }
     public void Begin(){if(State.Phase!="overview" || State.Encounter is null)throw new ArgumentException("No prepared encounter.");State.Phase="battle";}
     public void Complete(BattleSimulation battle)
     {
         if(State.Phase!="battle" || State.Encounter is null || battle.Seed!=State.Encounter.Seed || battle.Result is null || State.History.Any(h=>h.Stage==State.Stage))throw new ArgumentException("Finished battle does not match pending campaign stage.");
-        var expected=State.Roster.Select(r=>r.Id).Order();var actual=battle.Units.Where(u=>u.Army==0 && u.Id<800).Select(u=>u.Id).Order();if(!expected.SequenceEqual(actual))throw new ArgumentException("Battle roster mismatch.");
-        int enteringMaximum=State.Roster.Sum(r=>r.Maximum);int lost=0;var survivors=new List<PersistentRegiment>();foreach(var r in State.Roster){var u=battle.Unit(r.Id)!;if(u.Archetype.Id!=r.Archetype || u.Commander.Id!=r.CommanderId || u.Strength>r.Strength)throw new ArgumentException("Invalid persistent battle result.");lost+=r.Strength-u.Strength;if(u.Strength>0)survivors.Add(r with{Strength=u.Strength,Battles=r.Battles+1,Inflicted=r.Inflicted+u.DamageInflicted});}
+        var expected=State.Encounter.Units.Where(u=>u.Army==0 && u.Id<800).Select(u=>u.Id).Order();
+        var activeIds=State.Roster.Where(r=>!State.RestingRegiments.Contains(r.Id)).Select(r=>r.Id).ToHashSet();
+        var actual=battle.Units.Where(u=>u.Army==0 && u.Id<800).Select(u=>u.Id).Order();
+        if(!expected.SequenceEqual(actual) || !activeIds.SetEquals(expected))throw new ArgumentException("Battle roster mismatch.");
+        int enteringMaximum=State.Roster.Where(r=>activeIds.Contains(r.Id)).Sum(r=>r.Maximum);
+        int lost=0;
+        var survivors=new List<PersistentRegiment>();
+        foreach (var r in State.Roster)
+        {
+            if (!activeIds.Contains(r.Id)) {survivors.Add(r);continue;}
+            var u=battle.Unit(r.Id)!;
+            if(u.Archetype.Id!=r.Archetype || u.Commander.Id!=r.CommanderId || u.Strength>r.Strength)
+                throw new ArgumentException("Invalid persistent battle result.");
+            lost+=r.Strength-u.Strength;
+            if(u.Strength>0)survivors.Add(r with{Strength=u.Strength,Battles=r.Battles+1,Inflicted=r.Inflicted+u.DamageInflicted});
+        }
         State.Roster=survivors;bool win=battle.Result.WinnerArmy==0;
         State.History.Add(new(State.Stage,Current.Id,battle.Result.WinnerArmy??-1,battle.Time,lost,survivors.Sum(r=>r.Strength),battle.Mission?.Objectives.Where(o=>o.Status=="success").Select(o=>o.Id).ToArray()??[]));
         if(!win){State.Ending="defeat";State.Phase="ended";return;}
         if(State.Stage==4)State.Flags.Add(State.Branch=="rescue"?"allies_saved":"supplies_cut");
-        double survival=State.Roster.Sum(r=>r.Strength)/(double)Math.Max(1,enteringMaximum);
+        double survival=State.Roster.Where(r=>activeIds.Contains(r.Id)).Sum(r=>r.Strength)/(double)Math.Max(1,enteringMaximum);
         if(State.Stage==6){State.Ending=survival>=State.Rules.DecisiveSurvival && State.History.All(h=>h.Winner==0)?"decisive":"negotiated";State.Phase="ended";return;}
-        Replenish(State.Rules.AutoReplenish);State.Phase="rewards";GenerateRewards();
+        State.Roster=State.Roster.Select(r=>Replenished(r,activeIds.Contains(r.Id)?State.Rules.AutoReplenish:State.Rules.ReserveReplenish)).ToList();
+        if (State.Roster.Count>0 && State.Roster.All(r=>State.RestingRegiments.Contains(r.Id)))
+            State.RestingRegiments.Remove(State.Roster.MaxBy(r=>r.Strength)!.Id);
+        State.Phase="rewards";GenerateRewards();
     }
-    void Replenish(double fraction)=>State.Roster=State.Roster.Select(r=>r with{Strength=Math.Min(r.Maximum,r.Strength+(int)Math.Ceiling((r.Maximum-r.Strength)*fraction))}).ToList();
+    private static PersistentRegiment Replenished(PersistentRegiment r,double fraction) =>
+        r with {Strength=Math.Min(r.Maximum,r.Strength+(int)Math.Ceiling((r.Maximum-r.Strength)*fraction))};
+    void Replenish(double fraction)=>State.Roster=State.Roster.Select(r=>Replenished(r,fraction)).ToList();
     void GenerateRewards()
     {
         var candidates=new List<CampaignReward>();int stage=State.Stage;

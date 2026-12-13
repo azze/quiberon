@@ -1,5 +1,7 @@
 # Quiberon: Battlefield Prototype
 
+[Project wiki](docs/wiki/README.md) covers the architecture, content, AI, and test workflows.
+
 The native [army director and mounted reserves](godot/ARMY_DIRECTOR.md) coordinate regimental roles, prepare firing formations, and keep cavalry with the infantry until useful opportunities appear. The guide includes comparison results and a live test scenario.
 
 Native tactical AI now supports shared mission assignments, local support assessment,
@@ -12,8 +14,7 @@ The Godot/C# version now also supports complete autonomous/custom battles, manua
 3D deployment, named commanders with twelve configurable acquired abilities,
 infantry bayonet charges and detailed battle results. Launch it with
 `bash tools/dotnet.sh build godot/Quiberon.sln -m:1` then `bash tools/godot.sh`.
-See [the native sandbox guide](godot/SANDBOX.md). Campaign progression remains in
-Python.
+See [the native sandbox guide](godot/SANDBOX.md) and the [six-stage Commonwealth campaign](docs/COMMONWEALTH_CAMPAIGN.md).
 
 ## Install and launch
 
@@ -564,7 +565,7 @@ godot --headless --path godot --script tests/test_viewer_3d.gd
 godot --path godot --scene res://scenes/battlefield.tscn
 ```
 
-The Godot mode selector offers **Live (C#)**, driven by the standalone .NET engine. Milestone 3 adds morale states, fleeing, rallying, cascading routs, accelerating cavalry charges, recoil and moving pursuit to the movement/terrain/LOS/infantry-combat port. Nine new demonstrations join the six prior combat scenarios and original movement sandboxes. Use **B/U/X/G** for charge/pursue/disengage/reform; routing/rallying troops regain control only after recovery. Milestone 4 adds physical artillery, friendly fire and all six specialist archetypes; **Y/I/O** control hold/resume fire and manual skirmish stance. Use `bash tools/godot.sh -- --combat-scenario=combined-arms`. Milestone 5 adds autonomous tactical AI, named commanders and eight starting specializations. Launch `bash tools/godot.sh -- --combat-scenario=ai-player --paused` or `--combat-scenario=ai-combined` to watch AI versus AI. The **AI** dialog controls army objectives and before-battle officers. Acquired upgrades and campaign remain in Python. See [AI and commanders](godot/AI_COMMANDERS.md). See [artillery and specialist rules](godot/ARTILLERY_SPECIALISTS.md). Live requires the matching .NET Godot build and a .NET 10 SDK; replay continues in standard Godot. See [morale/cavalry rules and validation](godot/MORALE_CAVALRY.md) and [launch commands](godot/README.md).
+The Godot mode selector offers **Live (C#)**, driven by the standalone .NET engine. Milestone 3 adds morale states, fleeing, rallying, cascading routs, accelerating cavalry charges, recoil and moving pursuit to the movement/terrain/LOS/infantry-combat port. Nine new demonstrations join the six prior combat scenarios and original movement sandboxes. Use **B/U/X/G** for charge/pursue/disengage/reform; routing/rallying troops regain control only after recovery. Milestone 4 adds physical artillery, friendly fire and all six specialist archetypes; **Y/I/O** control hold/resume fire and manual skirmish stance. Use `bash tools/godot.sh -- --combat-scenario=combined-arms`. Milestone 5 adds autonomous tactical AI, named commanders and eight starting specializations. Launch `bash tools/godot.sh -- --combat-scenario=ai-player --paused` or `--combat-scenario=ai-combined` to watch AI versus AI. The **AI** dialog controls army objectives and before-battle officers. The native game also supports acquired upgrades and the Commonwealth campaign. See [AI and commanders](godot/AI_COMMANDERS.md). See [artillery and specialist rules](godot/ARTILLERY_SPECIALISTS.md). Live requires the matching .NET Godot build and a .NET 10 SDK; replay continues in standard Godot. See [morale/cavalry rules and validation](godot/MORALE_CAVALRY.md) and [launch commands](godot/README.md).
 
 ```bash
 bash tools/bootstrap_dotnet.sh       # First-time Linux x86_64 setup into .tools/

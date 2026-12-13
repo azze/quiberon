@@ -17,6 +17,34 @@ public class TacticalContextTests
         Assert.NotEqual(b.Units[0].Order.Destination,b.Units[1].Order.Destination);
         var first=b.Units[0].Order;b.Ai.Plan(b.Units[0],"balanced");Assert.Equal(first,b.Units[0].Order);
     }
+    [Fact] public void AssaultAdvancesInLanesAndFocusesOnADefenderBeforeResuming()
+    {
+        var first=U(0,0,200,250);
+        var second=U(1,0,200,350);
+        var blocker=U(2,1,435);
+        var diversion=U(3,1,340,620);
+        var battle=B(first,second,blocker,diversion);
+        battle.Ai.Assign(new("test-assault",0,"assault",new(900,300),90));
+        battle.Ai.Plan(first,"balanced");
+        battle.Ai.Plan(second,"balanced");
+        Assert.All(new[]{first,second},u=>Assert.Equal(blocker.Id,u.AiTarget));
+        blocker.State=MoraleState.Routing;
+        battle.Ai.Plan(first,"balanced");
+        battle.Ai.Plan(second,"balanced");
+        Assert.Contains("separate lanes",first.AiArmyPlan);
+        Assert.NotEqual(first.Order.Destination,second.Order.Destination);
+        Assert.True(first.Order.Destination!.Value.X>first.Position.X);
+    }
+
+    [Fact] public void AssaultLeadersWaitForTheMainBodyWhenTheRouteIsClear()
+    {
+        var leader=U(0,0,500);
+        var battle=B(leader,U(1,0,330,240),U(2,0,340,360),U(3,1,1300,680));
+        battle.Ai.Assign(new("test-assault",0,"assault",new(900,300),90));
+        battle.Ai.Plan(leader,"balanced");
+        Assert.Contains("Wait for supporting regiments",leader.AiIntention);
+        Assert.Equal(leader.Position,leader.Order.Destination);
+    }
     [Fact] public void DefendersReturnToTheirAssignedAreaInsteadOfFollowingDistantEnemies()
     {
         var u=U(0,0,800);var b=B(u,U(1,1,1200));b.Ai.Assign(new("bridge",0,"defend",new(300,300),90));b.Ai.Plan(u,"balanced");

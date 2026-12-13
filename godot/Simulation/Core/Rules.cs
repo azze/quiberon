@@ -17,7 +17,9 @@ public sealed record Rules
     public double ArtilleryScatter { get; init; } = 45;
     public double ArtilleryVerticalScatter { get; init; } = 3;
     public double ProjectileStep { get; init; } = 2;
-    public double ProjectileForestDrag { get; init; } = .008;
+    public double ProjectileForestDrag { get; init; } = .035;
+    internal bool UsePythonArtilleryReference { get; init; }
+    internal bool UsePythonVolleyReference { get; init; }
     // False only for preserved M1/M2 movement/frozen-morale reference fixtures.
     public bool MoraleEnabled { get; init; }
     public bool CavalryEnabled { get; init; }
@@ -52,6 +54,7 @@ public sealed record Rules
     public double ShakenAccuracyFactor { get; init; } = .80;
     public double WaveringAccuracyFactor { get; init; } = .55;
     public double ChargeRange { get; init; } = 100;
+    public bool CavalryGaitsEnabled { get; init; }
     public double ChargeMinRun { get; init; } = 12;
     public double ChargeMaxSpeed { get; init; } = 12;
     public double ChargeAcceleration { get; init; } = 2;
@@ -103,6 +106,7 @@ public sealed record Rules
     public double SettlingTimeout { get; init; } = 60;
     public double SettlingRadius { get; init; } = 110;
     public double SettlingGap { get; init; } = 4;
+    internal bool AutomaticAboutTurns { get; init; } = true;
     public bool AvoidanceEnabled { get; init; } = true;
     public double AvoidanceLookahead { get; init; } = 150;
     public double AvoidanceMargin { get; init; } = 6;

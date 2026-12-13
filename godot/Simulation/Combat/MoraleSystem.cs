@@ -42,6 +42,7 @@ public sealed class MoraleSystem(BattleSimulation battle)
                 { threatened = true; if (other.Effective) hostile += other.Strength; }
             }
             var anchor=u.Morale<100 && u.State!=MoraleState.Routing?SpecialistSystem.Support(battle,u):null;
+            u.MoraleSupported=anchor is not null;
             if(anchor is not null){u.Morale=Math.Min(100,u.Morale+Rules.Dt*Math.Min(.45,CommanderSystem.Aura(anchor,u.State==MoraleState.Rallying)));SpecialistSystem.Activate(battle,anchor,(UpgradeSystem.Has(anchor,"rallying_presence")?"Rallying Presence":SpecialistSystem.Has(anchor,"prestige")?"Royal Prestige":"Inspirer")+": visible friends supported within 125 m (non-stacking)");}
             var previous = u.State;
             if (u.State == MoraleState.Routing)
@@ -68,26 +69,29 @@ public sealed class MoraleSystem(BattleSimulation battle)
             }
             else
             {
+                bool outnumbered=threatened && hostile>support*1.6;
                 if (u.Morale <= r.RoutThreshold)
                 {
                     StartRoute(u); newlyRouted.Add(u); battle.Metrics.Routs++;u.RoutEvents++;UpgradeSystem.OnRout(battle,u);
-                    Emit(u, "rout", $"Broke: morale {u.Morale:F0}, cohesion {u.Cohesion:F0}");
+                    string pressureReason=outnumbered?$" · outnumbered nearby ({hostile:F0} enemy vs {support:F0} friendly)":string.Empty;
+                    Emit(u, "rout", $"Broke: morale {u.Morale:F0}, cohesion {u.Cohesion:F0}{pressureReason}");
                 }
                 else if (u.Morale < 40) u.State = MoraleState.Wavering;
                 else if (u.Morale < 60 && u.State == MoraleState.Steady) u.State = MoraleState.Shaken;
                 else if (u.Morale > 66) u.State = MoraleState.Steady;
                 else if (u.Morale > 46 && u.State == MoraleState.Wavering) u.State = MoraleState.Shaken;
                 if (threatened)
-                { if (hostile > support * 1.6) {double pressure=1;
+                { if (outnumbered) {double pressure=1;
                     if(SpecialistSystem.Has(u,"woodland") && u.ForestCover>0 && !battle.Combat.Nearby(u.Position,100).Any(e=>e.Effective && e.Army!=u.Army && e.Archetype.Category==UnitCategory.Cavalry && (e.Position-u.Position).Length<100))pressure=1-.95*SpecialistSystem.WoodlandSkill(u.ForestCover);
                     u.Morale -= Rules.Dt * .35*Math.Max(.1,pressure);} }
                 else
                 {
                     u.Morale += Rules.Dt * (.35 + .08 * friends) * u.Archetype.Discipline * u.Archetype.Recovery;
-                    u.Fatigue = Math.Max(0, u.Fatigue - Rules.Dt * .1);
+                    if (!CavalrySystem.UsesGaits(u, r)) u.Fatigue = Math.Max(0, u.Fatigue - Rules.Dt * .1);
                 }
             }
-            RecoverCohesion(u, r);HistoricalEffects.RecoverFatigue(u);
+            RecoverCohesion(u, r);
+            if (!CavalrySystem.UsesGaits(u, r)) HistoricalEffects.RecoverFatigue(u);
             if(u.Effective && u.State!=MoraleState.Routing)u.Morale=Math.Min(100,u.Morale+Rules.Dt*Math.Min(.15,u.CommandMorale));
             if(CommanderSystem.Is(u,"stalwart") && CommanderSystem.Defending(u) && u.State is MoraleState.Shaken or MoraleState.Wavering)u.Morale=Math.Min(66,u.Morale+Rules.Dt*.04);
             u.Morale = Math.Clamp(u.Morale, 0, 100); u.Cohesion = Math.Clamp(u.Cohesion, 0, 100);
@@ -113,6 +117,8 @@ public sealed class MoraleSystem(BattleSimulation battle)
     private static void StartRoute(Regiment u)
     {
         u.State = MoraleState.Routing; u.SafeTime = 0; u.RoutHeading = null; u.RoutNextPlan = 0;
+        u.AboutTurnTicks=0;
+        if(u.Order.Kind==OrderKind.AboutTurn)u.Order=new();
         u.TransitionLeft = 0; u.NextFormation = null;
     }
     private void Emit(Regiment u, string kind, string reason)

@@ -17,8 +17,10 @@ Extension decisions:
   crossing. Movement, turning, formation changes and separation are guarded.
 - Bridge/ford rectangles define real surfaces and entry/exit connections. A small
   visibility graph joins dry approaches and usable crossings. It evaluates distance
-  and category/width, not enemy strategy. FIFO traffic gives one friendly formation
-  priority to clear a crossing; enemy occupancy is resolved by ordinary combat.
+  and category/width. Bridge entry depends on local readiness and footprint
+  clearance. Fords accept direct swept movement orders across the shallows.
+  Godot clips the ford surface to the authoritative water polygons. Enemy
+  occupancy uses ordinary combat.
 - Infantry uses its existing timed column change. Cavalry/artillery use timed
   compact travel footprints without altering legacy archetypes or combat balance.
 - Road benefits depend on category, heading and formation. Rain adds bounded

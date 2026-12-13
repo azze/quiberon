@@ -23,16 +23,18 @@ IDs remain usable by recordings and saved recipes. Eleven profiles are new, givi
 | Commonwealth | Advance Guard Lancers | `commonwealth_uhlans` | Reused; 80 fast lancers, existing one-impact exploit and pursuit, weak prolonged melee |
 | Commonwealth | Field Artillery | `commonwealth_field_artillery` | New; existing six-gun conventional ballistics plus physical close canister |
 | Revolutionary Britain | Line Infantry | `revolutionary_line` | New; 220 soldiers, 10.8 s reload, flexible manoeuvre, ordinary melee |
-| Revolutionary Britain | Experimental Rifle Corps | `revolutionary_rifles` | Reused; 140 soldiers, 235 m range, 22 s reload, aimed/skirmish fire |
-| Haudenosaunee Confederacy | War Party | `haudenosaunee_skirmishers` | Reused; smaller 140-person expeditionary detachment, mobile open-ground harassment and existing woodland advantages |
+| Revolutionary Britain | Experimental Rifle Corps | `revolutionary_rifles` | 60 soldiers in Loose, 235 m range, 22 s reload, aimed/skirmish fire |
+| Haudenosaunee Confederacy | War Party | `haudenosaunee_skirmishers` | 60 soldiers in Loose, mobile open-ground harassment and woodland advantages |
 | Prussia | Musketeers | `prussian_line` | Reused; existing cohesion-dependent drill, forest disadvantages |
-| Prussia | Grenadiers | `prussian_grenadiers` | New; 200 elite assault infantry; no French prestige aura |
+| Prussia | Grenadiers | `prussian_grenadiers` | 200 elite assault infantry in four companies of 50 |
 | Prussia | Cuirassiers | `prussian_cuirassiers` | New; heavy impact/melee, slow turning, difficult-ground penalties |
 | Russia | Musketeers | `russian_musketeers` | New; higher morale/staying power, slower formation response |
-| Russia | Grenadiers | `russian_grenadiers` | New; 220 resilient assault infantry, more melee shock and less drill |
+| Russia | Grenadiers | `russian_grenadiers` | 200 resilient assault infantry in four companies of 50, more melee shock and less drill |
 | Russia | Cossacks | `russian_cossacks` | New; 80 fast light horse, pursuit/flank opportunities, weak frontal shock/melee |
 
-Profiles live in `simulation_data/movement_archetypes.json`. `CampaignCore`,
+Profiles live in [regiment_archetypes.json](../simulation_data/regiment_archetypes.json).
+The [stat tuning guide](../simulation_data/regiment_archetypes.md) explains the
+fields and defaults. `CampaignCore`,
 `CampaignName`, `Role`, tags, faction, standard strength, allowed formations and
 weapon data are ordinary serializable content. They contain no battle numbers,
 recruitment costs or diplomacy. Faction describes identity; `Regiment.Army` is the

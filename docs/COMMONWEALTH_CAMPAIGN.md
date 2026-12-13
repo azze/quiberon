@@ -20,12 +20,28 @@ reproducible run. **Continue Campaign** loads the single versioned native save.
 Custom Battle, Live laboratories and Python Replay remain separate menu options.
 
 Read the briefing, assign officers, then deploy. Blue outlines show the actual
-campaign deployment area, including the eastern bank at the Vistula. Only the
-player's active regiments can be repositioned; ghost validation checks the whole
-footprint, other units and water. Existing facing, formations, pause, speed,
+campaign deployment area. The standard west zone is 330 × 760 m, the Vistula
+uses a 340 × 760 m east-bank zone, and the interception has a 305 × 755 m
+forward zone. The encounter may override its zone with `playerDeploymentArea`
+using `army`, `min` and `max`. Keep the authored roster slots inside those bounds.
+The player can reposition their active regiments. Ghost validation checks the whole
+footprint, other units and impassable terrain. Existing facing, formations, pause, speed,
 selection, tactical camera and same-battle 2D/3D controls are retained. Deployment
-Reset restores authored positions. Enemy command/setup edits and rematches are
+Reset restores the initial deployment. The opposing army is hidden in both views
+until battle starts. Enemy command/setup edits and rematches are
 locked during campaign missions. Normal player move/attack/hold/autonomy orders work.
+
+Both armies use shared-route movement for combat regiments. Line infantry
+uses companies, cavalry uses squadrons, and other infantry and artillery
+use individual soldiers or guns following shared routes. The live 3D view
+shows individual soldiers through melee and regrouping. Round shot hits
+individual soldiers, riders, artillery crews and gun carriages along its
+path, including friendly troops. Scripted transport wagons use
+footprint-based hits.
+
+Authored deployment slots are used when they fit. If a map edit blocks a
+player roster slot, the game searches for a nearby clear position inside
+the same deployment zone.
 
 Mission text shows progress, deadlines and waiting reinforcements; ground circles
 mark objective/safety/exit areas in both views. Arrival events appear in the
@@ -37,6 +53,250 @@ and proceed. There is no ordinary reward after the final battle.
 The optional both-armies-AI checkbox is a development/spectator mode. It includes
 limited authored friendly guard assignments for defensive missions. It does not
 turn an aggressive autonomous army into a general objective planner.
+
+### The Frontier countryside
+
+The 1,200 × 1,000 m field has three farmsteads. The main approach through the
+middle remains open for infantry lines and cavalry.
+
+| Farmstead | Approximate location | Features |
+| --- | --- | --- |
+| North Farm | (640, 140), just east of the original wood | Farmhouse, barn, storehouse, two wheat plots, two hedgerows and a cart track |
+| South Farm | (390, 900), behind the Commonwealth's southern flank | Farmhouse, barn, storehouse, two wheat plots, three hedgerows and a cart track |
+| East Farm | (1030, 500), behind the Prussian line | Farmhouse, barn, storehouse, two wheat plots, three hedgerows and a cart track |
+
+- Farm walls and roofs block sight and low artillery shots. Regiments detour
+  around building footprints, and high shots can clear the roofline.
+- Wheat gives up to 4% lower incoming firearm hit probability. The fraction of
+  a regiment's footprint inside a plot determines how much protection it gets.
+- Low hedgerows give infantry 6% lower incoming firearm hit probability when the
+  firing line crosses a row within 16 m of the defender's centre. They permit
+  movement and sight, and the strongest cover applies where a row meets wheat.
+- The cart tracks use a `0.90` surface multiplier, which yields neutral travel
+  speed in Clear weather. The small copses in the northeast and southeast use
+  the normal woodland rules at densities of 0.30 and 0.27.
+- Broad rises and hollows give roughly 9.3 m of elevation variation across the
+  battlefield, with slopes around 3% or less on a 20 m sampling grid.
+  A small impassable pond fills the lowest hollow near (45, 845) at
+  −0.62 m elevation. Its shoreline follows the doubled terrain contour.
+  The Godot terrain colours use seeded meadow shading and varied crop tones
+  for appearance.
+
+Open **New Campaign** to visit the map in the first briefing, or pass
+`--campaign-stage=1 --paused` to the Godot launch command for the isolated
+development battle. Both battle views display the same features. Use **F8** in
+3D to highlight farm footprints and hedge lines.
+
+Authoring data lives under `frontier` in
+`simulation_data/campaign/commonwealth.json`. Edit `scenario.terrain` and rebuild
+the .NET project. See the [environment format](../godot/ENVIRONMENT.md#farms-wheat-and-hedgerows)
+for dimensions, cover and field names.
+
+Before the elevation was doubled and the pond added, matched spectator-mode
+runs with seeds 17, 31, 73 and 1796 showed that the Commonwealth
+won all four battles on both the one-farm and three-farm maps. Mean Commonwealth
+losses were 47.5 and 47.0 soldiers respectively, and mean simulated battle time
+was 208.0 and 219.8 seconds. These samples cover the default army and the tested
+seeds.
+
+### The Forest Road
+
+The main road bends through the woodland and keeps its western exit at
+(140, 480). The terrain crests at approximately 20 m in the northern wood.
+The southern ridge and the shallow central hollow leave several routes
+toward the exit. In `simulation_data/campaign/commonwealth.json`, edit
+`forest-road` under `scenario.terrain` for the relief and road geometry.
+
+The Prussian force uses a coordinated assault assignment linked to the
+delay objective. The advance uses parallel lanes and switches to fighting
+defenders along the approach. The six-minute objective is unchanged.
+See the [assault assignment guide](../godot/TACTICAL_DECISIONS.md#coordinated-objective-assaults)
+for use on other maps.
+
+In spectator-mode comparisons on the revised terrain (seeds 17, 31, and
+1796), average Prussian casualties fell from 512 with the original waypoint
+orders to 346 with the assault assignment. Average Commonwealth casualties
+also fell, from 140 to 73. The Commonwealth held the exit in all three runs
+with either AI. The new advance is less costly for the attackers, but these
+runs did not show an improvement in capturing the exit.
+
+### Defence of the Vistula
+
+The Vistula bends through the valley, with authored widths of 65–126 m.
+Broad rises sit behind both banks, and the river bed is the low point.
+The current runs south to north on the map. The main road and ford track
+bend through the valley and straighten over their crossings.
+
+- The Prussian village is concentrated north of the main road, around
+  a winding street and a market lane. Its 18 buildings include low
+  cottages, barns, storehouses, farmhouses and a two-storey manor.
+- The south-west mill sits on a low rise within four wheat plots, reached
+  by a track branching off the ford road. Its timber body is solid and its
+  rotating sails are decorative.
+- The Commonwealth farm on the south-east bank has a farmhouse, barn,
+  storehouse and three wheat plots. A lane connects its yard to the ford
+  track.
+- Copses break up exposed sightlines on both banks. Ten low hedgerows edge
+  lanes, meadows and fields. Buildings can block low artillery trajectories,
+  and hedges and wheat provide light cover against firearms.
+
+The south ford is 94 m wide along the river. Pale gravel-coloured shallows
+show its usable area in 2D and 3D. A 64 m infantry line fits, and smaller
+columns can pick different courses through the water. A move order can end
+inside the ford. Water slows movement and the ford excludes artillery.
+The banks rise by up to 3.2 m and taper around the bridge and ford approaches.
+A column can halt on the bridge with **H**, reverse with **Z**, and march back
+to its entry bank.
+
+The [environment authoring guide](../godot/ENVIRONMENT.md#rivers-footprints-and-navigation)
+documents the width and flow fields. Use the campaign stage 3 laboratory
+(`bash tools/godot.sh -- --campaign-stage=3 --paused`) to inspect the valley.
+
+### Vistula commander
+
+The Prussian battery starts at its assigned west-bank position (498, 510),
+facing the bridgehead objective. It spends its normal setup time there.
+Its gun crews prioritize perceived targets near the bridgehead that are in range
+and clear of friendly formations. Infantry forms groups near a selected crossing.
+Units ordered through the main bridge first march to its approach waypoint
+using ordinary terrain routing. The next order names the bridge explicitly,
+so the river leg uses that deck. Width, terrain and local traffic determine
+how the units move across it.
+The commander reviews observed defenders and progress, keeps the cuirassiers
+back while infantry can lead, and sends reinforcements through the active plan.
+An open route can be used before the first salvo. In the 3D inspector, select
+an attacker to see its current assignment and the reason for its order.
+[Commander rules and mission fields](../godot/TACTICAL_DECISIONS.md#coordinated-river-crossings)
+
+### Vistula starting-post comparison
+
+The original deployment placed the battery at (230, 590). Planned deployment
+starts it 280 m nearer its assigned firing post at (498, 510) and uses the
+normal gun setup timer. Both versions use the coordinated crossing commander
+and identical forces, terrain, and seed within each pair. The defenders use
+the autonomous campaign garrison orders. Every battle reached a mission result.
+
+| Commonwealth roster | Prussian wins, original → planned | Mean Prussian losses | Mean Commonwealth losses |
+| --- | ---: | ---: | ---: |
+| Default, five regiments | 26/32 → 32/32 | 366 → 79 | 226 → 253 |
+| Mobile, ten regiments | 4/8 → 6/8 | 695 → 381 | 422 → 522 |
+| Firepower, ten regiments | 0/8 → 0/8 | 771 → 814 | 374 → 498 |
+
+With the default roster, the first Prussian salvo moved from 221.1 to 8.4
+seconds on average. The battery averaged 13.2 salvos, up from 8.3, and spent
+zero seconds moving, down from 206.7. Its crews averaged zero losses, down
+from 2.3. Against the expanded firepower roster the battery took roughly 41
+crew losses, up from 17. The forward position makes the opening much harder
+for the default autonomous defence, and still exposes the guns to sustained
+counterfire. These trials test AI defenders. Human deployment and sorties were
+outside the measured sample.
+
+Use the stage 3 commands below with `--vistula-ai coordinated` and compare
+`--vistula-deployment original` (march from the old position) against the default
+`--vistula-deployment planned`. Compare the alternate rosters with `--build mobile`
+or `--build firepower`.
+
+The alternate rosters used campaign seeds 7, 17, 31, 42, 73, 101, 301 and
+1796. The default roster also used 211, 307, 419, 557, 3, 13, 181, 509, 23, 47,
+83, 103, 127, 131, 149, 167, 191, 199, 223, 277, 317, 367, 431 and 467.
+
+### Army-wide deployment trials
+
+The Two Eagles trials below used the battlefield before the upland terrain refresh.
+
+The invaders can use their deployment area to assemble an infantry line,
+find clear approaches for their batteries and keep cavalry on the wings
+behind the line. The Vistula stages three starting infantry regiments in
+column on the western bridge approach, with the cuirassiers in support and
+the battery at its existing planned post. The two delayed arrivals keep
+their original positions. Starting orders, transports and human deployments
+keep their positions. [Deployment rules](../godot/TACTICAL_DECISIONS.md#starting-posts)
+
+The comparison uses the same scenario, forces and AI settings for each seed.
+Only the invaders' placement varies. The table shows invader wins and average
+casualties for both sides in the order **previous setup → army deployment**.
+Every trial reached a result. The sample uses autonomous defenders.
+
+| Encounter and defenders | Invader wins | Invader casualties | Commonwealth casualties |
+|---|---:|---:|---:|
+| The Frontier | 0/8 → 0/8 | 358 → 358 | 40 → 74 |
+| The Forest Road | 0/8 → 0/8 | 303 → 350 | 102 → 142 |
+| Vistula, default | 12/12 → 12/12 | 100 → 152 | 265 → 212 |
+| Vistula, mobile | 10/12 → 9/12 | 378 → 533 | 515 → 555 |
+| Vistula, firepower | 0/12 → 0/12 | 801 → 774 | 478 → 551 |
+| Battle 4, rescue | 9/12 → 12/12 | 170 → 115 | 167 → 186 |
+| Battle 4, convoy | 0/8 → 0/8 | 134 → 167 | 25 → 35 |
+| The Two Eagles, experimental | 6/12 → 2/12 | 729 → 791 | 389 → 380 |
+| The Road to Warsaw | 6/12 → 6/12 | 874 → 923 | 458 → 398 |
+
+With the default Vistula roster, the first Prussian regiment entered the
+crossing at 26 seconds on average, down from 147. The bridgehead was
+secured around 95 seconds earlier on average, with about 52 more Prussian
+losses. The new deployment favours speed in this scenario. The expanded
+firepower defence held in every run. Automatic deployment also made the
+rescue substantially harder. The Two Eagles uses the previous authored
+deployment after automatic placement lost four additional trials.
+
+Use the following commands after building the Release runner. For the
+experimental Two Eagles comparison, remove its empty `aiDeploymentAreas`
+override in the encounter data. This enables the same default invader area
+and formation used in the other east-to-west encounters.
+
+```bash
+runner=godot/Simulation.Runner/bin/Release/net10.0/Simulation.Runner.dll
+bash tools/dotnet.sh "$runner" --campaign-stage 3 --seed 31 --opponent-deployment posts
+bash tools/dotnet.sh "$runner" --campaign-stage 3 --seed 31 --opponent-deployment army
+```
+
+The eight common campaign seeds were 7, 17, 31, 42, 73, 101, 301 and 1796.
+The twelve-seed rows add 211, 307, 419 and 557. Add `--branch intercept` for
+the convoy or `--build mobile` and `--build firepower` on stage 3 for the
+expanded Commonwealth rosters.
+
+### Vistula commander comparison
+
+Run stage 3 with the default campaign roster and autonomous defenders. The
+three modes share the terrain, roster, defence orders and seed. `scripted`
+uses the original crossing orders. `artillery` changes the battery assignment.
+`coordinated` also enables the crossing commander and is the normal mission
+setting. Add `--vistula-defence open` to place defenders outside the objective
+area and hold them there.
+
+```bash
+bash tools/dotnet.sh build godot/Simulation.Runner -c Release
+runner=godot/Simulation.Runner/bin/Release/net10.0/Simulation.Runner.dll
+for seed in 7 17 31 42 73 101 301 1796; do
+  for ai in scripted artillery coordinated; do
+    bash tools/dotnet.sh "$runner" --campaign-stage 3 --seed "$seed" \
+      --vistula-ai "$ai" --vistula-deployment original --output "/tmp/vistula-$seed-$ai.json"
+  done
+done
+```
+
+In each report, `vistula.firstSalvoTime` is the first Prussian battery salvo.
+`vistula.contestedTime` counts time both sides have troops in the objective
+area. `vistula.entriesAfterRout` counts first entries to a crossing after a
+previous entrant there has routed. It records the sequence of events, including
+reinforcements following an otherwise viable advance. `report.armies[].lost`
+counts casualties, excluding survivors who routed or escaped.
+
+Eight matched Release runs per mode gave these results. All runs resolved
+under the mission rules.
+
+| Prussian AI | Prussian wins | Mean Prussian losses | Mean Prussian battery salvos | Mean crossing entries after a rout |
+| --- | ---: | ---: | ---: | ---: |
+| Original script | 0/8 | 634.5 | 0.0 | 2.5 |
+| West-bank artillery | 6/8 | 463.3 | 8.3 | 1.1 |
+| Artillery and crossing commander | 7/8 | 411.9 | 8.1 | 1.0 |
+
+Both battery variants fired from the west bank. The coordinated version
+won seeds 42 and 101 that artillery alone lost, and lost seed 17 that
+artillery alone won. On seed 17 the commander switched to the ford late
+and the defence timer expired while the reinforcements were still crossing.
+With the objective left open on seed 31, the coordinated plan won at
+225.8 seconds without the battery firing. The scripted and artillery-only
+variants won that check at 182.4 seconds after sending cavalry ahead.
+These results measure the authored scenario against automated defenders.
 
 ## Six stages / seven encounter definitions
 
@@ -64,6 +324,25 @@ Kościuszko remains a separate army-level commander; Suvorov commands the final
 opponent at army level. Bülow, Blücher, Bagration and Platov use their existing
 personalities/signatures in appropriate enemy regiment slots.
 
+### The Two Eagles uplands
+
+Two ridges reach roughly **113 m** and **137 m**. The saddle between them
+keeps the valley road and its western junction at low elevation. The main
+post road winds through the two existing infantry approach waypoints.
+Five smaller roads and tracks link the ridge, commons and farm lanes.
+The map has fourteen copses, a timber cottage and threshing barn, five
+crop strips and six hedgerows. The cottage and barn use the normal
+building movement and line-of-sight rules. Fields and hedges use the
+existing modest protection rules. Rain remains a mission condition.
+[Terrain authoring guide](../godot/ENVIRONMENT.md)
+
+The final valley layout produced four wins per side in eight headless runs
+using seeds 7, 17, 31, 42, 73, 101, 301 and 1796 with the default five-regiment
+Commonwealth force. All runs resolved and both invading reinforcements
+arrived in each run. These trials use the autonomous defence and the authored
+invader approach. The native campaign laboratory is available through
+`bash tools/godot.sh -- --campaign-stage=5 --paused`.
+
 ## Persistent state and rewards
 
 `Simulation/Campaign/CampaignState.cs`, `CampaignSession.cs` and the embedded
@@ -80,13 +359,21 @@ Surviving strength is copied back after a matching finished battle. Destroyed
 regiments leave the roster; routed/escaped survivors are not counted as killed.
 No commander death, injuries or experience system is implemented.
 
+Use the **Deploy** switch on a roster card to rest a regiment for the next
+mission. The selection autosaves and carries forward between missions. New
+recruits are selected by default. Choose at least one regiment that can start
+on the field. Resting regiments retain their commander, strength and statistics.
+They join neither the opening force nor its reinforcement schedule.
+
 Defaults (editable in campaign JSON rules):
 
 - Capacity **10**; bounded configuration supports 5–20 regiments.
-- Victory replaces **20% of missing strength**, rounded upwards, for survivors.
+- Victory replaces **20% of missing strength** for deployed survivors and
+  **45%** for resting regiments, rounded upwards. `reserveRecoveryBonus` adds
+  25 percentage points to the normal replacement fraction by default.
 - A replenishment reward restores **60% of missing strength**.
 - At most **three** acquired upgrades per commander (configurable 1–3).
-- Final victory is **Decisive** at ≥55% of the entering roster's maximum strength;
+- Final victory is **Decisive** at ≥55% of the fielded force's maximum strength;
   otherwise **Negotiated**. Destroyed formations count against that denominator.
   A principal mission defeat ends the run as **Defeat**. No hidden ending dice roll.
 
@@ -228,9 +515,9 @@ The campaign is playable end-to-end, but this is **first-playable balance**:
 - Interception is short and especially easy for a developed artillery/rifle army;
   convoy durability/route exposure need further tuning. Rescue takes substantially
   longer. Both give a meaningful but simple stage-five advantage.
-- Authored guard slots prevent spectator armies abandoning defensive goals; enemy
-  waypoint columns can be predictable. There is no general objective-taking,
-  coordinated crossing, bridgehead, reserve or defensive-occupation planner.
+- Authored guard slots help spectator armies maintain defensive goals. The
+  Vistula commander needs authored assembly and landing points. A late change
+  of route can still leave too little time to reach the bridgehead.
 - Artillery mobility uses current limber/compact-column rules; congestion or enemy
   occupation can delay crossings. Blocked reinforcements wait rather than spawn on
   top of troops. Wider/safely authored approaches remain necessary.

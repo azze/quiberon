@@ -72,6 +72,7 @@ func feature_bounds(center: Vector2,radius: Vector2) -> Rect2i:
     return Rect2i(low,high-low+Vector2i.ONE)
 
 func forest_value(f: Dictionary,point: Vector2) -> float:
+    if f.has("points"):return f.density if Geometry2D.is_point_in_polygon(point, PackedVector2Array(f.points)) else 0.0
     var delta: Vector2=(point-f.center)/f.radius
     var t:=clampf((1-delta.length())/.2,0,1)
     return f.density*t*t*(3-2*t)
@@ -90,6 +91,9 @@ func height_at(point: Vector2) -> float:
     for deck in bridge_decks:
         var delta:=point-deck.center
         if delta.length_squared()<=deck.radius_squared and absf(delta.dot(deck.axis))<=deck.length and absf(delta.dot(deck.side))<=deck.width:return deck.height
+    return ground_height_at(point)
+
+func ground_height_at(point: Vector2) -> float:
     var cell := (point / step).clamp(Vector2.ZERO, Vector2(nx, nz))
     var x := mini(nx - 1, int(floor(cell.x)));var z := mini(nz - 1, int(floor(cell.y)))
     var f := cell - Vector2(x, z)

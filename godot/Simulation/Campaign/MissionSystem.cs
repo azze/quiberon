@@ -1,8 +1,8 @@
 namespace Quiberon.Simulation;
 
 public sealed record ObjectiveDefinition(string Id,string Type,string Description,Vec2 Position=default,double Radius=70,double Duration=30,int Army=0,int[]? Units=null,double RequiredFraction=.5,string[]? Dependencies=null,bool Optional=false);
-public sealed record DirectiveDefinition(int UnitId,Vec2[] Waypoints,string? Crossing=null,Formation? Formation=null,string After="attack",double Arrival=0,string? Condition=null,bool Convoy=false);
-public sealed record MissionDefinition(ObjectiveDefinition[] Objectives,DirectiveDefinition[]? Directives=null,double Timeout=900,string PlayerZone="west",TacticalAssignmentDefinition[]? Assignments=null);
+public sealed record DirectiveDefinition(int UnitId,Vec2[] Waypoints,string? Crossing=null,Formation? Formation=null,string After="attack",double Arrival=0,string? Condition=null,bool Convoy=false,bool AllowArmyRole=false);
+public sealed record MissionDefinition(ObjectiveDefinition[] Objectives,DirectiveDefinition[]? Directives=null,double Timeout=900,string PlayerZone="west",TacticalAssignmentDefinition[]? Assignments=null,CrossingAssaultDefinition? CrossingAssault=null);
 public sealed class ObjectiveState
 {
     public string Id {get;set;}="";
@@ -28,11 +28,14 @@ public sealed class MissionSystem
         foreach(var o in d.Objectives)if(!new[]{"defeat","capture","hold","delay","rescue","convoy"}.Contains(o.Type) || !o.Position.Finite || o.Radius<=0 || o.Duration<0 || !double.IsFinite(o.Radius+o.Duration+o.RequiredFraction) || o.RequiredFraction is <=0 or >1 || o.Dependencies?.Any(id=>!d.Objectives.Any(x=>x.Id==id))==true)throw new ArgumentException("Invalid objective.");
         if(d.Objectives.Any(o=>o.Type is "rescue" or "convoy" && (o.Units is not {Length:>0} || o.Units.Any(id=>b.Unit(id)is null))) || (d.Directives??[]).Select(p=>p.UnitId).Distinct().Count()!=(d.Directives?.Length??0))throw new ArgumentException("Invalid objective units or duplicate directives.");
         foreach(var assignment in d.Assignments??[])b.Ai.Assign(assignment);
+        if(d.CrossingAssault is { } assault)
+            b.Ai.SetCrossingAssault(assault,d.Objectives.SingleOrDefault(o=>o.Id==assault.ObjectiveId) ??
+                throw new ArgumentException("Crossing assault references unknown objective."));
         Objectives=d.Objectives.Select(o=>new ObjectiveState{Id=o.Id}).ToArray();
         foreach(var plan in d.Directives??[])
         {
             var u=b.Unit(plan.UnitId)??throw new ArgumentException("Directive references unknown unit.");
-            if(plan.Waypoints.Length>64 || plan.Condition is { } condition && !d.Objectives.Any(o=>o.Id==condition) || plan.Waypoints.Any(p=>!p.Finite) || plan.Arrival<0 || !double.IsFinite(plan.Arrival))throw new ArgumentException("Invalid directive.");
+            if(plan.AllowArmyRole && plan.Convoy || plan.Waypoints.Length>64 || plan.Condition is { } condition && !d.Objectives.Any(o=>o.Id==condition) || plan.Waypoints.Any(p=>!p.Finite) || plan.Arrival<0 || !double.IsFinite(plan.Arrival))throw new ArgumentException("Invalid directive.");
             original[u.Id]=u.Strength;waypoint[u.Id]=0;
             if(plan.Arrival>0 || plan.Condition is not null){pending.Add(u.Id);u.Withdrawn=true;}
             if(plan.Convoy){u.NonCombatant=true;u.HoldFire=true;}
@@ -52,11 +55,12 @@ public sealed class MissionSystem
                 battle.Emit("reinforcement",u,null,u.Position,5,0,$"{u.Name} has arrived");
             }
             if(!u.Active || !u.Effective)continue;
+            if(battle.Ai.UsesMissionPlan(u) || p.AllowArmyRole && battle.Ai.Autonomous(u) && battle.Ai.Mode(u.Army)!=ArmyAiMode.Previous)continue;
             int i=waypoint[u.Id];
             if(i>=p.Waypoints.Length)continue;
             // Player instructions override allied authored movement; mandatory routing also wins.
-            if(u.Army==0 && u.PlayerOrder) {waypoint[u.Id]=p.Waypoints.Length;continue;}
-            if((u.Army!=0 || !u.PlayerFormationPinned) && p.Formation is { } f && u.Formation!=f && u.TransitionLeft<=0 && battle.Terrain.Environment.Passable(new(u.Position,u.Facing,Formations.Get(f).Width,Formations.Get(f).Depth),u.Archetype.Category))battle.ChangeFormation(u,f);
+            if(u.PlayerOrder) {waypoint[u.Id]=p.Waypoints.Length;continue;}
+            if((u.Army!=0 || !u.PlayerFormationPinned) && p.Formation is { } f && u.Archetype.Formations.Contains(f) && u.Formation!=f && u.TransitionLeft<=0 && battle.Terrain.Environment.Passable(new(u.Position,u.Facing,u.Footprint(f).Width,u.Footprint(f).Depth),u.Archetype.Category))battle.ChangeFormation(u,f);
             if((u.Position-p.Waypoints[i]).Length<8){waypoint[u.Id]=++i;}
             if(i>=p.Waypoints.Length)
             {
