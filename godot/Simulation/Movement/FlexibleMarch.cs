@@ -193,6 +193,10 @@ internal sealed partial class FlexibleMarch
     public void BeginSharedTick(double? aim = null, Vec2? approach = null)
     {
         foreach (var soldier in soldiers) soldier.SharedStart = soldier.Position;
+        // Battery marchers are guns. Riders steer towards the crew, whose
+        // positions must stay fixed for all movement queries in this tick.
+        if (crewIdentities != null)
+            foreach (var gunner in Fighters) gunner.SharedStart = gunner.Position;
         // Losing the end files can move the flank without moving the enemy
         // centre far enough to trigger the usual approach refresh.
         if (flankPlan is { } flank && assault == null && approach.HasValue &&
@@ -280,6 +284,15 @@ internal sealed partial class FlexibleMarch
             y0 = Math.Min(y0, Math.Min(p.Y, q.Y)); y1 = Math.Max(y1, Math.Max(p.Y, q.Y));
         }
         SweptBounds = new(x0, y0, x1, y1);
+        // Leave the equipment sweep alone, but include the actual crew in
+        // the search bounds. Rear files can stand several metres behind a gun.
+        if (BatteryCrew() is { } crew)
+            foreach (var gunner in crew)
+            {
+                var p = gunner.Position;
+                x0 = Math.Min(x0, p.X); x1 = Math.Max(x1, p.X);
+                y0 = Math.Min(y0, p.Y); y1 = Math.Max(y1, p.Y);
+            }
         // All trial foot speeds, including column/road bonuses, fit this conservative tick bound.
         double pad = SoldierSpacing + Math.Max(2, unit.Archetype.Speed * Rules.Dt * 4);
         NextStepBounds = new(x0 - pad, y0 - pad, x1 + pad, y1 + pad);

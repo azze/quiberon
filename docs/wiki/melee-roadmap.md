@@ -259,9 +259,27 @@ were the perpendicular attacks. Testing both flanks with combat seeds
 
 The second case isolates order handling without giving the crew a head
 start. Impact shock can break a battery with fewer deaths. On Hold, a mean
-of 5.5 riders were engaged at once after the fix. Participation and damage
-tuning remain separate work. See [battery regressions](../../godot/Simulation.Tests/MountedExchangeTests.cs)
+of 5.5 riders were engaged at once before the steering changes below.
+See [battery regressions](../../godot/Simulation.Tests/MountedExchangeTests.cs)
 and [pending strike tests](../../godot/Simulation.Tests/InfantryExchangeTests.cs).
+
+### Following moving crews
+
+Blocked riders outside reach now try angled and lateral steps. The
+movement snapshot tracks gunners each tick and the target search includes
+the whole crew. In the +90° Vistula check above, riders 32, 34, 35 and 36
+all had attacks at 20 seconds. Steering alone left all four idle.
+
+For the moving test, use the same commanders and flat ground. Place the
+battery at (320, 300) moving east to (850, 300). Start the cavalry directly
+behind it with cohesion 65 so the battery can survive the first shock.
+Distances of 30, 35, 40, 55, 70, 85 and 95 m with seeds 17–21 gave 35
+single impacts. All 35 continued into sustained exchanges, averaging
+12.0 riders attacking at a time through rout. Steering alone produced
+zero follow-up strikes. These are isolated silent-battery tests.
+
+Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~MountedExchangeTests`
+for the angled battery and moving rear-charge regressions on flat ground.
 
 ## Oblique cavalry impact
 

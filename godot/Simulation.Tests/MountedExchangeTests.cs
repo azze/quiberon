@@ -46,6 +46,76 @@ public class MountedExchangeTests
         Assert.Equal(1,b.Metrics.ChargeImpacts);
     }
 
+    [Fact]
+    public void MountedFilesSpreadAroundAnAngledBatteryAndEngageTheRearCrew()
+    {
+        // Isolate the Vistula flank approach from terrain and campaign map edits.
+        // The near rear corner of the crew lies beyond the gun carriage bounds.
+        var setup=CombatScenarios.Get("line-test:commonwealth_national_cavalry:90:100");
+        const double facing=46*Math.PI/180;
+        var centre=new Vec2(350,200);
+        var forward=Vec2.Direction(facing);
+        var flank=new Vec2(-forward.Y,forward.X);
+        setup.Units[0]=setup.Units[0] with {Position=centre+flank*100,Facing=facing-Math.PI/2,
+            Order=new(OrderKind.Hold,Facing:facing-Math.PI/2)};
+        setup.Units[1]=setup.Units[1] with {Archetype="artillery",Position=centre,Facing=facing,
+            Order=new(OrderKind.Hold,Facing:facing)};
+        var b=(setup with {Seed=17}).Create();
+        b.Issue(new(0,new(OrderKind.Attack,TargetId:1)));
+        while (b.Tick<180 && b.Metrics.ChargeImpacts==0) b.Step();
+        Assert.Equal(1,b.Metrics.ChargeImpacts);
+        var riders=b.March(0)!;
+        int broadFront=0, rearContact=0;
+        for (int tick=0;tick<180 && b.Result==null;tick++)
+        {
+            b.Step();
+            int attacking=0, rear=0;
+            for (int i=0;i<riders.Count;i++)
+            {
+                if (!riders.AttackingAt(i,b.Tick-1)) continue;
+                attacking++;
+                var offset=riders.PositionAt(i)-centre;
+                if (offset.Dot(flank)>10 && offset.Dot(forward)<-2) rear++;
+            }
+            if (attacking>=12) broadFront++;
+            if (rear>=2) rearContact++;
+        }
+        Assert.True(broadFront>=50,$"Only {broadFront} ticks with files fighting around the battery");
+        Assert.True(rearContact>=50,$"Only {rearContact} ticks engaging the rear corner");
+        Assert.Equal(1,b.Metrics.ChargeImpacts);
+    }
+
+    [Theory]
+    [InlineData(30)]
+    [InlineData(70)]
+    public void RidersKeepContactAfterImpactOnAMovingBattery(int distance)
+    {
+        var setup=CombatScenarios.Get("line-test:commonwealth_national_cavalry:180:100");
+        // A disordered charge leaves enough survivors to test continued contact.
+        setup.Units[0]=setup.Units[0] with {Position=new(320-distance,200),Cohesion=65};
+        setup.Units[1]=setup.Units[1] with {Position=new(320,200),Archetype="artillery"};
+        var b=(setup with {Seed=17}).Create();
+        b.Issue(new(0,new(OrderKind.Attack,TargetId:1)));
+        b.Issue(new(1,new(OrderKind.Move,new(550,200))));
+        while (b.Tick<160 && b.Metrics.ChargeImpacts==0) b.Step();
+        Assert.Equal(1,b.Metrics.ChargeImpacts);
+        var guns=b.Unit(1)!;
+        double start=guns.Position.X;
+        Until(b,b.Tick+35);
+        long first=b.Metrics.MeleeExchanges;
+        Assert.True(first>0);
+        var riders=b.March(0)!;
+        for (int tick=0;tick<40;tick++)
+        {
+            b.Step();
+            Assert.Equal(CavalryState.Melee,b.Unit(0)!.CavalryState);
+            Assert.Contains(Enumerable.Range(0,riders.Count),i=>riders.AttackingAt(i,b.Tick-1));
+        }
+        Assert.True(guns.Position.X>start+6);
+        Assert.True(b.Metrics.MeleeExchanges>first);
+        Assert.Equal(1,b.Metrics.ChargeImpacts);
+    }
+
     [Theory]
     [InlineData(InfantryMeleeMode.Exchanges)]
     [InlineData(InfantryMeleeMode.Grouped)]
@@ -265,7 +335,7 @@ public class MountedExchangeTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void RoutOrExplicitWithdrawalEndsLocalCombat(bool rout)
+    public void RoutOrExplicitWithdrawalEndsMountedAssault(bool rout)
     {
         var b=Ground("cavalry:90:100");
         Until(b,115);
@@ -276,7 +346,19 @@ public class MountedExchangeTests
             b.Unit(1)!.Morale=0;
             b.Unit(1)!.State=MoraleState.Routing;
         }
-        else b.Issue(new(0,new(OrderKind.Disengage,new(130,200))));
+        else
+        {
+            b.Issue(new(0,new(OrderKind.Disengage,new(130,200))));
+            // Defenders can finish a strike while a withdrawing horse is
+            // still in reach. Only the riders must stop attacking at once.
+            var riders=b.March(0)!;
+            while (b.Tick<130 && b.Result==null)
+            {
+                b.Step();
+                Assert.DoesNotContain(Enumerable.Range(0,riders.Count),i=>riders.AttackingAt(i,b.Tick-1));
+            }
+            count=b.Metrics.MeleeExchanges;
+        }
         Until(b,145);
         Assert.Equal(count,b.Metrics.MeleeExchanges);
         Assert.Equal(1,b.Metrics.ChargeImpacts);

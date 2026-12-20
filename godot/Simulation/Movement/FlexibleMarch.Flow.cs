@@ -403,6 +403,17 @@ internal sealed partial class FlexibleMarch
         if ((s.ReturningToPost || dressingLine) && s.YieldTicks == 0 && s.Position != s.SharedStart)
             limit = Math.Min(limit, .75 * (s.Position - s.SharedStart).Length);
         var step = correction * Math.Min(1, limit / length);
+        // A sidestepping rider can meet another rider moving into the same
+        // gap. Keep the separation correction inside the melee walk budget.
+        if (s.Rider && assaultEnemy != null && s.MeleeOpponent != null)
+        {
+            var walked = s.Position - s.SharedStart;
+            var combined = walked + step;
+            // A rider completing the initial impact may already have travelled farther.
+            double budgetSquared = Math.Max(MountedMeleeStep * MountedMeleeStep, walked.LengthSquared);
+            if (combined.LengthSquared > budgetSquared)
+                step = combined * Math.Sqrt(budgetSquared / combined.LengthSquared) - walked;
+        }
         if (!AdmitCompanyStep(s, s.Position + step) || !AdmitCrossingStep(s, s.Position + step) || !HardClear(s.Position, s.Position + step)) return;
         s.Position += step;
         var offset = s.Displacement + step;

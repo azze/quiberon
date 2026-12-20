@@ -345,6 +345,8 @@ internal sealed partial class FlexibleMarch
         return true;
     }
 
+    private const double MountedMeleeStep = .28;
+
     // Consume this soldier's normal march budget. A blocked long leg falls
     // back to the existing company route, including its terrain detours.
     private bool SteerAssault(Soldier s,double stride)
@@ -384,7 +386,7 @@ internal sealed partial class FlexibleMarch
             // An unengaged wing can trot to its section until it is in
             // local fighting distance. There is no second impact.
             bool open=target==null && distance>CloseSearch && enemy.NearestFighter(s.Position,CloseSearch)==null;
-            stride=Math.Min(stride,open ? .55 : .28);
+            stride=Math.Min(stride,open ? .55 : MountedMeleeStep);
         }
         double length=Math.Min(stride,distance-stop);
         var step=delta*(length/distance);
@@ -395,21 +397,18 @@ internal sealed partial class FlexibleMarch
             var direction=Vec2.Direction(s.Facing);
             if (direction.Dot(delta)<distance*.7) return true;
             step=direction*length;
-            if (!TryAssaultStep(s,step,enemy) && distance>reach && battle!.Tick>=s.NextSearch)
-            {
-                s.MeleeOpponent=null;
-                s.NextSearch=battle.Tick+3+s.Identity%4;
-            }
-            return true;
         }
         if (TryAssaultStep(s,step,enemy)) return true;
+        if (Mounted && distance<=reach) return true;
 
-        // A file blocked by a friendly rank can spread to either side. Give
-        // up a stale opponent if the supporting file never gets through.
+        // Bias detours towards the assigned section. A mounted file may
+        // need a lateral step to clear the horse directly in front of it.
+        // Every alternative spends at most the original step length.
         var side=new Vec2(-step.Y,step.X);
         if (assigned && side.Dot(s.AssaultGoal-s.Position)<0) side*= -1;
         if (TryAssaultStep(s,step*.6+side*.8,enemy) || TryAssaultStep(s,step*.6-side*.8,enemy)) return true;
-        if (target!=null && distance>reach && battle!.Tick>=s.NextSearch)
+        if (Mounted && (TryAssaultStep(s,side,enemy) || TryAssaultStep(s,side*(-1),enemy))) return true;
+        if ((Mounted || target!=null) && distance>reach && battle!.Tick>=s.NextSearch)
         {
             s.MeleeOpponent=null;
             s.NextSearch=battle.Tick+3+s.Identity%4;
@@ -433,7 +432,7 @@ internal sealed partial class FlexibleMarch
         if (!double.IsFinite(room) || room<=0) return true;
         TurnSoldier(s,unit.Facing,Mounted ? .11 : .22);
         if (Mounted && Vec2.Direction(s.Facing).Dot(axis)<.7) return true;
-        var step=axis*Math.Min(room,Math.Min(stride,Mounted ? .28 : .12));
+        var step=axis*Math.Min(room,Math.Min(stride,Mounted ? MountedMeleeStep : .12));
         if (!ClosesGap(s,s.Position+step,RankSpacing*.9)) TryAssaultStep(s,step,enemy);
         return true;
     }

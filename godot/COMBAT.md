@@ -13,6 +13,11 @@ continues until a rider has a clear path to a gunner within 2.4 m. The gun
 rectangle and the wider engagement radius cannot trigger or consume that impact.
 A reserved opponent outside strike reach takes no damage.
 
+Battery search bounds include every surviving gunner, including files
+behind or beside the last carriage. At the start of each movement tick,
+riders take their bearings from the crew's current positions. Strikes
+still require a reachable gunner at the new positions after movement.
+
 Each soldier attacks one target at a time across all active fronts. Up to
 three attackers can engage a defender, each with a clear path. Centre
 distances and minimum spacing depend on the models involved.
@@ -60,7 +65,7 @@ with a shared random offset per company pairing in each direction. Only
 **Individual exchanges** gives each fighter an independent clock.
 See the [comparison and limitations](../docs/wiki/melee-roadmap.md#phase-3-measurements).
 
-**Mounted trial.** Cavalry still approaches under the gait, fatigue and
+**Mounted melee.** Cavalry approaches under the gait, fatigue and
 charge controller. The first engagement requires formation contact and a
 clear model pair within 6 m. Retain the local front to 8 m. Only a regiment
 committed to an Attack, Charge or Advance in Melee can send squadrons
@@ -72,6 +77,11 @@ room to come around them. Local steps check the start-of-tick positions,
 with 1.35 m between riders on the same side and 1.65 m or 2.2 m against
 enemy infantry or riders. These steering distances are soft when both sides
 move. A mounted Hold can counter an attack locally and return to its posts.
+When the direct step is blocked outside strike reach, a rider tries two
+diagonal steps, then two lateral steps, favouring the assigned section.
+Each attempt uses the same terrain and spacing checks. Only one step can
+succeed. Separation corrections respect the close combat walk limit.
+Columns continue to feed riders along their own axis.
 Recoil, reformation and pursuit interrupt ordinary mounted exchanges.
 The existing initial impact is
 separate and cannot be refreshed by another squadron arriving. Detailed
