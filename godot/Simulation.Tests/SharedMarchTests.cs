@@ -74,13 +74,13 @@ public class SharedMarchTests
         var battle = (scenario with { Units = [attacker,enemy], SharedMarchRegiments = null,
             FlexibleCustomMovement = true, CombatEnabled = true }).Create();
         battle.Issue(new(0,new(OrderKind.Charge,TargetId:1)));
-        for (int tick = 0; tick < 400 && battle.Metrics.MeleePulses == 0; tick++)
+        for (int tick = 0; tick < 400 && battle.Metrics.MeleeExchanges == 0; tick++)
         {
             battle.Step();
             Assert.True(battle.UsesFlexibleMarch(0));
             Assert.True(battle.UsesFlexibleMarch(1));
         }
-        Assert.True(battle.Metrics.MeleePulses > 0);
+        Assert.True(battle.Metrics.MeleeExchanges > 0);
         var unit = battle.Unit(0)!;
         double contact = unit.Position.X;
         battle.Issue(new(0,new(OrderKind.Disengage,new(210,250))));
@@ -143,6 +143,128 @@ public class SharedMarchTests
         Assert.True(cavalry.Speed <= approachSpeed + battle.Rules.ChargeAcceleration * Rules.Dt + .05);
         for (int tick = 0; tick < 12; tick++) battle.Step();
         Assert.True(cavalry.Speed > approachSpeed + 1, $"Approach {approachSpeed:F2}, charge {cavalry.Speed:F2}");
+    }
+
+    [Theory]
+    [InlineData(130, 90, 0)]
+    [InlineData(180, -90, 0)]
+    [InlineData(250, 90, 0)]
+    [InlineData(225, 165, 1.57)]
+    public void TiredSquadronsMaintainTheirRunUntilImpact(int distance, int angle, double startingFacing)
+    {
+        var setup = CombatScenarios.Get($"line-test:cavalry:{angle}:{distance}");
+        setup.Units[0] = setup.Units[0] with {Fatigue=36, Facing=startingFacing};
+        var battle = setup.Create();
+        var cavalry = battle.Unit(0)!;
+        Assert.Equal(78.4, battle.Cavalry.ChargeReach(cavalry), 5);
+        battle.Issue(new(0,new(OrderKind.Attack,TargetId:1)));
+
+        double peak = 0;
+        while (battle.Tick < 550 && battle.Metrics.ChargeImpacts == 0)
+        {
+            battle.Step();
+            if (cavalry.CavalryState != CavalryState.Charging) continue;
+            peak = Math.Max(peak,cavalry.Speed);
+            if (peak > 5)
+                Assert.True(cavalry.Speed > 3, $"Charge stalled at tick {battle.Tick}, speed {cavalry.Speed:F2}");
+        }
+        Assert.True(peak > 8);
+        Assert.Equal(1,battle.Metrics.ChargeStarts);
+        Assert.Equal(1,battle.Metrics.ChargeImpacts);
+        Assert.True(cavalry.ChargeLastMomentum > .35);
+        if (Math.Abs(angle) == 90)
+        {
+            // Strike the near end, rather than passing up both sides of the line.
+            Assert.True(battle.Unit(1)!.Position.X - cavalry.Position.X > 35);
+        }
+    }
+
+    [Theory]
+    [InlineData(130, 0, .8)]
+    [InlineData(130, 90, .8)]
+    [InlineData(250, 0, 0)]
+    [InlineData(250, 180, 0)]
+    public void KeepRanksTurnsIntoAnAttackAndCarriesSpeedThroughContact(int distance, int angle, double startingFacing)
+    {
+        var setup = CombatScenarios.Get($"line-test:cavalry:{angle}:{distance}");
+        setup.Units[0] = setup.Units[0] with {Fatigue=36, Facing=startingFacing};
+        var battle = setup.Create();
+        var cavalry = battle.Unit(0)!;
+        var march = battle.March(0)!;
+        battle.Issue(new(0, new(OrderKind.Attack,TargetId:1), AdvanceInFormation:true));
+        battle.Step();
+        Assert.Equal("advancing in formation", march.State);
+        Assert.Equal(Regiment.FormedAdvanceSpeed, march.Pace.FormationFactor);
+        Assert.InRange(Math.Abs(Vec2.AngleDelta(startingFacing,cavalry.Facing)),0,cavalry.Archetype.TurnRate*Rules.Dt+.000001);
+        while (battle.Tick < 650 && battle.Metrics.ChargeImpacts==0)
+        {
+            battle.Step();
+            if (cavalry.CavalryState!=CavalryState.Charging) continue;
+            Assert.Equal(1, march.Pace.FormationFactor);
+            Assert.True(cavalry.Speed>1, $"Speed dropped to {cavalry.Speed:F2} at tick {battle.Tick}");
+        }
+        Assert.Equal(1,battle.Metrics.ChargeImpacts);
+        Assert.True(cavalry.ChargeLastMomentum>.2);
+        Assert.True(cavalry.AdvanceInFormation);
+    }
+
+    [Fact]
+    public void KeepRanksStillRequiresRoomForAChargeAfterTurning()
+    {
+        var setup = CombatScenarios.Get("line-test:cavalry:90:130");
+        setup.Units[0] = setup.Units[0] with {Fatigue=36, Facing=1.57};
+        var battle = setup.Create();
+        var cavalry = battle.Unit(0)!;
+        var enemy = battle.Unit(1)!;
+        battle.Issue(new(0,new(OrderKind.Attack,TargetId:1), AdvanceInFormation:true));
+        while (battle.Tick < 300 && (enemy.Position-cavalry.Position).Length > battle.Cavalry.ChargeReach(cavalry))
+            battle.Step();
+        Assert.True(battle.Tick<300);
+        Assert.True(Math.Abs(Vec2.AngleDelta(cavalry.Facing,Vec2.AngleTo(cavalry.Position,enemy.Position)))<.55);
+        Assert.True(CavalrySystem.Gap(cavalry,enemy)<battle.Rules.ChargeMinRun);
+        while (battle.Tick < 300 && cavalry.CombatState!=CombatState.Melee) battle.Step();
+        Assert.Equal(CombatState.Melee,cavalry.CombatState);
+        Assert.Equal(0,battle.Metrics.ChargeStarts);
+    }
+
+    [Theory]
+    [InlineData(0, WeatherType.Clear, 0)]
+    [InlineData(.25, WeatherType.Clear, 0)]
+    [InlineData(.6, WeatherType.Clear, 0)]
+    [InlineData(1, WeatherType.Clear, 0)]
+    [InlineData(0, WeatherType.Clear, 40)]
+    [InlineData(.25, WeatherType.Rain, 20)]
+    public void ChargeAcceleratesToTheTerrainAdjustedCapOnce(double density, WeatherType weather, double fatigue)
+    {
+        var scenario = CombatScenarios.Get("line-test:infantry:0:90");
+        var battle = (scenario with {
+            Terrain = new([], [new Forest(300,200,500,500,density)], new(Weather:new(weather))),
+            Units = [scenario.Units[0] with {Fatigue=fatigue},scenario.Units[1]]
+        }).Create();
+        battle.Issue(new(0,new(OrderKind.Charge,TargetId:1)));
+        var attacker = battle.Unit(0)!;
+        var march = battle.March(0)!;
+        battle.Step();
+        Assert.Equal("marching", march.State);
+        double approach = 0;
+        while (!attacker.InfantryCharging && battle.Tick < 400)
+        {
+            approach = attacker.Speed;
+            battle.Step();
+        }
+        Assert.Equal("charging", march.State);
+        Assert.InRange(attacker.Speed, approach, approach + battle.Rules.InfantryChargeAcceleration * Rules.Dt + .001);
+        for (int i=0; i<40; i++) battle.Step();
+        var frame = battle.Snapshot().Units[0];
+        var pace = Assert.IsType<MarchPace>(frame.Pace);
+        Assert.Equal("charging", frame.MovementState);
+        Assert.Equal(0, pace.FriendlyContact);
+        Assert.Equal(0, frame.Congestion);
+        Assert.Equal(battle.InfantryCharges.SpeedCap(attacker), pace.BaseSpeed);
+        Assert.Equal(1-.35*density, pace.WoodlandFactor, 5);
+        Assert.Equal(pace.BaseSpeed * frame.TerrainSpeed * pace.FatigueFactor, pace.AdjustedCap, 5);
+        Assert.InRange(frame.Speed, approach*1.15, approach*1.21);
+        Assert.Equal(pace.AdjustedCap, frame.Speed, 3);
     }
 
     [Fact]
@@ -387,7 +509,7 @@ public class SharedMarchTests
         var control = CombatScenarios.Get("flexible-skirmish-standard").Create();
         Assert.Equal(12, battle.Units.Count);
         Assert.Equal(battle.Units.Select(u => u.Position), control.Units.Select(u => u.Position));
-        Assert.DoesNotContain(control.Units, u => control.UsesFlexibleMarch(u.Id));
+        Assert.All(control.Units, u => Assert.True(control.UsesFlexibleMarch(u.Id)));
 
         var yielding = new HashSet<int>();
         for (int tick = 0; tick < 1100 && battle.Result is null; tick++)
@@ -438,12 +560,12 @@ public class SharedMarchTests
     }
 
     [Fact]
-    public void CasualtiesReturnOnlyTheAffectedRegimentToStandardMovement()
+    public void CasualtiesRetainTheMarchAndRemoveOneModel()
     {
         var battle = CombatScenarios.Get("flexible-shared-battle").Create();
         battle.Unit(0)!.Strength--;
         battle.Step();
-        Assert.Null(battle.Snapshot().Units[0].MarchSoldiers);
+        Assert.Equal(239,battle.Snapshot().Units[0].MarchSoldiers!.Length);
         Assert.Equal(240, battle.Snapshot().Units[1].MarchSoldiers!.Length);
     }
 }

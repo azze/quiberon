@@ -30,7 +30,7 @@ func run() -> void:
     for _i in range(250):v.playback.single_step()
     v.refresh_frame();v.refresh_ui()
     check(v.units.visuals[0].root==root_before,"Casualties reuse the existing regiment node")
-    check(v.units.visuals[0].visible_count<32,"Casualties reduce decorative soldiers without repacking")
+    check(v.units.visuals[0].visible_count==v.playback.current.units[0].strength and v.units.visuals[0].visible_count<240,"Casualties remove the corresponding models")
     if DisplayServer.get_name()!="headless" and "--test-capture" in OS.get_cmdline_user_args():
         v.rig.span=400;v.rig.target_span=400;v.rig.focus=Vector2(500,310);v.rig.target_focus=v.rig.focus;v.rig.update_pose();v.refresh_frame()
         await process_frame;await RenderingServer.frame_post_draw
@@ -52,9 +52,17 @@ func run() -> void:
     v.action("scenario:forest-engagement")
     check(v.forests.count>0 and v.surface.model.forests.size()==2,"Forest scenario shares authoritative and rendered regions")
     v.playback.single_step();check(v.playback.following.units[0].forest_cover>0,"Live inspector receives actual forest coverage")
-    v.action("scenario:flank-attack");v.playback.single_step();v.refresh_frame()
+    v.action("scenario:flank-attack")
+    # The old rectangles touch, but the outermost models are still apart.
+    v.playback.single_step()
+    check(v.playback.current.units[0].combat_state!="melee","Empty frontage does not start a fight")
+    check(v.playback.issue_move(0,Vector2(405,300)),"Advance the front rank into contact")
+    for _i in range(50):
+        v.playback.single_step()
+        if v.playback.current.units[0].combat_state=="melee":break
+    v.refresh_frame()
     check(v.playback.current.units[0].combat_state=="melee","Oriented enemy contact enters melee")
-    check(v.playback.backend.GetMetrics().melee_pulses==1,"Contact resolves one controlled melee pulse")
+    check(v.playback.backend.GetMetrics().melee_exchanges==0,"First contact precedes individual strikes")
     check(v.effects.halo_mesh.get_surface_count()>0,"Melee event has visual feedback")
     v.action("scenario:friendly-obstruction");v.playback.single_step()
     check(v.playback.current.units[0].reload_left==0 and v.playback.current.units[1].reload_left>0,"Rear line is blocked while the front line can fire")
@@ -65,8 +73,10 @@ func run() -> void:
     check(v.hud.inspector.text.contains("Outgoing combat: disabled"),"Unsupported units are labelled honestly")
     v.action("restart")
     check(v.playback.tick==0 and v.playback.events.is_empty(),"Reset clears transient combat events")
-    v.action("scenario:infantry-duel");v.playback.speed=10
-    for _i in range(1250):
+    # The unsupported flank can be defeated under frozen morale. Two pairs
+    # in the duel can lose opposite wings and end up outside each other's range.
+    v.action("scenario:flank-attack");v.playback.speed=10
+    for _i in range(400):
         v.playback.advance(.16)
         if v.playback.result!="":break
     var defeated_id := 0 if v.playback.result=="army_1" else 2
@@ -92,6 +102,56 @@ func run() -> void:
     check(v.playback.current.units[1].info.archetype=="commonwealth_scythemen" and v.playback.current.units[1].order=="charge" and not v.playback.issue_hold(1),"The opposing Scythemen have a standing charge order and reject player orders")
     v.playback.warm_start(100)
     check(v.playback.current.units[1].position.x<520,"The Scythemen advance toward the tested unit")
+    v.action("unit-test")
+    picker.opponent.select(1);picker.opponent.item_selected.emit(1)
+    picker.search.text="Standard Line Infantry";picker.refresh()
+    picker.test_angle.value=-90;picker.test_distance.value=60
+    check(picker.line_options.visible,"Charge practice offers angle and distance controls")
+    picker.confirm_add()
+    check(v.live_scenario=="line-test:infantry:-90:60" and v.units.selected==0 and not v.playback.playing,"Charge practice starts paused with Blue selected")
+    check(v.playback.current.units[0].hold_fire and v.playback.current.units[1].hold_fire and not v.playback.issue_hold(1),"Both sides hold fire and only Blue accepts orders")
+    v.action("live:charge");v.playback.single_step()
+    check(v.playback.current.units[0].order=="charge" and v.playback.current.units[1].order=="hold","Charge button works from the paused start")
+    v.refresh_ui()
+    check(v.hud.inspector.text.contains("Movement: marching") and v.hud.inspector.text.contains("In friendly traffic: 0.0%"), "A lone battalion marches without traffic")
+    v.playback.warm_start(200)
+    check(v.playback.current.units[1].strength<240,"The infantry reach melee")
+    var melee: Dictionary=v.playback.backend.GetMetrics()
+    check(melee.melee_exchanges>0,"Testing ground uses individual exchanges by default")
+    v.playback.playing=true;v.units.selected=-1;v.action("restart")
+    check(not v.playback.playing and v.units.selected==0 and v.playback.current.units[1].strength==240 and v.playback.current.units[1].hold_fire,"Restart resets the holding line and reselects Blue")
+    for mode in [1]:
+        v.action("unit-test")
+        picker.melee_mode.select(mode);picker.confirm_add()
+        v.action("restart");v.action("live:charge");v.playback.warm_start(225)
+        melee=v.playback.backend.GetMetrics()
+        check(v.live_scenario.ends_with(":grouped") and melee.melee_exchanges>0,"Restart preserves melee comparison mode %d" % mode)
+    # At 90 degrees the end of the line is already in reach before a full run-up.
+    v.action("unit-test")
+    picker.test_angle.value=0;picker.test_distance.value=90;picker.melee_mode.select(0)
+    picker.confirm_add()
+    v.action("live:charge")
+    v.playback.warm_start(200)
+    v.refresh_ui()
+    check(v.hud.inspector.text.contains("Movement: charging") and v.hud.inspector.text.contains("Base cap: 2.52 m/s") and v.hud.inspector.text.contains("speed penalty"), "The inspector shows charge pace and speed factors")
+    v.action("unit-test")
+    picker.search.text="Standard Cavalry";picker.refresh()
+    picker.melee_mode.select(0);picker.test_angle.value=0;picker.test_distance.value=100
+    picker.opponent.select(4);picker.opponent.item_selected.emit(4)
+    check(picker.melee_options.visible,"Mounted practice offers individual exchanges")
+    picker.confirm_add()
+    check(v.live_scenario=="line-test:cavalry:0:100:cavalry" and v.playback.issue_attack(0,1),"Cavalry can attack a holding cavalry line")
+    v.playback.warm_start(175)
+    var rider=v.playback.current.units[0]
+    check(rider.local_melee and rider.march_positions.size()==rider.strength and v.playback.backend.GetMetrics().melee_exchanges>0,"Mounted exchanges use live rider positions")
+    var mounted_frame: Object=v.playback.current
+    v.units.display(mounted_frame,mounted_frame,0,mounted_frame.time,100)
+    check(rider.combat_state=="melee" and v.units.visuals[0].get("melee_poses",{}).is_empty() and v.units.visuals[1].get("melee_poses",{}).is_empty(),"Both squadrons display their live positions without synthetic offsets")
+    for option in [2,3]:
+        v.action("unit-test")
+        picker.opponent.select(option);picker.opponent.item_selected.emit(option)
+        picker.confirm_add()
+        check(v.live_scenario.ends_with(":square" if option==2 else ":column"),"Practice defender formation %d" % option)
     v.action("mode:replay");v.seek(60)
     check(not v.is_live and v.playback.time==60 and v.hud.timeline.visible,"Replay still supports timeline seeking")
     v.seek(0)

@@ -53,11 +53,11 @@ public class SandboxCompletionTests
         friend.State=MoraleState.Wavering;Assert.Equal(1,UpgradeSystem.VolleyReload(b,a));friend.State=MoraleState.Steady;friend.Position=new(300,410);Assert.Equal(1,UpgradeSystem.VolleyReload(b,a));
         friend.Position=new(300,375);a.Formation=Formation.Column;Assert.Equal(1,UpgradeSystem.VolleyReload(b,a));
     }
-    [Fact] public void SwiftReformUsesSharedFormationTurningAndRecoveryCaps()
+    [Fact] public void SwiftReformUsesSharedFormationManoeuvreAndRecoveryCaps()
     {
         var a=Unit(type:"prussian_line",upgrades:["swift_reform"]);var c=Unit(1,type:"prussian_line");var b=Battle(a,c);
         Assert.True(SpecialistSystem.FormationTime(a,7)<SpecialistSystem.FormationTime(c,7));Assert.True(SpecialistSystem.FormationTime(a,7)>=2.8);
-        MovementSystem.TurnTo(a,.5);MovementSystem.TurnTo(c,.5);Assert.True(a.Cohesion>c.Cohesion);
+        Assert.True(SpecialistSystem.Manoeuvre(a)<SpecialistSystem.Manoeuvre(c));
         a.Cohesion=c.Cohesion=70;MoraleSystem.RecoverCohesion(a,b.Rules);MoraleSystem.RecoverCohesion(c,b.Rules);Assert.True(a.Cohesion>c.Cohesion);
     }
     [Fact] public void RallyingPresenceIsStrongestAuraOnlyAndCannotSupportWhileRouting()
@@ -88,7 +88,7 @@ public class SandboxCompletionTests
         var b=new BattleSimulation([a,t],new(){CombatEnabled=true,CommandersEnabled=true,MoraleEnabled=true,SpecialistsEnabled=true},new(forests:[new(300,300,150,150,1)]));
         double before=t.Cohesion;UpgradeSystem.OnVolley(b,a,t,1);Assert.True(t.Cohesion<=before-11);Assert.Single(b.Events,e=>e.Kind=="upgrade");
         UpgradeSystem.OnVolley(b,a,t,1);Assert.Single(b.Events,e=>e.Kind=="upgrade");
-        a.Position=new(350,300);UpgradeSystem.OnVolley(b,a,t,0);Assert.Single(b.Events,e=>e.Kind=="upgrade");
+        b.PlaceMarch(a,new(350,300));UpgradeSystem.OnVolley(b,a,t,0);Assert.Single(b.Events,e=>e.Kind=="upgrade");
         a.HoldFire=t.HoldFire=true;Steps(b,310);UpgradeSystem.OnVolley(b,a,t,0);Assert.Equal(2,b.Events.Count(e=>e.Kind=="upgrade"));
     }
     [Fact] public void SteadfastDefenceRequiresStationarySteadyDefensiveLine()

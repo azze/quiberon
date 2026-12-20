@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "name": "Squadron rear charges",
+  "width": 300,
+  "height": 480,
+  "seed": 17,
+  "symmetric": false,
+  "battalion_companies": true,
+  "independent_companies": true,
+  "melee_mode": "exchanges",
+  "blue": {"infantry": 0, "cavalry": 3, "artillery": 0},
+  "red": {"infantry": 3, "cavalry": 0, "artillery": 0},
+  "ai_armies": [],
+  "terrain": {"hills": [], "forests": []},
+  "placements": [
+    {
+      "id": 0, "army": 0, "name": "Blue • Rear 180°",
+      "archetype_id": "cavalry", "formation": "line",
+      "position": [82,90], "facing": 0,
+      "order": {"kind":"charge","target_id":3}
+    },
+    {
+      "id": 1, "army": 0, "name": "Blue • Left 165°",
+      "archetype_id": "cavalry", "formation": "line",
+      "position": [82,240], "facing": 0,
+      "order": {"kind":"charge","target_id":4}
+    },
+    {
+      "id": 2, "army": 0, "name": "Blue • Right 155°",
+      "archetype_id": "cavalry", "formation": "line",
+      "position": [82,390], "facing": 0,
+      "order": {"kind":"charge","target_id":5}
+    },
+    {
+      "id": 3, "army": 1, "name": "Red • Rear 180°",
+      "archetype_id": "infantry", "formation": "line",
+      "position": [240,90], "facing": 0,
+      "order": {"kind":"hold"}
+    },
+    {
+      "id": 4, "army": 1, "name": "Red • Left 165°",
+      "archetype_id": "infantry", "formation": "line",
+      "position": [240,240], "facing": 0.261799388,
+      "order": {"kind":"hold"}
+    },
+    {
+      "id": 5, "army": 1, "name": "Red • Right 155°",
+      "archetype_id": "infantry", "formation": "line",
+      "position": [240,390], "facing": -0.436332313,
+      "order": {"kind":"hold"}
+    }
+  ]
+}

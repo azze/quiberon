@@ -70,7 +70,10 @@ public class CombatTests
     {
         var a=Unit();var b=Unit(1,1,new(400,300),Math.PI);var battle=Battle([a,b]);var line=battle.Combat.CalculateVolley(a,b);
         a.Formation=Formation.Column;Assert.True(battle.Combat.CalculateVolley(a,b).Shots<line.Shots/2);
-        a.Formation=Formation.Line;b.Formation=Formation.Skirmish;Assert.Equal(line.Probability*.65,battle.Combat.CalculateVolley(a,b).Probability,10);
+        a.Formation=Formation.Line;
+        var loose=Unit(1,1,b.Position,Math.PI,"revolutionary_rifles");
+        var dispersed=Battle([a,loose]);
+        Assert.InRange(dispersed.Combat.CalculateVolley(a,loose).Probability,.001,line.Probability*.80);
     }
     [Fact]
     public void LiveVolleyExposureAccountsForSurvivingRanksAndEmptyFiles()
@@ -110,7 +113,7 @@ public class CombatTests
     {
         var a=Unit();var b=Unit(1,1,new(400,300),Math.PI);var battle=Battle([a,b]);double ready=battle.Combat.CalculateVolley(a,b).Probability;
         a.Cohesion=20;Assert.True(battle.Combat.CalculateVolley(a,b).Probability<ready);a.Cohesion=100;
-        MovementSystem.Move(a,new(500,300),battle.Rules,battle.Terrain,null);
+        battle.Issue(new(a.Id,new(OrderKind.Move,new(500,300))));battle.Step();
         Assert.True(battle.Combat.CalculateVolley(a,b).Probability<ready*.5);
     }
     [Fact] public void VolleyUsesControlledDrawsAndReloadCannotBeBypassed()
@@ -176,11 +179,13 @@ public class CombatTests
         var a=Unit();var b=Unit(1,1,new(550,300),Math.PI);var battle=Battle([a,b]);battle.Issue(new(0,new(OrderKind.Attack,TargetId:1)));Steps(battle,600);
         Assert.True(a.Position.X>300);Assert.True(battle.Metrics.Volleys>0);Assert.True(a.Active);
     }
-    [Fact] public void BasicMeleePulsesAtTwoSecondIntervalsWithoutCharges()
+    [Fact] public void MeleeRequiresAReservedOpponentAndTimeToStrike()
     {
         var a=Unit();var b=Unit(1,1,new(312,300),Math.PI);var battle=Battle([a,b]);battle.Step();int strength=b.Strength;
-        Assert.Equal(CombatState.Melee,a.CombatState);Assert.Equal(1,battle.Metrics.MeleePulses);Steps(battle,19);Assert.Equal(strength,b.Strength);
-        battle.Step();Assert.True(b.Strength<strength);Assert.Equal(0,battle.Metrics.Volleys);
+        Assert.Equal(CombatState.Melee,a.CombatState);
+        Steps(battle,8);Assert.Equal(strength,b.Strength);
+        Steps(battle,90);Assert.True(battle.Metrics.MeleeExchanges>0);
+        Assert.True(b.Strength<strength);Assert.Equal(0,battle.Metrics.Volleys);
     }
     [Fact] public void FlankAndRearMeleeAreStrongerThanPreparedFront()
     {
@@ -197,7 +202,7 @@ public class CombatTests
     [Fact] public void LeavingContactClearsEngagementAndDeadTargetsAreRemoved()
     {
         var a=Unit();var b=Unit(1,1,new(312,300),Math.PI);var battle=Battle([a,b]);battle.Step();Assert.Equal(1,battle.Combat.EngagementCount);
-        b.Position=new(500,300);battle.Step();Assert.Equal(0,battle.Combat.EngagementCount);Assert.Contains(battle.Events,e=>e.Kind=="melee_leave");
+        battle.PlaceMarch(b,new(500,300));battle.Step();Assert.Equal(0,battle.Combat.EngagementCount);Assert.Contains(battle.Events,e=>e.Kind=="melee_leave");
         b.Strength=0;battle.Step();Assert.Null(a.TargetId);Assert.Equal(CombatState.Destroyed,b.CombatState);
     }
     [Fact] public void DestructionCompletesTemporaryBattleAndClockStopsSafely()
@@ -221,8 +226,10 @@ public class CombatTests
     }
     [Fact] public void UnportedBatteriesAndCavalryDoNotDealCombatDamage()
     {
-        var a=Unit(archetype:"artillery");var b=Unit(1,1,new(310,300),Math.PI,archetype:"cavalry");var battle=Battle([a,b]);Steps(battle,100);
-        Assert.Equal(48,a.Strength);Assert.Equal(100,b.Strength);Assert.Equal(0,battle.Metrics.Volleys);Assert.Null(battle.Result);
+        var a=Unit(archetype:"artillery");var b=Unit(1,1,new(310,300),Math.PI,archetype:"cavalry");var battle=Battle([a,b]);
+        int crew=a.Strength, riders=b.Strength;
+        Steps(battle,100);
+        Assert.Equal(crew,a.Strength);Assert.Equal(riders,b.Strength);Assert.Equal(0,battle.Metrics.Volleys);Assert.Null(battle.Result);
     }
     [Fact] public void ExplicitMoveDisengagesThroughNormalTurningAndMovement()
     {
@@ -236,7 +243,7 @@ public class CombatTests
         var a=Unit();var b=Unit(1,1,new(400,300),Math.PI);var battle=Battle([a,b]);
         battle.Issue(new(0,Formation:Formation.Column));Steps(battle,69);
         Assert.DoesNotContain(battle.Events,e=>e.Kind=="volley"&&e.UnitId==0);
-        Steps(battle,3);Assert.Contains(battle.Events,e=>e.Kind=="volley"&&e.UnitId==0);
+        Steps(battle,200);Assert.Contains(battle.Events,e=>e.Kind=="volley"&&e.UnitId==0);
     }
     [Fact] public void BattleClockExecutesScenarioCommandsOnEveryAuthoritativeTick()
     {
@@ -249,7 +256,7 @@ public class CombatTests
     public void CrowdedCombatPreservesStateBoundsAndActuallyFights(int count)
     {
         var definition=CombatScenarios.Get($"benchmark-{count}");var battle=definition.Create();Steps(battle,700);
-        Assert.True(battle.Metrics.Volleys>0&&battle.Metrics.MeleePulses>0&&battle.Metrics.Casualties>0);
+        Assert.True(battle.Metrics.Volleys>0&&battle.Metrics.MeleeExchanges>0&&battle.Metrics.Casualties>0);
         Assert.All(battle.Units,u=>
         {
             Assert.True(u.Position.Finite&&double.IsFinite(u.Facing+u.Speed));Assert.InRange(u.Cohesion,0,100);

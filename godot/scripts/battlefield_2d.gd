@@ -16,6 +16,7 @@ var configured_terrain: Object
 var armies: Dictionary={}
 var mission_data: Dictionary={}
 var deployment_zones: Array=[]
+var player_army := 0
 var enabled: bool=false
 var navigation_enabled: bool=true
 var secondary_down: bool=false
@@ -86,7 +87,7 @@ func draw_overlays() -> void:
         var center:=Vector2(objective.position.x,objective.position.y)
         overlay.draw_arc(center,objective.radius,0,TAU,96,Color.GOLD,2*width,true)
     if deployment and not deployment_zones.is_empty():
-        for zone in deployment_zones:overlay.draw_rect(zone,Color(.3,.7,1),false,width)
+        for zone in deployment_zones:overlay.draw_rect(zone,Color(.3,.7,1) if player_army==0 else Color(1,.4,.3),false,width)
     elif deployment:
         overlay.draw_rect(Rect2(20,20,terrain.size.x*.32-20,terrain.size.y-40),Color(.3,.7,1),false,width)
         overlay.draw_rect(Rect2(terrain.size.x*.68,20,terrain.size.x*.32-20,terrain.size.y-40),Color(1,.4,.3),false,width)
@@ -95,14 +96,27 @@ func draw_overlays() -> void:
         var pose: Dictionary=units_view.unit_pose(u);var radius: float=u.weapon_range if u.weapon_range>0 else u.info.weapon_range
         if radius>0:
             overlay.draw_arc(pose.position,radius,0,TAU,128,Color(.4,.8,1,.5),width,true)
-            overlay.draw_arc(pose.position,radius,pose.facing-.65,pose.facing+.65,32,Color(.4,1,.65),2*width,true)
+            if u.formation=="square" and not u.companies.is_empty():
+                for c in u.companies:
+                    if c.formed:overlay.draw_arc(pose.position,radius,c.facing-PI/4,c.facing+PI/4,32,Color(.4,1,.65),2*width,true)
+            else:
+                overlay.draw_arc(pose.position,radius,pose.facing-.65,pose.facing+.65,32,Color(.4,1,.65),2*width,true)
     var preview: Object=ghost if ghost!=null and ghost.active else march_goal
     if preview==null or not preview.active or u==null:return
     var front:=Vector2.from_angle(preview.facing);var side:=front.rotated(PI/2);var points:=PackedVector2Array()
     for signs in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:points.append(preview.destination+front*signs.x*u.depth/2+side*signs.y*u.width/2)
     var color:=Color(.2,.9,1) if preview.valid else Color(1,.2,.2)
-    if not preview.committed:overlay.draw_colored_polygon(points,Color(color,.2))
-    points.append(points[0]);overlay.draw_polyline(points,color,2*width,true)
+    if preview.company_boxes.is_empty():
+        if not preview.committed:overlay.draw_colored_polygon(points,Color(color,.2))
+        points.append(points[0]);overlay.draw_polyline(points,color,2*width,true)
+    for index in preview.company_boxes.size():
+        var center: Vector2=preview.company_boxes[index]
+        var axis:=Vector2.from_angle(preview.company_angles[index])
+        var box:=PackedVector2Array()
+        for sign in [Vector2(-1,-1),Vector2(1,-1),Vector2(1,1),Vector2(-1,1)]:
+            box.append(center+axis*sign.x*preview.company_half_sizes[index].x+axis.rotated(PI/2)*sign.y*preview.company_half_sizes[index].y)
+        box.append(box[0])
+        overlay.draw_polyline(box,color,width,true)
     for slot in preview.slots:overlay.draw_circle(slot,minf(width,.5),color)
     var tip: Vector2=preview.destination+front*(u.depth/2+12)
     overlay.draw_line(preview.destination,tip,color,2*width,true)

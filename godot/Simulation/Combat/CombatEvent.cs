@@ -27,7 +27,11 @@ public sealed class CombatMetrics
     public int PeakProjectiles { get; internal set; }
     public long Volleys { get; internal set; }
     public long Casualties { get; internal set; }
-    public long MeleePulses { get; internal set; }
+    public long MeleeFighterTicks { get; internal set; }
+    public long MeleeExchanges { get; internal set; }
+    public long SecondaryAttacks { get; internal set; }
+    public long ThirdAttacks { get; internal set; }
+    public long ExchangeLosses { get; internal set; }
     public long VisibilityQueries { get; internal set; }
     public long VisibilityCalculations { get; internal set; }
     public long VisibilitySamples { get; internal set; }
@@ -44,7 +48,7 @@ public sealed class CombatMetrics
     public double ImpactMomentum { get; internal set; }
     public double ImpactMoraleShock { get; internal set; }
     public long ChargeSuccesses { get; internal set; }
-    public long PursuitPulses { get; internal set; }
+    public long PursuitExchanges { get; internal set; }
     public long PursuitCasualties { get; internal set; }
     public long PursuitLosses { get; internal set; }
     public double PursuitSeconds { get; internal set; }

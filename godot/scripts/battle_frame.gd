@@ -49,6 +49,9 @@ class UnitState extends RefCounted:
     var crossing: String=""
     var road: String=""
     var route_points: Array=[]
+    var square_intact: bool=false
+    var companies: Array = []
+    var local_melee := false
     var march_positions := PackedVector2Array()
     var shared_march := false
     var march_footprint_clear := true
@@ -67,6 +70,12 @@ class UnitState extends RefCounted:
     var destination: Variant = null
     var arrival_facing: Variant = null
     var settling_goal: Variant = null
+    var base_speed: float = 0
+    var adjusted_cap: float = 0
+    var formation_factor: float = 1
+    var fatigue_factor: float = 1
+    var woodland_factor: float = 1
+    var friendly_contact: float = -1
     var congestion: float = 0
     var congestion_speed: float = 1
     var terrain_speed: float = 1
@@ -120,6 +129,7 @@ class UnitState extends RefCounted:
     var upgrades: Array=[]
     var upgrade_effects: String=""
     var advance_in_formation := false
+    var advance_by_fire := false
     var infantry_charging: bool=false
     var charge_distance: float = 0
     var guns: int = 0

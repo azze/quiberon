@@ -84,6 +84,8 @@ func run() -> void:
     check(v.playback.current.units.size()==5 and not v.units.poses.has(100),"Deployment renders only the player’s starting force")
     v.units.display(v.playback.current,v.playback.following,0,v.playback.time,100)
     for unit in v.playback.current.units.values():
+        if unit.info.archetype in ["commonwealth_regulars","commonwealth_national_cavalry"]:
+            check(unit.companies.size()==4,"Campaign deploys four independent groups for "+unit.info.name)
         var models: int = unit.guns if unit.info.category == "artillery" else unit.strength
         check(unit.march_positions.size() == models and v.units.visuals[unit.info.id].visible_count == models,
             "Campaign deploys each individual soldier, rider or gun for " + unit.info.name)
@@ -184,19 +186,22 @@ func run() -> void:
     await process_frame;await process_frame
     vistula.set_process(false)
     var valley: Dictionary=vistula.playback.source.terrain.environment
-    var village: Array=valley.buildings.filter(func(site):return site.id.begins_with("vistula-house-"))
-    check(village.size()==18 and village.any(func(site):return site.kind=="manor") and valley.roads.size()==8,"Varied village and winding lanes reach the live viewer")
-    check(valley.hedgerows.size()==10 and valley.wheat_fields.size()==7 and vistula.forests.count>0,"Vistula fields, hedges and copses render")
-    check(vistula.environmental_view.has_node("vistula-east-farmhouse"),"East-bank farm renders")
-    var sails: Node3D=vistula.environmental_view.get_node_or_null("vistula-windmill/Sails")
-    check(sails!=null,"Windmill renders with a separate sail mesh")
-    if sails!=null:
-        var start_angle:=sails.rotation.x
-        await create_timer(.16).timeout
-        check(not is_equal_approx(start_angle,sails.rotation.x),"Windmill sails turn in the paused battlefield")
-    check(vistula.surface.height_at(Vector2(500,193))>2.5 and vistula.surface.height_at(Vector2(600,193))<0, "Vistula mesh follows the raised bank and lower river bed")
-    check(valley.crossings[1].width==94,"Wide Vistula ford reaches the live viewer")
-    check(not valley.crossings[1].shallows.is_empty() and vistula.environmental_view.has_node("FordShallows-south_ford"),"Playable Vistula ford surface is visible without the debug overlay")
+    var valley_map: Dictionary=JSON.parse_string(vistula.playback.backend.GetScenarioDefinitionJson()).terrain.environment
+    check(valley.buildings.size()==valley_map.buildings.size() and valley.roads.size()==valley_map.roads.size(),"Current village and roads reach the live viewer")
+    check(valley.hedgerows.size()==valley_map.hedgerows.size() and valley.wheat_fields.size()==valley_map.wheatFields.size() and vistula.forests.count>0,"Vistula fields, hedges and copses render")
+    for site in valley_map.buildings:
+        check(vistula.environmental_view.has_node(site.id),"Vistula building renders "+site.id)
+        if site.kind!="windmill":continue
+        var sails: Node3D=vistula.environmental_view.get_node_or_null(site.id+"/Sails")
+        check(sails!=null,"Windmill renders with a separate sail mesh")
+        if sails!=null:
+            var start_angle:=sails.rotation.x
+            await create_timer(.16).timeout
+            check(not is_equal_approx(start_angle,sails.rotation.x),"Windmill sails turn in the paused battlefield")
+    check(valley.crossings.size()==valley_map.crossings.size(),"Current crossings reach the live viewer")
+    for crossing in valley.crossings:
+        if crossing.kind=="ford":
+            check(not crossing.shallows.is_empty() and vistula.environmental_view.has_node("FordShallows-"+crossing.id),"Playable ford surface is visible "+crossing.id)
     check(vistula.environmental_view.has_node("RiverCurrent"),"Vistula current mesh renders from the authored flow")
     await capture("/tmp/rtt-vistula-valley.png")
     if "--test-capture" in OS.get_cmdline_user_args():

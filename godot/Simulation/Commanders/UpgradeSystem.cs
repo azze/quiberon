@@ -36,9 +36,9 @@ public static class UpgradeSystem
     public static bool Prepared(Regiment u) => u.Speed < .1 && u.State == MoraleState.Steady && u.Cohesion >= 60 &&
         u.TransitionLeft <= 0 && u.Formation == Formation.Line && CommanderSystem.Defending(u);
     public static void UpdateStationary(Regiment u) => u.UpgradeStationary = u.Speed < .1 && !u.Limbered && u.SetupLeft <= 0 && u.TransitionLeft <= 0 ? u.UpgradeStationary + Rules.Dt : 0;
-    public static double VolleyReload(BattleSimulation b, Regiment u)
+    public static double VolleyReload(BattleSimulation b, Regiment u, InfantryCompany? source=null)
     {
-        if (!Has(u, "rolling_volley") || u.Formation != Formation.Line || u.Cohesion < 70 || u.Speed > .1) return 1;
+        if (!Has(u, "rolling_volley") || u.Formation != Formation.Line || (source?.Cohesion ?? u.Cohesion) < 70 || u.Speed > .1) return 1;
         foreach (var f in b.Combat.Nearby(u.Position, 90))
             if (f.Id != u.Id && f.Army == u.Army && f.Effective && f.State == MoraleState.Steady && f.Archetype.Category == UnitCategory.Infantry &&
                 (f.Position - u.Position).Length <= 90 && b.Combat.Sight(u, f).Visible)
@@ -54,12 +54,12 @@ public static class UpgradeSystem
             {
                 u.AmbushPosition = u.Position;
                 b.Combat.Damage(target, 0, u, T("ambush_shock"), "woodland ambush");
-                target.Cohesion = Math.Max(0, target.Cohesion - T("ambush_cohesion"));
+                target.AdjustCohesion(-T("ambush_cohesion"));
                 b.Emit("upgrade", u, target, u.Position, 2, 0, "Woodland Ambush: concealed opening volley");
             }
         }
         if (losses > 0 && Has(u, "harassing_fire"))
-        { target.Cohesion = Math.Max(0, target.Cohesion - T("harassing_cohesion")); SpecialistSystem.Activate(b, u, "Harassing Fire: formation disrupted"); }
+        { target.AdjustCohesion(-T("harassing_cohesion")); SpecialistSystem.Activate(b, u, "Harassing Fire: formation disrupted"); }
         u.LastUpgradeAttack = b.Time;
     }
     public static void Inspired(BattleSimulation b, Regiment u, Regiment target, int losses)
@@ -75,11 +75,11 @@ public static class UpgradeSystem
     {
         var u = b.Unit(target.LastAttackerId ?? -1);
         if (u is null || !u.Effective || u.Army == target.Army || !Has(u, "relentless_pursuit") || !u.PursuitRouts.Add(target.Id)) return;
-        u.Cohesion = Math.Min(100, u.Cohesion + T("pursuit_recovery"));
+        u.AdjustCohesion(T("pursuit_recovery"));
         b.Emit("upgrade", u, target, u.Position, 2, 0, "Relentless Pursuit: exploiting an enemy rout");
     }
     public static double ChargeShock(Regiment u, Regiment target, double momentum, bool prepared) => Has(u, "shock_commander") && !prepared && momentum > .25 &&
-        (target.State != MoraleState.Steady || target.Cohesion < 60 || Math.Abs(Vec2.AngleDelta(target.Facing, Vec2.AngleTo(target.Position, u.Position))) > 1.0472) ? T("shock") : 1;
+        (target.State != MoraleState.Steady || target.Cohesion < 60 || target.DefenceAngle(u.Position) > 1.0472) ? T("shock") : 1;
     public static string Describe(Regiment u) => string.Join("\n", (u.Commander.Upgrades ?? []).Select(id => registry[id].Name + (id switch
     {
         "calculated_fire" => u.UpgradeStationary >= T("calculated_seconds") ? " (prepared)" : $" (preparing {u.UpgradeStationary:F1}/6 s)",

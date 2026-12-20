@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "name": "Company wing contact",
+  "width": 300,
+  "height": 360,
+  "seed": 17,
+  "symmetric": false,
+  "battalion_companies": true,
+  "independent_companies": true,
+  "blue": {"infantry": 1, "cavalry": 0, "artillery": 0},
+  "red": {"infantry": 2, "cavalry": 0, "artillery": 0},
+  "ai_armies": [],
+  "terrain": {"hills": [], "forests": []},
+  "placements": [
+    {
+      "id": 0, "army": 0, "name": "Blue • Hold the line",
+      "archetype_id": "infantry", "formation": "line",
+      "position": [90,180], "facing": 0,
+      "order": {"kind":"hold"}
+    },
+    {
+      "id": 1, "army": 1, "name": "Red • Column",
+      "archetype_id": "infantry", "formation": "column",
+      "position": [242,154], "facing": 3.141592653589793,
+      "order": {"kind":"charge","target_id":0}
+    },
+    {
+      "id": 2, "army": 1, "name": "Red • Supporting line",
+      "archetype_id": "infantry", "formation": "line",
+      "position": [210,245], "facing": 3.141592653589793,
+      "order": {"kind":"hold"}
+    }
+  ]
+}

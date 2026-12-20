@@ -38,19 +38,6 @@ public static class Archetypes
         _ => archetype.Strength
     };
 
-    internal static RegimentArchetype PythonReference(string id)
-    {
-        var archetype = Get(id);
-        IReadOnlyList<Formation> formations = id switch
-        {
-            "revolutionary_rifles" => [Formation.Line, Formation.Column, Formation.Skirmish],
-            "haudenosaunee_skirmishers" => [Formation.Column, Formation.Skirmish],
-            "austrian_girardoni_jagers" => [Formation.Skirmish, Formation.Column],
-            _ => archetype.Formations
-        };
-        return archetype with { Strength = PreviousRosterStrength(archetype), Formations = formations };
-    }
-
     internal static Formation? NormalizeLooseFormation(RegimentArchetype archetype, Formation? formation) =>
         archetype.LightDetachment && (formation is Formation.Line or Formation.Column) ? Formation.Skirmish : formation;
     private static Dictionary<string, RegimentArchetype> Load()

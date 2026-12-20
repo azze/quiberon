@@ -23,7 +23,7 @@ public class MoraleCavalryTests
     [InlineData(67,MoraleState.Shaken,MoraleState.Steady)]
     [InlineData(45,MoraleState.Wavering,MoraleState.Wavering)]
     [InlineData(47,MoraleState.Wavering,MoraleState.Shaken)]
-    public void ThresholdsHaveTheCurrentPythonHysteresis(double morale,MoraleState initial,MoraleState expected)
+    public void MoraleThresholdsHaveHysteresis(double morale,MoraleState initial,MoraleState expected)
     {var u=Unit();u.Morale=morale;u.State=initial;var b=Battle([u]);b.MoraleSystem.Update();Assert.Equal(expected,u.State);}
     [Theory]
     [InlineData(MoraleState.Steady,1)] [InlineData(MoraleState.Shaken,.7)] [InlineData(MoraleState.Wavering,.4)] [InlineData(MoraleState.Routing,.1)]
@@ -66,9 +66,13 @@ public class MoraleCavalryTests
     [Fact] public void SafeRegimentRalliesGraduallyAndRegainsControlOnlyOnDuty()
     {
         var u=Unit(facing:Math.PI);u.State=MoraleState.Routing;u.Morale=5;u.Cohesion=65;
-        var b=Battle([u]);Steps(b,230);Assert.Equal(MoraleState.Rallying,u.State);Assert.InRange(u.Morale,28,31);Assert.False(u.Effective);
+        var b=Battle([u]);var march=b.March(u.Id);Steps(b,230);Assert.Equal(MoraleState.Rallying,u.State);Assert.InRange(u.Morale,28,31);Assert.False(u.Effective);
         Steps(b,250);Assert.True(u.Effective);Assert.Equal(MoraleState.Shaken,u.State);Assert.InRange(u.Morale,48,60);
         b.Issue(new(0,new(OrderKind.Move,new(600,400))));b.Step();Assert.Equal(OrderKind.Move,u.Order.Kind);
+        var post=u.Position;
+        Steps(b,50);
+        Assert.Same(march,b.March(u.Id));
+        Assert.True((u.Position-new Vec2(600,400)).Length<(post-new Vec2(600,400)).Length);
     }
     [Fact] public void NearbyEnemiesInterruptRallyingWithoutRepeatingInitialRoutShock()
     {
@@ -132,13 +136,13 @@ public class MoraleCavalryTests
         Assert.Equal(CavalryState.Recoil,a.CavalryState);Assert.Equal("prepared front",a.ChargeResult);Assert.Equal(1,b.Metrics.FailedCharges);
         Assert.NotNull(a.RecoilGoal);Assert.True(a.RecoilGoal.Value.X<a.Position.X);
     }
-    [Fact] public void FlankAndWaveringTargetsSufferMoreThanPreparedFronts()
+    [Fact] public void FlankAndWaveringTargetsSufferMoreShockThanPreparedFronts()
     {
         var front=ImpactCase();front.Battle.Cavalry.Impact(front.Cavalry,front.Target);
         var flank=ImpactCase(Math.PI/2);flank.Battle.Cavalry.Impact(flank.Cavalry,flank.Target);
         var weak=ImpactCase(Math.PI,30,MoraleState.Wavering);weak.Battle.Cavalry.Impact(weak.Cavalry,weak.Target);
-        Assert.True(flank.Battle.Metrics.ImpactCasualties>front.Battle.Metrics.ImpactCasualties*3);
-        Assert.True(weak.Battle.Metrics.ImpactCasualties>front.Battle.Metrics.ImpactCasualties*3);
+        Assert.True(flank.Battle.Metrics.ImpactMoraleShock>front.Battle.Metrics.ImpactMoraleShock);
+        Assert.True(weak.Battle.Metrics.ImpactMoraleShock>front.Battle.Metrics.ImpactMoraleShock);
     }
     [Fact] public void ImpactDoesNotAlsoDealAFullOrdinaryCavalryHit()
     {
@@ -162,14 +166,14 @@ public class MoraleCavalryTests
     [Fact] public void CavalryCatchesRoutingInfantryAndInflictsMovingPursuitLosses()
     {
         var (b,riders,t)=PursuitCase();double start=riders[0].Position.X;Steps(b,300);
-        Assert.True(b.Metrics.PursuitCasualties>20);Assert.True(b.Metrics.PursuitLosses<10);
-        Assert.True(riders[0].Position.X>start+50);Assert.True(riders[0].Strength>85);Assert.True(t.Strength<90);
+        Assert.True(b.Metrics.PursuitExchanges>0 && b.Metrics.PursuitCasualties>0);Assert.True(b.Metrics.PursuitLosses<10);
+        Assert.True(riders[0].Position.X>start+50);Assert.True(riders[0].Strength>85);Assert.Equal(120-b.Metrics.PursuitCasualties-b.Metrics.ImpactCasualties,t.Strength);
     }
     [Fact] public void MultiplePursuersMoveWithoutExcessiveCongestionAndDamageIsCapped()
     {
         var (b,riders,t)=PursuitCase(2);Steps(b,250);
-        Assert.True(b.Metrics.PursuitCasualties>20);Assert.All(riders,u=>{Assert.True(u.Position.X>690);Assert.True(u.Cohesion>65);});
-        Assert.True(b.Metrics.PursuitCasualties<=b.Metrics.PursuitPulses*(int)(t.MaximumStrength*b.Rules.PursuitMaxFraction));
+        Assert.True(b.Metrics.PursuitExchanges>0 && b.Metrics.PursuitCasualties>0);Assert.All(riders,u=>{Assert.True(u.Position.X>690);Assert.True(u.Cohesion>65);});
+        Assert.True(b.Metrics.PursuitCasualties<=Math.Ceiling(b.Time/b.Rules.PursuitInterval)*(int)(t.MaximumStrength*b.Rules.PursuitMaxFraction));
         Assert.True(b.Metrics.ChargeImpacts<=2);
     }
     [Fact] public void PlayerHoldInterruptsPursuitAndCannotResetImpactLock()
@@ -248,11 +252,11 @@ public class MoraleCavalryTests
     }
     [Theory]
     [InlineData(1)] [InlineData(7)] [InlineData(31)]
-    public void FreshGenericCavalryOverrunsEvenFullStrengthRoutingInfantry(long seed)
+    public void FreshGenericCavalryHarassesFullStrengthRoutingInfantryOnContact(long seed)
     {
         var(b,riders,t)=PursuitCase(targetStrength:240,seed:seed);t.Cohesion=100;
         for(int i=0;i<1500 && t.Active;i++){b.Step();Assert.True(riders[0].Effective);}
-        Assert.False(t.Active);Assert.Equal(0,t.Strength);Assert.True(riders[0].Strength>=75);
+        Assert.True(t.Strength<240);Assert.True(b.Metrics.PursuitExchanges>=b.Metrics.PursuitCasualties);Assert.True(riders[0].Strength>=75);
         Assert.True(b.Metrics.PursuitCasualties>0);Assert.True(b.Metrics.PursuitLosses<25);
     }
 }

@@ -5,28 +5,54 @@ internal sealed partial class FlexibleMarch
     private CrossingGeometry? crossingRoute;
     private int crossingDirection;
 
-    private CrossingGeometry? CurrentCrossing(Vec2 p) =>
-        crossingRoute is { } c && c.Rect.Contains(p) ? c : null;
+    private bool HasCrossing => crossingRoute != null || companyLanes.Length > 0;
+    private CrossingGeometry? RouteFor(Soldier s) =>
+        companyLanes.Length>0 ? companyLanes[s.Company]?.Crossing : crossingRoute;
 
     internal bool OccupiesBridge(CrossingGeometry bridge) =>
         SweptBounds.Overlaps(new(bridge.Rect.Position.X - bridge.Rect.Radius, bridge.Rect.Position.Y - bridge.Rect.Radius,
             bridge.Rect.Position.X + bridge.Rect.Radius, bridge.Rect.Position.Y + bridge.Rect.Radius)) &&
         soldiers.Any(s => bridge.Rect.Contains(s.Position));
 
-    private bool AdmitCrossingStep(Vec2 from, Vec2 to) =>
-        crossingRoute is not { Definition.Kind: CrossingKind.Bridge, Definition.Width: < 24 } bridge ||
-        bridge.Rect.Contains(from) || !bridge.Rect.Contains(to) ||
-        sharedSpace!.CanEnterBridge(this, bridge, crossingDirection);
-
-    private Vec2? AlignToCrossingFile(Vec2 from, Vec2 goal, double stride)
+    internal void UpdateCrossingState()
     {
-        if (crossingRoute is not { } c) return null;
+        if (terrain.Environment.Crossings.Count==0) return;
+        var nav = unit.Navigation;
+        var crossing = terrain.Environment.CrossingAt(unit.Position);
+        nav.CrossingId=crossing?.Definition.Id ?? "";
+        nav.PlannedCrossing=Marching ? crossingRoute : null;
+        nav.Direction=crossingDirection;
+        if (Marching && companyLanes.Length>0)
+            foreach (var lane in companyLanes)
+                if (lane is { } route)
+                {
+                    nav.PlannedCrossing=route.Crossing;
+                    nav.Direction=route.Direction;
+                    break;
+                }
+        nav.InTransit=Marching && crossing!=null;
+        nav.Waiting=waitingForPassage && unit.Speed<=.01;
+        if (unit.Archetype.Category==UnitCategory.Artillery)
+            unit.TransitCompact = crossing != null;
+        if (!Marching && crossing!=null && unit.Order.Kind is OrderKind.Hold or OrderKind.Move)
+            nav.Status=$"Holding on {crossing.Definition.Id}";
+    }
+
+    private bool AdmitCrossingStep(Soldier s, Vec2 to) =>
+        RouteFor(s) is not { Definition.Kind: CrossingKind.Bridge, Definition.Width: < 24 } bridge ||
+        bridge.Rect.Contains(s.Position) || !bridge.Rect.Contains(to) ||
+        sharedSpace!.CanEnterBridge(this, bridge, BridgeDirection(bridge));
+
+    private Vec2? AlignToCrossingFile(Soldier s, Vec2 goal, double stride)
+    {
+        if (RouteFor(s) is not { } c) return null;
+        var from = s.Position;
         double lateral = (goal-from).Dot(c.Rect.Side);
         if (Math.Abs(lateral) < .001) return null;
         // Walk along the bank to the file when contact has displaced a soldier
         // too far sideways for the diagonal approach to clear the deck edge.
         var step = c.Rect.Side * Math.Clamp(lateral, -stride, stride);
-        return HardClear(from, from + step) && AdmitCrossingStep(from, from + step) ? step : null;
+        return HardClear(from, from + step) && AdmitCrossingStep(s, from + step) ? step : null;
     }
 
     private bool TryPlanCrossing(Vec2 target, Vec2[] slots)
@@ -59,6 +85,11 @@ internal sealed partial class FlexibleMarch
             {
                 var goal = slots[s.Id];
                 bool onDeck = c.Rect.Contains(s.Position);
+                if (c.Rect.Contains(goal) && Clear(s.Position, goal))
+                {
+                    paths[s.Id] = [goal];
+                    continue;
+                }
                 for (int lane = 0; lane < lanes; lane++)
                 {
                     var offset = LaneOffset(c, lane, lanes, spacing);
@@ -75,6 +106,13 @@ internal sealed partial class FlexibleMarch
                     var offset = LaneOffset(c, lane, lanes, spacing);
                     var gate = entry + offset;
                     var outlet = exit + offset;
+                    if (c.Rect.Contains(goal) && Clear(gate,goal) &&
+                        navigationGraph.LanePath(s.Position,gate,towardsPortal:true) is { } approach)
+                    {
+                        paths[s.Id] = [..approach,goal];
+                        uses[lane]++;
+                        break;
+                    }
                     bool usable = onDeck ? Clear(s.Position, outlet) : (deckClear[lane] ??= Clear(gate, outlet));
                     if (!usable) continue;
                     var start = onDeck ? Array.Empty<Vec2>() : navigationGraph.LanePath(s.Position, gate, towardsPortal: true);
@@ -108,6 +146,11 @@ internal sealed partial class FlexibleMarch
     private static Vec2 LaneOffset(CrossingGeometry bridge, int lane, int lanes, double spacing) =>
         bridge.Rect.Side * ((lane - (lanes - 1) * .5) * spacing);
 
-    internal int BridgeDirection(CrossingGeometry bridge) =>
-        crossingRoute == bridge && Marching ? crossingDirection : 0;
+    internal int BridgeDirection(CrossingGeometry bridge)
+    {
+        if (!Marching) return 0;
+        foreach (var lane in companyLanes)
+            if (lane is { } route && route.Crossing == bridge) return route.Direction;
+        return crossingRoute == bridge ? crossingDirection : 0;
+    }
 }

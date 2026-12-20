@@ -16,10 +16,8 @@ A battery can still move with its surviving crew after losing its last gun.
 Campaign saves carry crew casualties forward through the roster's strength.
 Gun disablement is a battle-only effect.
 
-Source of truth: `simulation/projectiles.py`, `archetypes.py`, `combat.py`,
-`morale.py`, `movement.py`, `terrain.py`, `cavalry.py`, `regiment.py`.
-Python simulation code remains unchanged. Source checkpoint is
-`/tmp/rtt-before-milestone4.tar.gz`; this checkout has no writable Git history.
+The [native artillery system](Simulation/Artillery/ArtillerySystem.cs) owns the rules below.
+The original Python audit is retained as historical background.
 
 ## Ammunition controls
 
@@ -35,27 +33,45 @@ Field Artillery and Russian Licorne switch to canister at close range. The
 Licorne fires explosive shells at longer range in Automatic and can fire solid
 round shot when manually selected. Hanover's rocket battery uses rockets.
 
-## Audited rules
+## Canister spread
+
+Each operational gun sends one [cone](Simulation/Artillery/Canister.cs) from
+its own muzzle toward the target centre. One visible tracer tracks its front
+at 100 m/s. The half-angle is 0.12 radians (6.88°), giving a spread about
+12 m wide at 50 m. The outer boundary is the gun's canister range.
+
+For each living model swept by the front, roll once per gun. At distance
+`d` within range `R`, the chance is
+`transmission × clamp(projectilePower × (0.035 + 0.32 × (1 − d/R)²), 0, 0.85)`.
+At power 1 in open ground, that gives about 23% at 20 m, 11% at 50 m
+and 4% at 80 m for R = 95 m. Different guns may sweep the same file.
+A casualty removes that identity, including a gunner, and applies 0.6 ×
+projectile power in base shock. Canister does not disable gun carriages.
+Friends are at risk. Gaps are safe if nobody stands in the cone farther
+along the ray. Buildings and ridges screen individual rays. Woodland uses
+geometric transmission. Fog limits acquisition, with no second visibility
+penalty once fired. The spread uses current positions at each 0.1 s step.
+It does not simulate individual pellets, shields made of other soldiers,
+or ricochets. Explosive shell and rocket blasts retain separate rules.
+
+## Round shot
 
 The original Python audit covered round shot and had no ammunition inventories.
 100 m/s muzzle velocity; elevation solves gravity flight to scattered ground aim.
 45 m horizontal scatter per axis, limited to half target distance, doubled by
 full forest cover. Independent ±3 m/s vertical error. Muzzle elevation +1.2 m;
-flat fields clamp pre-error vertical speed nonnegative. Salvos use evenly spaced
-origins over 80% battery width. Operational guns are crew-strength dependent.
+flat fields clamp pre-error vertical speed nonnegative. Every operating gun
+fires from 1.4 m ahead of its current anchor.
 
-Flight uses absolute elevation, gravity 9.81, 14 s lifetime, 50 m field margin.
-Nonempty terrain uses ≤2 m spatial and ≤.025 s temporal substeps, adapted to
-feature radius/4. Surface contact is clipped by 16 binary iterations. Footprint
-hits are swept and ordered by entry then ID; shots above ground+3 m miss troops.
-Each regiment can be hit once per projectile lifetime (the Python hit-ID rule).
-Damage is integer uniform(5,13) × energy, ×.75 against skirmish formation; shock
-5×energy. Energy retains .75 after each regiment, including friendly hits.
+Flight uses absolute elevation, gravity 9.81, a 14 s lifetime and 50 m field
+margin. Swept checks use model positions and heights. Each hit removes one
+soldier, adds 0.65 × impact energy in base shock and retains 96% energy.
+A carriage hit retains 45%. Successive files and allies remain exposed.
 Shots below 12 m over the local ground lose energy through woodland using
 `exp(−density × distance × .035)`. Damage and morale shock use the energy at
 the moment of impact. A swept hit on a standing tree trunk stops the shot.
 The trunk grid aligns with the live 3D trees. Trunks and undergrowth affect
-round shot and canister, and high shots can clear the canopy.
+round shot, and high shots can clear the canopy.
 Ground response uses the analytic normal, .78 horizontal damping,
 1.26 reflected normal component, and .72 energy retention. Round shot is
 removed on its second bounce or when its energy reaches .15.
@@ -166,40 +182,11 @@ bash tools/godot.sh --headless --script res://tests/test_artillery.gd
 
 ## Reference fidelity and limits
 
-Five complete 20 s traces run **actual Python Battle.step**, neutral commanders,
-no army AI, and the shared SplitMix64 test stream. They compare sampled positions,
-facing, strength, morale, cohesion, reload and complete active projectile physics,
-plus RNG consumption. Five additional direct Python physics traces exercise flat
-flight, hill impact, forest drag, overflight misses and repeated ricochets. Nine
-specialist probes compare current Python trait, visibility and terrain calculations.
-Python tests regenerate these observations to guard against stale oracle data.
-Ordinary Python still uses MT19937; equal game seeds alone do not guarantee parity.
-The frozen physics and battle comparisons use the historical five-bounce and
-woodland-drag rules. Live and headless battles use the current rules above.
+The Python prototype and its old five-bounce fixtures are historical references.
+The native solver retains the compensated Euclidean norm for substep boundaries.
+Live tests exercise the two-bounce limit, individual victims and terrain masks.
 
-Current Python has no per-rank penetration/enfilade damage, hit re-entry damage,
-calibre/ammunition system or timed rifle aiming. The port deliberately does not
-invent them: one projectile hits each regiment at most once for its whole lifetime;
-orientation changes whether a path intersects, not an unconditional damage bonus.
-The flat-field one-piece update and nonempty-terrain adaptive substeps are preserved.
-A shallow surface hit loses the remainder of that substep, as in Python. This is
-an arcade deterministic ballistic model, not continuous rigid-body physics.
-
-Artillery ballistics and specialist abilities do not require full tactical AI.
-Skirmisher autonomous retreat, battery autonomous position selection, commanders,
-upgrades and campaigns remain deferred. No new assets, independent soldiers,
-regiment types, terrain types, after-battle screen or camera algorithms were added.
-
-
-One numerical migration fix is deliberately local to ballistics: a compensated,
-scaled Euclidean norm reproduces Python `math.hypot` at integer substep boundaries.
-A 1-ulp speed difference around 100 m/s otherwise changes ceil(speed×dt/2) from
-5 to 6, and clipped ricochet position by centimetres. A 1,000-direction golden
-fixture plus eight 700-tick stress comparisons guard this rule. General regiment
-vector arithmetic and previous movement/cavalry fixtures remain unchanged.
-
-
-## Validation results
+## Historical Milestone 4 validation results
 
 261 xUnit and 668 pytest tests pass. Native checks pass: 40 artillery/specialist,
 36 morale/cavalry,39 combat,39 movement,58 camera,74 3D viewer,60 replay. The

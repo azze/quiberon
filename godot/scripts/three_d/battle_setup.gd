@@ -25,7 +25,11 @@ var commander_seed: LineEdit
 var weather_choice: OptionButton
 var terrain_choice: OptionButton
 var symmetric: CheckBox
+var independent_companies: CheckBox
 var battalion_companies: CheckBox
+var player_side: OptionButton
+var melee_mode: OptionButton
+var selected_player_army := 0
 var strategies: Array=[]
 var preset_choice: OptionButton
 var message: Label
@@ -84,7 +88,26 @@ func _ready() -> void:
     symmetric.toggled.connect(func(value):if not syncing:sync_red(value))
     battalion_companies=CheckBox.new()
     battalion_companies.text="Company and squadron movement"
-    box.add_child(battalion_companies)
+    var movement_row:=HBoxContainer.new()
+    box.add_child(movement_row)
+    movement_row.add_child(battalion_companies)
+    independent_companies=CheckBox.new()
+    independent_companies.text="Independent companies / squadrons"
+    independent_companies.tooltip_text="Line infantry, grenadiers and cavalry on both sides can split around obstacles. Infantry companies can fire independently in Line or Square."
+    movement_row.add_child(independent_companies)
+    var side_row := HBoxContainer.new()
+    box.add_child(side_row)
+    label(side_row, "Play as")
+    player_side = OptionButton.new()
+    side_row.add_child(player_side)
+    player_side.add_item("Blue army")
+    player_side.add_item("Red army")
+    player_side.item_selected.connect(switch_player_side)
+    label(side_row,"    Melee")
+    melee_mode=Picker.create_melee_choice()
+    side_row.add_child(melee_mode)
+    battalion_companies.toggled.connect(update_melee_options)
+    independent_companies.toggled.connect(update_melee_options)
     var armies:=HBoxContainer.new();box.add_child(armies)
     for army in [0,1]:
         var column:=VBoxContainer.new();column.size_flags_horizontal=Control.SIZE_EXPAND_FILL;armies.add_child(column)
@@ -143,6 +166,9 @@ func open_setup(native: Object,json: String="") -> void:
     show()
 func count_value(army: Dictionary,key: String) -> int:
     return int(army.get(key,0)) if key in ["infantry","cavalry","artillery"] else int(army.get("specialists",{}).get(key,0))
+func update_melee_options(_enabled: bool = true) -> void:
+    independent_companies.disabled=not battalion_companies.button_pressed
+
 func populate(json: String) -> void:
     var parsed=JSON.parse_string(json)
     if not parsed is Dictionary:message.text="Invalid configuration JSON.";return
@@ -160,7 +186,12 @@ func populate(json: String) -> void:
     var weather: String=weather_data.get("type","clear")
     weather_choice.select(maxi(0,["clear","rain","fog"].find(weather)))
     battalion_companies.button_pressed=data.get("battalion_companies",true)
+    independent_companies.button_pressed=data.get("independent_companies",true)
+    melee_mode.select(maxi(0,Picker.MELEE_MODES.find(data.get("melee_mode","exchanges"))))
+    update_melee_options()
     symmetric.button_pressed=data.get("symmetric",true)
+    selected_player_army = int(data.get("player_army", 0))
+    player_side.select(selected_player_army)
     for army in [0,1]:
         var composition: Dictionary=data.get("blue" if army==0 else "red",{})
         for key in counts[army]:
@@ -170,6 +201,13 @@ func populate(json: String) -> void:
         var doctrine: Array=data.get("ai_strategies",["balanced","balanced"])
         strategies[army].select(STRATEGIES.find(doctrine[army]) if army in ai else 0)
     syncing=false;sync_red(symmetric.button_pressed);message.text="Add units or adjust your roster, then deploy. Saved placements are retained while the roster and terrain are unchanged."
+func switch_player_side(army: int) -> void:
+    if army == selected_player_army: return
+    selected_player_army = army
+    var blue_strategy: int = strategies[0].selected
+    strategies[0].select(strategies[1].selected)
+    strategies[1].select(blue_strategy)
+
 func sync_red(value: bool) -> void:
     for key in counts[1]:
         if key=="_column":continue
@@ -243,10 +281,13 @@ func recipe() -> String:
         next["blue" if army==0 else "red"]=composition
     var terrain_changed := terrain_needs_rebuild()
     next.battalion_companies=battalion_companies.button_pressed
+    next.independent_companies=next.battalion_companies and independent_companies.button_pressed
     changed=changed or next.battalion_companies!=data.get("battalion_companies",true)
     next.name=battle_name.text;next.width=width_input.value;next.height=height_input.value;next.seed=seed_input.text;next.commander_seed=commander_seed.text;next.terrain_seed=terrain_seed.text
     next.terrain_preset=terrain_choice.get_item_text(terrain_choice.selected);next.symmetric=symmetric.button_pressed
     next.max_per_type=int(per_type_input.value);next.max_total=int(total_input.value)
+    next.melee_mode=Picker.MELEE_MODES[melee_mode.selected]
+    next.player_army=player_side.selected
     next.ai_armies=[];next.ai_strategies=[]
     for army in [0,1]:
         var strategy: String=STRATEGIES[strategies[army].selected]

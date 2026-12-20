@@ -35,7 +35,7 @@ public sealed partial class TacticalAi
     private bool MountedDecision(Regiment u,Regiment[] detected,string strategy,ArmyPlan plan)
     {
         if(u.Archetype.Category!=UnitCategory.Cavalry || !plan.HasLine)return false;
-        if(u.Navigation.Route.Count>0)return true; // Finish the real crossing; do not replace its approach mid-transit.
+        if(u.Navigation.InTransit)return true; // Finish the real crossing; do not replace its approach mid-transit.
         var candidates=new SortedDictionary<int,Regiment>();foreach(var e in detected)candidates[e.Id]=e;
         foreach(var e in battle.Combat.Nearby(u.Position,320))
             if(e.Army!=u.Army && e.Active && (e.Position-u.Position).Length<=320 && !(e.Id==u.AiAvoidTarget && battle.Time<u.AiAvoidUntil) && battle.Perceives(u,e))candidates.TryAdd(e.Id,e);
@@ -78,7 +78,7 @@ public sealed partial class TacticalAi
         if(assignment is {Kind:"defend" or "support"} && (enemy.Position-assignment.Position).Length>assignment.Radius+100)return false;
         bool exposed=Vulnerable(enemy) || enemy.Archetype.Category==UnitCategory.Artillery ||
             enemy.Archetype.Category==UnitCategory.Cavalry && enemy.Strength*enemy.Archetype.Melee<u.Strength*u.Archetype.Melee*1.15 ||
-            enemy.Archetype.Category==UnitCategory.Infantry && CavalrySystem.Readiness(u,enemy)<.25 && Math.Abs(Vec2.AngleDelta(enemy.Facing,Vec2.AngleTo(enemy.Position,u.Position)))>Math.PI/3;
+            enemy.Archetype.Category==UnitCategory.Infantry && CavalrySystem.Readiness(u,enemy)<.25 && enemy.DefenceAngle(u.Position)>Math.PI/3;
         if(!exposed)return false;
         if (GeneralRoles(u.Army) && assignment?.Kind!="assault" && enemy.State!=MoraleState.Routing &&
             !battle.Combat.Nearby(enemy.Position,180).Any(f => f.Id!=u.Id && f.Army==u.Army && f.Effective &&

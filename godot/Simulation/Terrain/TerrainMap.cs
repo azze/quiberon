@@ -102,7 +102,7 @@ public sealed class TerrainMap
         _ => new(.75, .18, 8, 1, 1.4)
     };
     public Visibility Visibility(Vec2 from,Vec2 to,double opacity=1)=>Environment.Sight(from,to,GeometricVisibility(from,to,opacity));
-    private Visibility GeometricVisibility(Vec2 from,Vec2 to,double opacity)
+    internal Visibility GeometricVisibility(Vec2 from,Vec2 to,double opacity)
     {
         if (Environment.Farm.NearSegment(from, to) &&
             BuildingHit(from, Elevation(from) + 1.7, to, Elevation(to) + 1.7) is not null)
@@ -129,17 +129,57 @@ public sealed class TerrainMap
 
     internal (string Id, double Fraction)? BuildingHit(Vec2 from, double fromHeight, Vec2 to, double toHeight) =>
         Environment.Farm.Hit(this, from, fromHeight, to, toHeight);
+    internal double CompanyForest(InfantryCompany c)
+    {
+        if (Forests.Count==0) return 0;
+        double sum=ForestDensity(c.Rect.Position);
+        for(int i=0;i<4;i++) sum+=ForestDensity(c.Rect.Corner(i));
+        return sum/5;
+    }
+
     public TerrainEffect MovementEffect(Regiment unit, Vec2 motion, bool applyCrossing = true)
     {
         if (Empty) return new(1);
-        if(!HasHeightLayer && Hills.Count==0 && Forests.Count==0 && Environment.Rivers.Count==0)return Environment.Movement(unit,motion,new(1),applyCrossing);
-        var key = (unit.Position, unit.Facing, unit.Width, unit.Depth);
+        if (unit.CompanyLine)
+        {
+            double speed=0, loss=0, forest=0, slope=0, grade=0;
+            int total=0;
+            foreach (var c in unit.Companies!)
+            {
+                if (c.Strength==0) continue;
+                var e = c.Ground = SampleGround(unit,motion,false,c.Rect,c.Position);
+                total += c.Strength;
+                speed += c.Strength*e.Speed;
+                loss += c.Strength*e.LossPerMetre;
+                forest += c.Strength*e.Forest;
+                slope += c.Strength*e.Slope;
+                grade += c.Strength*e.Grade;
+            }
+            if (total==0) return SampleGround(unit,motion,applyCrossing,unit.Rect,null);
+            unit.RoadId = Environment.Road(unit,motion).Id;
+            return new(speed/total,loss/total,forest/total,slope/total,grade/total);
+        }
+        return SampleGround(unit,motion,applyCrossing,unit.Rect,null);
+    }
+
+    internal static double WoodlandFactor(Regiment unit, double density)
+    {
+        if (density == 0) return 1;
+        double column = unit.Formation == Formation.Column ? .55 : unit.Formation == Formation.Skirmish ? .45 : 1;
+        double path = CommanderSystem.Has(unit,"pathfinder") ? 1-CommanderSystem.T("pathfinder_forest") : 1;
+        return 1 - Profile(unit.Archetype.Category).ForestSlow * density * column * unit.Archetype.ForestSlow * path;
+    }
+
+    private TerrainEffect SampleGround(Regiment unit,Vec2 motion,bool applyCrossing,OrientedRect rect,Vec2? location)
+    {
+        if(!HasHeightLayer && Hills.Count==0 && Forests.Count==0 && Environment.Rivers.Count==0)return Environment.Movement(unit,motion,new(1),applyCrossing,location);
+        var key = (rect.Position, rect.Facing, rect.Width, rect.Depth);
         if (!footprintCache.TryGetValue(key, out var sample))
         {
             var gradients = new Vec2[5]; double forest = 0, slope = 0;
             for (int i = 0; i < 5; i++)
             {
-                var point = i == 0 ? unit.Position : unit.Rect.Corner(i - 1);
+                var point = i == 0 ? rect.Position : rect.Corner(i - 1);
                 forest += ForestDensity(point); gradients[i] = Gradient(point); slope += gradients[i].Length;
             }
             sample = new(forest / 5, gradients, slope / 5);
@@ -151,12 +191,11 @@ public sealed class TerrainMap
         grade /= 5;
         var profile = Profile(unit.Archetype.Category); var archetype = unit.Archetype;
         double column = unit.Formation == Formation.Column ? .55 : unit.Formation == Formation.Skirmish ? .45 : 1;
-        double path=CommanderSystem.Has(unit,"pathfinder")?1-CommanderSystem.T("pathfinder_forest"):1;
         double uphill=profile.Uphill*(CommanderSystem.Has(unit,"pathfinder")?1-CommanderSystem.T("pathfinder_uphill"):1);
-        double forestSpeed = 1 - profile.ForestSlow * sample.Forest * column * archetype.ForestSlow*path;
+        double forestSpeed = WoodlandFactor(unit, sample.Forest);
         double slopeSpeed = grade >= 0 ? 1 / (1 + uphill * grade) : Math.Min(1.12, 1 - grade * .5) / (1 + uphill * Math.Max(0, -grade - .15));
         double loss = sample.Forest * profile.ForestLoss * column * archetype.ForestLoss + Math.Max(0, sample.Slope - .05) * profile.SlopeLoss * archetype.SlopeLoss;
         if(CommanderSystem.Has(unit,"pathfinder"))loss*=1-CommanderSystem.T("pathfinder_disruption");
-        return Environment.Movement(unit,motion,new(Math.Clamp(forestSpeed * slopeSpeed, .2, 1.12), loss, sample.Forest, sample.Slope, grade),applyCrossing);
+        return Environment.Movement(unit,motion,new(Math.Clamp(forestSpeed * slopeSpeed, .2, 1.12), loss, sample.Forest, sample.Slope, grade),applyCrossing,location);
     }
 }

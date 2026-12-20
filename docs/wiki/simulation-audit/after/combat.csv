@@ -1,0 +1,7 @@
+case,seed,mode,seconds,result,first_engagement,blue_lost,red_lost,ranged,melee,charge_impacts,charge_successes,impact_losses,pursuit_kills,resistance_kills,routs,rallies,melee_strikes,volley_count,artillery_shots,pursuit_strikes,settle_ticks,marchless_ticks,elapsed_ms,plans_ms,steer_ms,contact_ms,ai_ms,intent_bytes,move_bytes,combat_bytes,morale_bytes
+company_river_crossing,17,Exchanges,180.0,window,98.9,59,11,70,0,0,0,0,0,0,0,0,0,38,0,0,0,0,1345.70,20.39,285.33,468.65,0.00,199764872,38941352,3976056,70434576
+balanced_engagement,17,Exchanges,180.0,window,17.9,107,148,250,5,1,0,4,0,0,0,0,231,107,96,0,0,0,1518.25,80.04,287.08,648.43,50.27,36446792,35582768,47983304,25520744
+squadron_rear_charges,17,Exchanges,92.1,army_0,18.1,42,190,0,232,4,4,70,81,2,3,0,8551,0,0,1985,0,0,1019.09,111.06,153.11,211.20,0.00,3511840,4821512,2074248,1355536
+frontier,7846675872477370585,Exchanges,416.9,army_0,59.6,106,174,266,14,1,0,0,0,0,3,1,1632,321,114,0,0,0,5237.55,2440.50,554.33,1110.54,55.75,160586936,248025128,28816352,62414208
+vistula,6532606978033445856,Exchanges,213.5,army_1,2.7,18,76,93,1,0,0,0,1,0,1,0,13,14,106,34,0,0,3376.28,103.98,691.51,1034.61,73.64,1361826544,289947616,226951088,111105576
+warsaw,5452502437237768633,Exchanges,595.8,army_1,72.3,255,606,835,26,2,1,0,25,0,7,3,176,92,360,347,0,0,9583.67,497.00,1829.59,3470.98,43.45,340711552,358645720,356633176,281631832

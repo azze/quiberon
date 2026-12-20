@@ -1,5 +1,8 @@
 namespace Quiberon.Simulation;
 
+// Serialized name retained for compatibility. Exchange trials include mounted fighters.
+public enum InfantryMeleeMode { Exchanges, Grouped }
+
 /// <summary>Ported movement, combat, morale, cavalry and bayonet-charge tuning.</summary>
 public sealed record Rules
 {
@@ -18,8 +21,6 @@ public sealed record Rules
     public double ArtilleryVerticalScatter { get; init; } = 3;
     public double ProjectileStep { get; init; } = 2;
     public double ProjectileForestDrag { get; init; } = .035;
-    internal bool UsePythonArtilleryReference { get; init; }
-    internal bool UsePythonVolleyReference { get; init; }
     // False only for preserved M1/M2 movement/frozen-morale reference fixtures.
     public bool MoraleEnabled { get; init; }
     public bool CavalryEnabled { get; init; }
@@ -86,7 +87,7 @@ public sealed record Rules
     public double FiringHalfArc { get; init; } = .65;
     public double MusketAccuracy { get; init; } = .14;
     public double InfantryVolleyDamage { get; init; } = 1.10;
-    public double MeleeInterval { get; init; } = 2;
+    public InfantryMeleeMode InfantryMelee { get; init; }
     // New engagements still need .75 m contact. Existing fights release at 4 m.
     public double MeleeDisengageDistance { get; init; } = 4;
     public double FriendlyLooseDensity { get; init; } = .35;
@@ -106,13 +107,6 @@ public sealed record Rules
     public double SettlingTimeout { get; init; } = 60;
     public double SettlingRadius { get; init; } = 110;
     public double SettlingGap { get; init; } = 4;
-    internal bool AutomaticAboutTurns { get; init; } = true;
-    public bool AvoidanceEnabled { get; init; } = true;
-    public double AvoidanceLookahead { get; init; } = 150;
-    public double AvoidanceMargin { get; init; } = 6;
-    public double AvoidanceMaxExtra { get; init; } = 100;
-    public double AvoidanceMaxRatio { get; init; } = 1.5;
-    public double AvoidanceMaxSeconds { get; init; } = 120;
     public double CohesionRestRecovery { get; init; } = .65;
     public double CohesionMoveRecovery { get; init; } = .1;
 }

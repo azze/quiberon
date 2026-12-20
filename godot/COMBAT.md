@@ -1,32 +1,149 @@
-# Milestone 2 combat port
+# Native combat
 
-**Current melee retention:** new engagements still require the original .75 m
-footprint contact. Established melee persists within a 4 m oriented-footprint
-margin (`Rules.MeleeDisengageDistance`), preventing flicker as units move or flee.
-Pulses keep their existing timers; entering the retention area does not create a
-new engagement, impact or free hit. Escaping beyond it, destruction, withdrawal,
-or a transition into moving cavalry pursuit clears the engagement. Routing and
-explicit movement/disengagement continue normally. Legacy Python numerical traces
-explicitly select .75 m release distance to preserve their original contract.
+**Individual exchanges** are the default in campaign, custom battles, the
+matchup lab and named live scenarios. [The resolver](Simulation/Movement/FlexibleMarch.Exchanges.cs)
+uses the same moving models even when independent companies are disabled.
+Grouped exchanges change the timing and correlation of rolls on these pairs.
+Older recipes requesting `pulse` load with individual exchanges.
 
+Nearby formations are candidates. A front normally requires reachable soldiers
+within 6 m, with an 8 m retention radius. Riders stop at a formed opponent's
+boundary. Against batteries they can pass between guns, so an active charge
+continues until a rider has a clear path to a gunner within 2.4 m. The gun
+rectangle and the wider engagement radius cannot trigger or consume that impact.
+A reserved opponent outside strike reach takes no damage.
 
-**Live infantry melee.** When both infantry units have individual soldiers, the
-footprints open an engagement and the existing two-second pulse sets its damage
-budget. A loss requires a living opponent within 1.65 m across traversable
-ground. The closest exposed soldiers take losses first, with seeded variation
-equivalent to 0.2 m among near ties. Losses are capped at the exposed headcount.
-A pulse with no casualties in reach applies no sustained melee shock. Opposing
-fighters still within reach can retain the engagement as casualties shift the
-centres of their formations apart.
+Each soldier attacks one target at a time across all active fronts. Up to
+three attackers can engage a defender, each with a clear path. Centre
+distances and minimum spacing depend on the models involved.
 
-Soldiers within 12 m of opponents step toward local contact at up to 1.2 m/s.
+| Pair | Strike reach | Minimum separation between attackers sharing a victim |
+| --- | ---: | ---: |
+| Foot and foot | 1.65 m | 0.59 m |
+| Rider and foot | 2.40 m | 0.97 m |
+| Rider and rider | 3.00 m | 1.35 m |
+
+Vacancies are checked every
+four ticks. Prefer the least contested target, then the movement opponent,
+distance and stable soldier identity. A wall, separation, death or rout
+ends a normal pairing. Move, Withdraw and Disengage interrupt the moving
+side's outgoing strikes. An opponent still in reach can finish a pending
+strike or start a new one. On a crossing, Move permits both sides to fight.
+The initial charge tick cannot share sustained damage.
+Further riders can arrive while earlier files are already fighting.
+
+Each attacker rolls independently after 10–30 simulation ticks, then draws
+a new delay. A defender may return one attack on their own timer. Opponents
+can fall together. A soldier struck several times in one tick dies once.
+All fronts roll before any removals, with credit for the first lethal hit
+in deterministic front order. Survivors retain their identities and positions.
+
+Base chance uses existing melee power per soldier × 1.53 × melee damage,
+including company cohesion, terrain, morale and commander effects. Fatigue
+reduces chance by up to 30%. Cap at 40%, then multiply by 1.0, 0.7 or 0.4
+in reservation order. Survivors move up when a slot opens. The same weights
+scale each attack's pressure of 1/120 of melee shock. Neither an aligned
+neighbour nor an idle helper provides a passive bonus.
+
+At first contact, remember each soldier's company facing (unit facing for
+unsplit infantry). Relative to that facing the flank multiplier decays
+from 1.6 to 1.0 and the rear multiplier from 2.2 to 1.0 over three seconds.
+Check the incoming direction against the soldier's current facing as well.
+Use the larger modifier for both damage and shock. A real attack from behind
+can still benefit after the soldier turns to engage someone else. The same
+rules apply to both sides. An intact square retains its protection. Changing
+opponents keeps the clock running until the soldier spends more than 1.5 s
+out of contact.
+
+**Grouped exchanges** uses these same attackers and weights every two seconds
+with a shared random offset per company pairing in each direction. Only
+**Individual exchanges** gives each fighter an independent clock.
+See the [comparison and limitations](../docs/wiki/melee-roadmap.md#phase-3-measurements).
+
+**Mounted trial.** Cavalry still approaches under the gait, fatigue and
+charge controller. The first engagement requires formation contact and a
+clear model pair within 6 m. Retain the local front to 8 m. Only a regiment
+committed to an Attack, Charge or Advance in Melee can send squadrons
+forward. Riders turn up to 0.11 radians per tick and walk up to 0.28 m
+per tick toward openings. Riders with no individual target more than 6 m
+from both an opponent and their assigned section may trot up to 0.55 m per tick. When attacking the
+end of a line, centre squadrons choose sections first, leaving the wings
+room to come around them. Local steps check the start-of-tick positions,
+with 1.35 m between riders on the same side and 1.65 m or 2.2 m against
+enemy infantry or riders. These steering distances are soft when both sides
+move. A mounted Hold can counter an attack locally and return to its posts.
+Recoil, reformation and pursuit interrupt ordinary mounted exchanges.
+The existing initial impact is
+separate and cannot be refreshed by another squadron arriving. Detailed
+3D models use the simulated positions and headings for both sides.
+
+**[Mounted impact](Simulation/Movement/FlexibleMarch.Impact.cs) in both exchange modes.**
+The regiment still spends one charge and delivers morale shock once.
+Against troops with individual models, a moving rider gets one seeded
+roll against the first body in its path. Require a clear segment, strike
+reach and a lateral offset within 0.93 m against foot or 1.35 m against
+riders. A direct hit takes precedence over a graze on the same rank.
+Remove the actual victim identity. A miss or a simultaneous hit on an
+already fallen opponent spends the opportunity. No spare damage transfers
+to another soldier. Chance is twice the old expected impact power divided
+by charging strength, capped at 95%. This accounts for a two-rank line
+usually presenting half the regiment.
+
+Files already on course can finish along the incoming heading at the
+arrival speed, up to 36 m and 3.5 s, bounded by the initial enemy depth
+in each file. Collision checks still apply. An obstacle, recoil, pursuit,
+loss of contact or cancelling the attack ends the run. No extra charge
+movement on a crossing. Later hits count towards the original charge's
+losses and success threshold. Gunners are eligible through their own positions.
+
+**Moving pursuit.** Riders and fleeing infantry or cavalry with live soldier
+positions use the same strike reservations, reach, obstacle checks, casualty
+identities and simultaneous resolution as local melee. A rider must still
+be in reach when the strike falls due. Resistance also requires a real
+opponent. Individual mode uses the usual 10–30 tick timers. Grouped exchanges resolve the current pairs together every two seconds.
+[Pursuit](MORALE_CAVALRY.md) retains its own odds and casualty ceiling.
+The attack and resistance counters are separate from sustained melee.
+
+**Special formations in the trial.** A holding square stays on its posts
+and defends the sides actually reached. A committed Column feeds the
+front along its axis, bounded by the nearest enemy rank across its width.
+Surviving files step into openings. Only actual models in reach can trade
+blows. A narrow point of contact allows infantry to walk even when the
+whole battalion centre barely advances. Active crossing routes take priority
+over local steering. Gun anchors move equipment. Melee casualties come from the crew. [Practice controls and measurements](../docs/wiki/melee-roadmap.md#phase-4-measurements).
+
+**Infantry and cavalry assaults.** At first contact, attacking
+companies and squadrons continue towards separate occupied stretches.
+Within each assaulting unit, nearby files claim reachable enemies within
+6 m first. Remaining files search up to 18 m, periodically checking for
+closer openings. This never increases strike reach. Up to three fighters can approach one opponent.
+Assignments govern movement. Defenders can wrap within their local post limit.
+Defeating the designated target ends the charge and the
+survivors walk back into formation. See the [company rules](../docs/wiki/company-trial.md#3-local-melee--trial-playable)
+for scope and exceptions.
+
+**Defenders in the exchange trial.** Stationary infantry and cavalry on Hold
+or Defend can [wrap around an attack](Simulation/Movement/FlexibleMarch.Defence.cs)
+in a company, squadron or unsplit detachment already in contact. The opposing unit must have a Charge
+or Attack order. Crossings retain ordinary movement. A soldier faces the
+opponent they are fighting. Free soldiers check for a target in reach,
+then look within 5 m for an approach to a less crowded opponent. If that
+fails, they search out to 18 m from their current position. They try
+the near side, diagonals and both shoulders, and can step sideways around
+a blocked file. A full front can wait for an opening. Soldiers move at most
+0.12 m per defensive step, within 15 m of their own post (5.5 m when
+containing the head of a column), keeping a clear
+return route. Friendly pushes can add displacement. The reach table and three-attacker
+limit apply. Returning soldiers keep some
+homeward progress when squeezed by their own rear rank.
+
+**Ordinary local defence and fallback.** Free soldiers can look up to 18 m
+for an opening and step toward local contact at up to 1.2 m/s.
 A 0.59 m spacing check lets the next soldier in a file occupy a fallen
-comrade's place. Local steps stay within 12 m of the point where the soldier
+comrade's place. Local steps stay within 18 m of the point where the soldier
 joined the fight and within 2 m sideways of the initial approach. Standing
 survivors walk back to their slots and turn to their formation heading after
-contact. Routing, movement and disengage orders take priority. Infantry charge
-impact, mounted combat, gun crews and legacy regiment-only scenarios retain
-their existing damage rules. Each pair still rolls regimental power separately.
+contact. Routing, movement and disengage orders take priority. Bayonet impacts allocate losses among exposed opponents within reach.
 
 **Current status:** [Milestone 3](MORALE_CAVALRY.md) adds morale/routing/rallying and cavalry charge/pursuit to normal Live mode. This page retains the musket/ordinary-melee audit and the **frozen-morale M2 reference contract**; its temporary annihilation rule is now only used by legacy fixtures. Current launch controls and scope are in [README.md](README.md).
 
@@ -41,7 +158,7 @@ The implementation preserves these ordinary-infantry rules:
 - Base hit probability is `.14*(1-.65*distance/range)*(.3+cohesion/140)`, multiplied by cover and firing conditions, then clamped to [0,.95]. Moving fire is ×.45. The Python reference uses ×.65 for dispersed targets. Casualties use independent Bernoulli draws and the current ×1.10 volley multiplier with seeded fractional rounding.
 - Forest protection is directional, using actual footprint cover and sight-line vegetation. Outgoing woodland fire is impaired by `.45*cover*min(1,vegetation/40)`, incoming protection by `.60*target_cover*min(1,vegetation/4)`. Ordinary infantry has no specialist woodland bonuses.
 - Friendly fire uses three frontage rays at −.35/0/+.35 widths, with elevation clearance .5 m. Coincident formations share frontage instead of becoming mutually opaque; loose screens have .35 density. Overlapping target groups remain hittable. This reuses the existing OBB/spatial geometry.
-- Contact uses oriented rectangles with .75 m tolerance. Melee pulses every 2 s, in stable pair/attacker order. Flank factors are 1 below π/3, 1.6 below 2.3 radians, otherwise 2.2. Power is `strength*.013*(.3+cohesion/100)*flank*terrain`, with the existing forest/formation and uphill penalties. A uniform [.65,1.35] draw resolves losses, with the ordinary steady infantry minimum of one.
+- The original prototype used formation-wide melee rolls. Current local reach, engagement timing and casualty rules are described above.
 - Damage reduces cohesion by `losses/max_strength*130 + shock*.35`. Volley shock is `.9*lane_factor`; melee shock follows flank/terrain. Morale changes, morale-state penalties, charges, commanders and specialist abilities remain excluded; no provisional routing is introduced.
 
 Simple standing orders use the existing rate-limited threat facing and attack/advance stopping rules. Explicit targets remain binding while valid. Melee does not prevent an explicit movement order from disengaging. Temporary completion counts surviving combat-enabled infantry armies; movement-only cavalry/artillery do not keep a finished engagement running.
@@ -56,7 +173,7 @@ Before editing, 578 pytest and 38 xUnit tests passed and the movement benchmark 
 - `Terrain/Visibility.cs`: exact `(from,to)` cache, shared by intent, acquisition and firing. The 32,768-entry cap clears without changing results. No quantized positions, delayed firing visibility, render raycasts or geometry generation enters authority.
 - `Combat/CombatSystem.cs`: reusable arc, obstruction, volley and melee calculations; standing orders; damage/cohesion; bounded pair cooldowns and cleanup. Spatial broad phases and cached formation geometry are reused. The friendly-overlap group is rebuilt only when queried after a phase/pose change.
 - `Combat/CombatEvent.cs`: stable sequence/tick/time events and temporary result. Events retain at most 4,096 entries; Godot receives the recent window only on tick changes. Damage and effects never consume separate RNG streams.
-- `Core/BattleSimulation.cs`: commands/intents → congestion/settling/avoidance → movement/reload → congestion loss → melee → firing → cleanup/recovery → enemy SAT correction → completion. A pulse damages the later ID before calculating its retaliation, matching Python's sequential rules. Current movement tests still run with `CombatEnabled=false`.
+- `Core/BattleSimulation.cs` resolves movement and spacing before local strikes, firing, cleanup and morale. Opposing strikes use the same pre-casualty snapshot.
 - The frozen Milestone 2 fixtures use the standard infantry weapon profile. The native roster now has full [regiment profiles](../simulation_data/regiment_archetypes.json) and a [field-by-field reference](../simulation_data/regiment_archetypes.md). The combat scenarios are shared inputs for Live Mode, the console runner, and reference tests.
 
 Godot's bridge exports the **same** analytic hill/forest definitions to `BattleFrame.TerrainData`; the existing cached terrain mesh is a presentation approximation of those definitions. Gameplay does not sample a different decorative mesh. High ground changes LOS, slope movement and uphill melee resistance; no new universal high-ground accuracy bonus is added.
@@ -87,7 +204,32 @@ volley and the Haudenosaunee War Party uses 40%, rounded down. At full
 60-soldier strength they fire 30 and 24 shots respectively in a clear lane.
 Girardoni air rifles use individual shot timers.
 
-Hold fires at the nearest valid enemy and gradually faces threats in its front hemisphere. Attack binds its selected enemy, approaches to musket range and turns; Advance approaches to 85% range. These are standing-order rules, not tactical army AI. Orders do not grant instant rotation. Move retains its destination, permits firing under the existing ×.45 accuracy penalty, and can disengage from melee. Reload continues in simulated time during movement/melee/reforming, while firing is disabled during a formation transition or melee contact.
+### Firing positions near obstacles
+
+In live battles, formed infantry can shoot immediately inside their existing
+0.65 radian half arc if loaded and otherwise eligible. Marching infantry
+still dress their ranks when stopping to engage. Hold keeps the unit in place.
+Attack tracks its designated enemy. Advance normally engages at 85% range,
+with autonomous preferences set by commander policy. An approach on obstructed
+terrain looks for room to form short of the enemy. If turning in place fails,
+Attack, Advance and infantry FireAt can shift up to 32 m for a legal formation
+with sight, range and a clear firing lane. The original order remains active.
+When a house hides the enemy, the approach can use the last known point.
+The unit needs renewed sight to fire.
+
+Near buildings, live infantry check five sight lines at the centre and at
+20% and 40% of each frontage on either side. Each lane uses the terrain
+visibility query. A building masking some lanes reduces ordinary volley
+size by the blocked share. For example, four lanes give a fresh line 96
+shots before friendly obstruction. Repeating rifles apply the lane factor
+to hit probability instead. The inspector reports partial building cover,
+fully blocked sight and the last volley lane separately from march status.
+This samples formations, so individual soldiers can still differ from the
+estimate. Fog range, ridge and forest centre-ray rejections still apply.
+
+Move permits firing under the existing ×.45 accuracy penalty and can disengage
+from melee. Reload continues during movement, melee and reformation. Formation
+transitions and melee contact prevent firing.
 
 In Godot, choose **Live (C#)** then the scenario selector. Right-click an enemy to attack, ground to move, **H** to hold/fire, **V** to advance. **L/J/K** change supported formations, **.** steps paused authority. Space/speeds/reset and all camera controls are preserved. See [README.md](README.md) for launch commands. The selected-unit inspector shows target, weapon range, reload, visibility, last volley frontage/accuracy, terrain and cohesion. Morale is labelled inactive; live flag bars show strength instead. Damage reduces stable decorative-figure slots without replacing regiment nodes. Authoritative volley/contact/destruction events drive smoke, rings and MELEE labels. Replay seeking and live reset rebuild effects from the appropriate event window.
 
@@ -105,7 +247,7 @@ Twenty-six probes compare elevation, forests, slopes, LOS/transmission, firing a
 - Only weapon-enabled ordinary infantry deals damage. Cavalry, artillery and the movement skirmisher have no provisional attack model. Infantry can damage them, but these unsupported units do not prolong temporary infantry-annihilation victory. This is a test rule, separate from campaign/proper morale-driven victory.
 - Infantry Charge is not ported. Attack seeks a firefight; moving to ground beyond an enemy can initiate normal melee. Artillery projectiles remain replay-only. No enemy army planner or flanking AI is present.
 - Explicit hidden targets remain bound; a regiment approaches its last-seen/ordered position. This is a small adaptation around Python perception/shared-army knowledge dependencies, not a full fog-of-war model. Invalid/dead targets are removed.
-- Destruction immediately removes contact/collision participation and clears references. Python may retain an inactive formation until a later phase. Melee cooldowns survive a brief contact gap until their deadline, preventing boundary flicker from granting extra pulses.
+- Destruction clears combat references. Fresh contact must wait for a scheduled strike.
 - Exact RNG parity is claimed only for the **controlled oracle**, not a normal Python battle using MT19937. Neutral frozen-morale engagements are not complete Python battle replays. Different CPUs/math libraries still require tolerance-aware validation.
 - Without morale, last survivors can fight for a long time. The seed-17 duel reaches annihilation at 919.7 simulated seconds. There is no campaign or after-action screen in native live mode; completion displays the winning army and Reset remains available.
 
@@ -151,3 +293,30 @@ second. Effective friendly regiments within 130 m contribute to local support.
 Filter for **Austria** or **Infantry** in Custom Battle, or load **Austrian
 Girardoni Jägers — Firing Drill** in Live Mode. Select the Jägers to see the
 total rounds loaded and the number of rifles reloading.
+
+## Company fire
+
+Custom Battle and campaign armies use **Independent companies / squadrons**
+by default. Line infantry and grenadiers in Line form around buildings and fire in four
+groups with separate reloads. Against infantry, engaged companies close
+locally while other companies can still fire through safe lanes. Load
+**Company Farmhouse** for placement or **Company Wing Contact** for melee.
+In **Company Square**, each face covers 90° and fires up to 20 shots from
+60 soldiers. Revolutionary Line faces fire up to 19 from 55 and grenadier faces up to 17 from 50. A closed perimeter
+removes flank and rear bonuses. All four faces must be formed, have
+at least one rank's worth of soldiers (20, 19 or 17) and have no adjacent
+empty files. A breach disables bracing until the perimeter closes again.
+Ordinary morale, cohesion and speed checks still apply. Column waits for
+every surviving company's reload before firing a shared volley.
+In Line and Square, cohesion belongs to each company. Its own cohesion affects
+accuracy, its contribution in melee and its readiness to brace. Local hits
+and movement costs disrupt the affected companies. Unengaged companies can
+recover even while another company fights. Morale and routing remain shared.
+The battalion's cohesion is the mean weighted by survivors.
+Cavalry squadrons use local contact and cohesion in Line. Only engaged
+squadrons contribute their share to sustained melee. Riders use the
+existing charge controller and one impact per regiment. The cavalry
+contact test uses occupied fronts and keeps the ordinary disengagement
+margin. It does not use infantry wrapping or independent volleys.
+See the [company rules and test history](../docs/wiki/company-trial.md)
+for geometry, firing, melee, limitations and test commands.

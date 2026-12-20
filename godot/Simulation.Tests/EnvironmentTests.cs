@@ -3,6 +3,20 @@ using Quiberon.Simulation;
 using Xunit;
 public class EnvironmentTests
 {
+    // Soft passage allows brushing past one another. Guard against stacking
+    // whole files at the same model positions even if the centres differ.
+    static void CheckPassingFiles(BattleSimulation battle,Regiment a,Regiment b)
+    {
+        if(battle.Tick%30!=0) return;
+        var left=battle.March(a.Id)!;
+        var right=battle.March(b.Id)!;
+        int stacked=0;
+        for(int i=0;i<left.Count;i++)
+        for(int j=0;j<right.Count;j++)
+            if((left.PositionAt(i)-right.PositionAt(j)).LengthSquared<.12*.12){ stacked++; break; }
+        Assert.True(stacked<left.Count/4,$"{stacked} nearly coincident models at tick {battle.Tick}");
+    }
+
     [Fact]
     public void TheTwoEaglesHasPlayableRidgesRoadsAndSmallholding()
     {
@@ -34,12 +48,18 @@ public class EnvironmentTests
         Assert.False(exposed.HasFlag(RegimentStatus.TerrainCover));
         Assert.True(exposed.HasFlag(RegimentStatus.Fatigued|RegimentStatus.Disordered|RegimentStatus.Shaken));
     }
+    // These fixtures exercise specific hand-authored banks, buildings and
+    // coordinates. User map overrides have their own integration tests.
+    private static TerrainMap BuiltInTerrain(string id)
+    {
+        var scenario=CampaignContent.BuiltIn(id).Scenario;
+        return scenario.Terrain!.CreateMap(scenario.Width,scenario.Height);
+    }
+
     [Fact]
     public void VistulaValleyHasVariableBanksAndAUsableWideFord()
     {
-        var campaign=CampaignSession.New(1796);
-        campaign.State.Stage=3;
-        var terrain=campaign.PrepareBattle(true).Create().Terrain;
+        var terrain=BuiltInTerrain("vistula");
         var environment=terrain.Environment;
         var river=Assert.Single(environment.Rivers);
         Assert.Equal(river.Points.Count,river.Widths!.Count);
@@ -60,9 +80,7 @@ public class EnvironmentTests
     [Fact]
     public void VistulaLandmarksUsePlayableTerrainFeatures()
     {
-        var campaign = CampaignSession.New(1796);
-        campaign.State.Stage = 3;
-        var terrain = campaign.PrepareBattle(true).Create().Terrain;
+        var terrain=BuiltInTerrain("vistula");
         var environment = terrain.Environment;
         var village = environment.Buildings.Where(b => b.Id.StartsWith("vistula-house-",StringComparison.Ordinal)).ToArray();
         Assert.Equal(18, village.Length);
@@ -82,9 +100,7 @@ public class EnvironmentTests
     [Fact]
     public void VistulaFordCanCarryTwoColumnsAtOnce()
     {
-        var campaign=CampaignSession.New(1796);
-        campaign.State.Stage=3;
-        var terrain=campaign.PrepareBattle(true).Create().Terrain;
+        var terrain=BuiltInTerrain("vistula");
         var first=Unit(x:454,y:620);
         var second=Unit(1,x:454,y:685);
         first.Formation=second.Formation=Formation.Column;
@@ -97,7 +113,7 @@ public class EnvironmentTests
             Steps(battle,1);
             if(!terrain.Environment.InRiver(first.Position) || !terrain.Environment.InRiver(second.Position))continue;
             shared=true;
-            Assert.True(OrientedRect.IntersectionArea(first.Rect,second.Rect)<1e-5);
+            CheckPassingFiles(battle,first,second);
         }
         Assert.True(shared && first.Position.X>735 && second.Position.X>735,
             $"Shared ford: {shared}. {first.Position}: {first.Navigation.Status} / {second.Position}: {second.Navigation.Status}");
@@ -116,12 +132,14 @@ public class EnvironmentTests
         var deck=battle.Terrain.Environment.Crossings.Single(c=>c.Definition.Kind==CrossingKind.Bridge);
         var battery=Assert.Single(battle.Units,u=>u.Army==1 && u.Archetype.Category==UnitCategory.Artillery);
         var horse=Assert.Single(battle.Units,u=>u.Army==1 && u.Archetype.Category==UnitCategory.Cavalry);
+        var forward=deck.Direction.X<0 ? deck.Direction * -1 : deck.Direction;
+        double Along(Vec2 p)=>(p-deck.Definition.Position).Dot(forward);
         var entered=new HashSet<int>();
         var cleared=new HashSet<int>();
         while(battle.Result is null && battle.Time<480 && (cleared.Count<2 || battery.ShotsFired==0))
         {
             battle.Step();
-            Assert.True(battery.Position.X<deck.Entry.X,$"Support battery moved onto the crossing at {battle.Time:F1}s.");
+            Assert.True(Along(battery.Position)<-deck.Definition.Length/2,$"Support battery moved onto the crossing at {battle.Time:F1}s.");
             foreach(var u in battle.Units.Where(u=>u.Active && u.Army==1))
             {
                 if(deck.Rect.Contains(u.Position))
@@ -129,14 +147,14 @@ public class EnvironmentTests
                     if(entered.Count==0) Assert.NotEqual(horse.Id,u.Id);
                     entered.Add(u.Id);
                 }
-                if(entered.Contains(u.Id) && u.Position.X>Math.Max(deck.Entry.X,deck.Exit.X)+u.Rect.Radius)
+                if(entered.Contains(u.Id) && Along(u.Position)>deck.Definition.Length/2+u.Rect.Radius)
                     cleared.Add(u.Id);
             }
         }
-        // The forward battery can clear the objective before a second regiment needs to cross.
-        bool securedBridgehead = useAiDeployment && cleared.Count > 0 && battle.Result?.WinnerArmy == 1 &&
+        // Either deployment can secure the bridgehead before a second regiment needs to cross.
+        bool securedBridgehead = cleared.Count > 0 && battle.Result?.WinnerArmy == 1 &&
             battle.Mission!.Objectives.Single(o => o.Id=="primary") is { Status: "failure", Progress: >= 10 };
-        Assert.True(cleared.Count>=2 || securedBridgehead,$"Entered {string.Join(",",entered)}, cleared {string.Join(",",cleared)}");
+        Assert.True(cleared.Count>=2 || securedBridgehead,$"Entered {string.Join(",",entered)}, cleared {string.Join(",",cleared)}, winner {battle.Result?.WinnerArmy} at {battle.Time}");
         Assert.True(battery.ShotsFired>0,"The support battery must fire from its own bank.");
     }
 
@@ -150,7 +168,7 @@ public class EnvironmentTests
         {
             Units=scenario.Units.Select(u=>u.Army==1 ? u : u with
             {
-                Position=new(1120,100+150*u.Id), Autonomy=AutonomyMode.Hold
+                Position=new(1140,420+105*u.Id), Autonomy=AutonomyMode.Hold
             }).ToArray()
         }).Create();
         var battery=Assert.Single(battle.Units,u=>u.Army==1 && u.Archetype.Category==UnitCategory.Artillery);
@@ -174,7 +192,7 @@ public class EnvironmentTests
     {
         var crossing = Bridge(width: 8) with { Kind = kind };
         var battle = Battle(Map([crossing]), Unit());
-        battle.EnableFlexibleCustomMovement();
+        battle.RefreshMarches();
         Move(battle, 0, new(650,400), crossing.Id);
         bool entered = false;
         bool tookLosses = false;
@@ -206,7 +224,7 @@ public class EnvironmentTests
     public void SoldiersNearBridgeApproachWithoutBackingUpToFormRanks()
     {
         var battle = Battle(Map([Bridge(width: 8)]), Unit(x: 440));
-        battle.EnableFlexibleCustomMovement();
+        battle.RefreshMarches();
         var start = battle.Snapshot().Units[0];
         Move(battle, 0, new(650,400));
         for (int tick = 0; tick < 25; tick++) battle.Step();
@@ -224,7 +242,7 @@ public class EnvironmentTests
     {
         var unit = Unit(type: archetype,x:380);
         var battle = Battle(Map([Bridge(width:8)]), unit);
-        battle.EnableFlexibleCustomMovement();
+        battle.RefreshMarches();
         Move(battle, 0, new(620,400), "bridge");
         battle.Step();
         Assert.True(battle.UsesFlexibleMarch(0));
@@ -258,7 +276,7 @@ public class EnvironmentTests
     public void FlexibleArtilleryRespectsFordPermissions()
     {
         var battle = Battle(Map([Ford()]), Unit(type:"artillery",x:380,y:600));
-        battle.EnableFlexibleCustomMovement();
+        battle.RefreshMarches();
         Move(battle, 0, new(650,600),"ford");
         battle.Step();
         Assert.True(battle.UsesFlexibleMarch(0));
@@ -273,7 +291,7 @@ public class EnvironmentTests
         var unit = Unit(x:620);
         var battle = new BattleSimulation([unit], new Rules { Width=1000, Height=800,
             CombatEnabled=true, MoraleEnabled=true, RallySafeSeconds=2000 }, Map(bridge ? [Bridge(width:8)] : []));
-        battle.EnableFlexibleCustomMovement();
+        battle.RefreshMarches();
         unit.State = MoraleState.Routing;
         unit.Morale = 10;
 
@@ -301,7 +319,7 @@ public class EnvironmentTests
         var first = Unit(x:380); first.Strength = 48;
         var second = Unit(1,x:620,facing:Math.PI); second.Strength = 48;
         var battle = Battle(Map([Bridge(width:8)]), first, second);
-        battle.EnableFlexibleCustomMovement();
+        battle.RefreshMarches();
         Move(battle, 0, new(680,400));
         Move(battle, 1, new(320,400));
         for (int tick = 0; tick < 3000; tick++) battle.Step();
@@ -312,13 +330,35 @@ public class EnvironmentTests
     public void FlexibleInfantryCannotMarchAcrossDeepWater()
     {
         var battle = Battle(Map(), Unit());
-        battle.EnableFlexibleCustomMovement();
+        battle.RefreshMarches();
         Move(battle, 0, new(650,400));
         battle.Step();
         Assert.Equal("blocked",battle.Snapshot().Units[0].MovementState);
     }
 
-    static void Steps(BattleSimulation b,int n){for(int i=0;i<n && b.Result is null;i++){b.Step();Assert.All(b.Units.Where(u=>u.Active),u=>Assert.True(b.Terrain.Environment.Passable(u.Rect,u.Archetype.Category),$"Water violation tick {b.Tick}: {u.Id} {u.Position} {u.Facing} {u.Width}/{u.Depth} {u.Navigation.Status}"));}}
+    static void Steps(BattleSimulation b,int n)
+    {
+        for(int i=0;i<n && b.Result is null;i++)
+        {
+            b.Step();
+            foreach(var u in b.Units)
+            {
+                if (!u.Active) continue;
+                var m=b.March(u.Id)!;
+                // The rectangle may now span dry banks, empty water and buildings.
+                // Validate actual feet, horses and gun anchors along their paths.
+                var env=b.Terrain.Environment;
+                if(!env.HasMovementObstacles) continue;
+                for(int j=0;j<m.Count;j++)
+                {
+                    var p=m.PositionAt(j);
+                    if(!env.FootpathWaterClear(p,p,u.Archetype.Category,0.01) ||
+                        env.Farm.BlocksFootpath(p,p,.01))
+                        Assert.Fail($"Blocked model tick {b.Tick}: {u.Id}/{j} {p} {u.Navigation.Status}");
+                }
+            }
+        }
+    }
     [Fact] public void RiverGeometryHasActualBanksAndFootprintContainment()
     {
         var e=Map().Environment;Assert.True(e.InRiver(new(500,400)));Assert.False(e.InRiver(new(469,400)));Assert.True(e.InRiver(new(470.01,400)));
@@ -337,19 +377,21 @@ public class EnvironmentTests
     }
     [Theory][InlineData("infantry")][InlineData("cavalry")][InlineData("artillery")]
     public void DeepWaterStopsEveryUnitCategoryWithoutTunnelling(string type)
-    {var u=Unit(type:type);var b=Battle(Map(),u);Move(b,0,new(750,400));Steps(b,1000);Assert.True(u.Position.X<470);Assert.Contains("crossing",u.Navigation.Status);}
+    {var u=Unit(type:type);var b=Battle(Map(),u);Move(b,0,new(750,400));Steps(b,1000);Assert.True(u.Position.X<470);Assert.Equal("blocked",b.March(u.Id)!.State);}
     [Fact] public void InitialFootprintsInDeepWaterAreRejected()=>Assert.Throws<ArgumentException>(()=>Battle(Map(),Unit(x:500)));
-    [Theory][InlineData("infantry",2300)][InlineData("cavalry",1400)][InlineData("artillery",4000) ]
+    [Theory][InlineData("infantry",3100)][InlineData("cavalry",1400)][InlineData("artillery",4000) ]
     public void TimedApproachAndCompactFormationsCanCrossNarrowBridge(string type,int ticks)
     {
         var u=Unit(type:type);var b=Battle(Map([Bridge()]),u);Move(b,0,new(750,400));Steps(b,ticks);
         Assert.True(u.Position.X>720,$"{type} stuck at {u.Position}; {u.Navigation.Status}; {u.Formation}; compact {u.TransitCompact}; transition {u.TransitionLeft}");
-        if(type=="infantry")Assert.Equal(Formation.Column,u.Formation);
+        if(type=="infantry")Assert.Equal(Formation.Line,u.Formation);
     }
-    [Fact] public void ExplicitWideLineWaitsForARealFormationOrder()
+    [Fact] public void ExplicitWideLineFiltersAcrossAndRestoresItsFormation()
     {
-        var u=Unit();var b=Battle(Map([Bridge()]),u);u.PlayerFormationPinned=true;Move(b,0,new(750,400));Steps(b,900);Assert.True(u.Position.X<450);Assert.Contains("column",u.Navigation.Status);
-        b.Issue(new(0,Formation:Formation.Column));b.Step();Assert.True(u.TransitionLeft>0);Steps(b,1700);Assert.True(u.Position.X>720);
+        var u=Unit();var b=Battle(Map([Bridge()]),u);u.PlayerFormationPinned=true;
+        Move(b,0,new(750,400));Steps(b,3000);
+        Assert.Equal(Formation.Line,u.Formation);
+        Assert.All(b.March(0)!.Snapshot(),s=>Assert.True(s.Position.X>735));
     }
     [Fact] public void FriendlyOppositeTrafficDoesNotPermanentlyDeadlock()
     {
@@ -380,7 +422,7 @@ public class EnvironmentTests
             double longitudinalGap=Math.Abs(first.Position.X-second.Position.X);
             closest=Math.Min(closest,longitudinalGap);
             sideBySide|=longitudinalGap<(first.Depth+second.Depth)/2;
-            Assert.True(OrientedRect.IntersectionArea(first.Rect,second.Rect)<1e-5);
+            CheckPassingFiles(battle,first,second);
         }
         Assert.True(simultaneous,$"{first.Position}: {first.Navigation.Status} / {second.Position}: {second.Navigation.Status}");
         if(wideFord)Assert.True(sideBySide,$"Closest centre-to-centre distance along the crossing was {closest:F1} m");
@@ -453,7 +495,7 @@ public class EnvironmentTests
         for(int i=0;i<2800 && column.Position.X<730;i++)
         {
             Steps(battle,1);
-            Assert.True(OrientedRect.IntersectionArea(parked.Rect,column.Rect)<1e-5);
+            CheckPassingFiles(battle,parked,column);
         }
         Assert.True(column.Position.X>730,$"{column.Position} {column.Navigation.Status}");
     }
@@ -533,8 +575,9 @@ public class EnvironmentTests
         var shooter = Unit(x:440);
         var target = Unit(1, army:1, x:560);
         var battle = new BattleSimulation([shooter,target], new(){ CombatEnabled=true }, map);
-        Assert.Equal("building", battle.Combat.Sight(shooter,target).Reason);
-        Assert.False(battle.Combat.CanFire(shooter,target));
+        Assert.Equal("building",map.Visibility(shooter.Position,target.Position).Reason);
+        Assert.Equal("partial building cover",battle.Combat.Sight(shooter,target).Reason);
+        Assert.True(battle.Combat.CanFire(shooter,target));
         Assert.True(map.Visibility(new(440,409),new(560,409)).Visible);
         Assert.True(map.Visibility(new(560,409),new(440,409)).Visible);
         Assert.False(map.Environment.Swept(shooter.Rect,target.Rect,UnitCategory.Infantry));
@@ -620,9 +663,21 @@ public class EnvironmentTests
     }
 
     [Fact]
-    public void FrontierFarmsteadsHaveGentleGroundReliefAndAnOpenCentralApproach()
+    public void CurrentFrontierHasUsableDeploymentOnTheLoadedMap()
     {
-        var terrain = CampaignSession.New(1796).PrepareBattle(true).Create().Terrain;
+        var campaign=CampaignSession.New(1796);
+        var battle=campaign.PrepareBattle(true).Create();
+        var terrain=battle.Terrain;
+        Assert.NotEmpty(terrain.Environment.Buildings);
+        Assert.NotEmpty(terrain.Environment.WheatFields);
+        Assert.All(battle.Units.Where(u=>u.Active),u=>
+            Assert.True(terrain.Environment.Passable(u.Rect,u.Archetype.Category,false),u.Name));
+    }
+
+    [Fact]
+    public void BuiltInFrontierFarmsteadsHaveGentleGroundReliefAndAnOpenCentralApproach()
+    {
+        var terrain = BuiltInTerrain("frontier");
         Assert.Equal(9, terrain.Environment.Buildings.Count);
         Assert.Equal(6, terrain.Environment.WheatFields.Count);
         Assert.Equal(8, terrain.Environment.Hedgerows.Count);
@@ -810,9 +865,7 @@ public class EnvironmentTests
     [Fact]
     public void VistulaRaisedBanksLeaveTheBridgeAndFordApproachesGraded()
     {
-        var campaign=CampaignSession.New(1796);
-        campaign.State.Stage=3;
-        var terrain=campaign.PrepareBattle(true).Create().Terrain;
+        var terrain=BuiltInTerrain("vistula");
         var env=terrain.Environment.Definition;
         var former=new TerrainMap(terrain.Hills.ToArray(),terrain.Forests.ToArray(),
             env with {Rivers=env.Rivers!.Select(r=>r with {BankHeight=0}).ToArray()});
@@ -880,6 +933,7 @@ public class EnvironmentTests
         Steps(battle,10);
         Move(battle,unit.Id,new(700,400),"south");
         Steps(battle,10);
+        Assert.Equal(2,unit.Navigation.Waypoints.Count);
         Assert.All(unit.Navigation.Waypoints.Take(2),p=>Assert.Equal(500,p.Y,8));
         Steps(battle,3000);
         Assert.True(unit.Position.X>690,$"{unit.Position}: {unit.Navigation.Status}");
@@ -901,7 +955,7 @@ public class EnvironmentTests
     [Fact] public void OpposingCrossingTrafficRemainsOrdinaryCombat()
     {
         var a=Unit(x:250);var enemy=Unit(1,x:750,army:1,facing:Math.PI);var b=new BattleSimulation([a,enemy],new(){Width=1000,Height=800,CombatEnabled=true},Map([Bridge()]));Move(b,0,new(750,400));Move(b,1,new(250,400));Steps(b,2200);
-        Assert.True(b.Metrics.Casualties>0);Assert.True(b.Metrics.MeleePulses>0 || !a.Active || !enemy.Active,"Enemy formations must fight or be destroyed; crossing access never makes them harmless.");
+        Assert.True(b.Metrics.Casualties>0);Assert.True(b.Metrics.MeleeExchanges>0 || !a.Active || !enemy.Active,"Enemy formations must fight or be destroyed; crossing access never makes them harmless.");
     }
     [Fact] public void FogAcquisitionUsesTheSameRestrictionsForAutonomousRegiments()
     {

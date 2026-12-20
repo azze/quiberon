@@ -191,7 +191,9 @@ func display(a: Frame,b: Frame,t: float,time: float,span: float) -> void:
         var fighting: bool = (u.full_strength_models or marching) and u.info.category != "artillery" and not u.transport \
             and u.state != "routing" and u.combat_state == "melee" \
             and opponent != null and opponent.active and opponent.observed
-        if fighting and marching and u.info.category == "infantry" and opponent.info.category == "infantry" and not opponent.march_positions.is_empty():
+        if fighting and marching and not opponent.march_positions.is_empty() and ( \
+                (u.local_melee and opponent.local_melee) or \
+                (u.info.category == "infantry" and opponent.info.category == "infantry")):
             visual.erase("melee_poses")
             display_march(visual,u,next,t,pos,height,facing)
             continue
@@ -374,13 +376,22 @@ func draw_outlines(span: float) -> void:
     for u in current.units.values():
         if not u.active or not u.observed:continue
         var next: Frame.UnitState=following.units.get(u.info.id)
-        if not u.march_footprint_clear or (next!=null and (next.march_target!=null or not next.march_footprint_clear)):continue
+        if u.companies.is_empty():
+            if not u.march_footprint_clear or (next!=null and (next.march_target!=null or not next.march_footprint_clear)):continue
+        elif not u.companies.any(func(c):return c.formed):continue
         if not drawing:
             lines.surface_begin(Mesh.PRIMITIVE_LINES)
             drawing=true
         var pose: Dictionary=poses[u.info.id]
         var color: Color=Color("#ffe286") if selected==u.info.id else army_colors.get(u.info.army,Color.WHITE)
         color.a=1 if selected==u.info.id else .65
+        if not u.companies.is_empty():
+            for c in u.companies:
+                if not c.formed:continue
+                var box:=FlatWorld.footprint(c.centre,c.facing,c.width,c.depth)
+                for i in 4:line(box[i],box[i+1],color)
+                line(c.position,c.position+Vector2.from_angle(c.facing)*6,color)
+            continue
         var corners := FlatWorld.footprint(pose.position,pose.facing,u.width,u.depth)
         for i in range(4):line(corners[i],corners[i+1],color)
         var forward := Vector2.from_angle(pose.facing)

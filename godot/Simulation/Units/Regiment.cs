@@ -46,6 +46,9 @@ public sealed class Regiment
     public int Decisions { get; internal set; }
     public int TargetChanges { get; internal set; }
     public int FormationChanges { get; internal set; }
+    internal int RangedLosses { get; set; }
+    internal int MeleeLosses { get; set; }
+    internal double? FirstRoutTime { get; set; }
     public int DamageInflicted { get; internal set; }
     public int ShotsFired { get; internal set; }
     public double MovingSeconds { get; internal set; }
@@ -56,11 +59,65 @@ public sealed class Regiment
     public int Strength { get; set; }
     public int MaximumStrength => Archetype.Strength;
     public double Morale { get; set; }
-    public double Cohesion { get; set; } = 100;
+    private double cohesion = 100;
+    // Explicit assignments initialise the entire formation. Relative changes
+    // must keep the differences between companies, including in Column.
+    public double Cohesion
+    {
+        get
+        {
+            if (Companies == null) return cohesion;
+            double sum = 0;
+            int members = 0;
+            foreach (var c in Companies)
+            {
+                sum += c.Strength * c.Cohesion;
+                members += c.Strength;
+            }
+            return members > 0 ? sum / members : Active ? cohesion : 0;
+        }
+        set
+        {
+            cohesion = value;
+            if (Companies != null)
+                foreach (var c in Companies) c.Cohesion = Math.Clamp(value,0,100);
+        }
+    }
+
+    // Local weights attribute one battalion-sized cost to the actual victims.
+    // Four equal companies have a quarter of the battalion's nominal capacity.
+    internal void AdjustCohesion(double change, ReadOnlySpan<double> weights = default)
+    {
+        if (Companies == null)
+        {
+            cohesion = Math.Clamp(cohesion + change,0,100);
+            return;
+        }
+        if (change == 0) return;
+        double total = 0;
+        foreach (double weight in weights) total += weight;
+        foreach (var c in Companies)
+            c.AdjustCohesion(total > 0 ? change * Companies.Length * weights[c.Index] / total : change);
+    }
+
+    internal InfantryCompany? FacingCompany(Vec2 source)
+    {
+        if (!CompanyFronts) return null;
+        InfantryCompany? best = null;
+        double nearest = double.PositiveInfinity;
+        foreach (var c in Companies!)
+        {
+            if (c.Strength == 0) continue;
+            double distance = (source-c.Rect.Position).LengthSquared;
+            if (distance >= nearest) continue;
+            best = c;
+            nearest = distance;
+        }
+        return best;
+    }
     public double Fatigue { get; set; }
     public NavigationState Navigation {get;}=new();
     public bool TransitCompact {get;internal set;}
-    public bool? TransitTarget {get;internal set;}
     public double WeatherReload {get;internal set;}=1;
     internal bool MoraleSupported { get; set; }
     public string RoadId {get;internal set;}="";
@@ -123,6 +180,7 @@ public sealed class Regiment
     public string StateReason { get; internal set; } = "Standing orders";
     public CavalryState CavalryState { get; internal set; }
     public CavalryGait Gait { get; internal set; } = CavalryGait.Trot;
+    internal int HitsToChargeSuccess { get; set; }
     internal double ChargeRunLimit { get; set; }
     public int? CavalryTargetId { get; internal set; }
     public int? PursuitId { get; internal set; }
@@ -154,14 +212,116 @@ public sealed class Regiment
     public int RallyEvents { get; internal set; }
     public bool AdvanceInFormation { get; internal set; }
     internal bool CanAdvanceInFormation => !NonCombatant && Archetype.Category is UnitCategory.Infantry or UnitCategory.Cavalry;
-    internal bool FormedAdvance => AdvanceInFormation && Effective && !InfantryCharging &&
+    public bool AdvanceByFire { get; internal set; }
+    internal bool CanAdvanceByFire => CompanyLine && Archetype.Category == UnitCategory.Infantry && CombatCapable;
+    internal bool FireMarch => AdvanceByFire && CanAdvanceByFire && Effective && !InfantryCharging &&
+        TransitionLeft == 0 && Order.Kind == OrderKind.Move && Order.Destination.HasValue;
+    internal bool FormedAdvance => (AdvanceInFormation || FireMarch) && Effective && !InfantryCharging &&
         CavalryState == CavalryState.Approach &&
         Order.Kind is OrderKind.Move or OrderKind.Advance or OrderKind.Attack or OrderKind.Defend;
     internal const double FormedAdvanceSpeed = .65;
+    public InfantryCompany[]? Companies { get; internal init; }
+    internal int PartCount => CompanyFronts ? Companies!.Length : 1;
+    internal OrientedRect Part(int i) => CompanyFronts ? Companies![i].Strength > 0 ? Companies[i].Rect : default : Rect;
+
+    internal bool Touching(Regiment other,double margin=.75)
+    {
+        if (!CompanyFronts && !other.CompanyFronts) return OrientedRect.Touching(Rect,other.Rect,margin);
+        for (int i=0;i<PartCount;i++)
+        for (int j=0;j<other.PartCount;j++)
+        {
+            var a=Part(i); var b=other.Part(j);
+            if (a.Width>0 && b.Width>0 && OrientedRect.Touching(a,b,margin)) return true;
+        }
+        return false;
+    }
+
+    internal bool Overlaps(OrientedRect box)
+    {
+        for(int i=0;i<PartCount;i++)
+        {
+            var part=Part(i);
+            if (part.Width>0 && OrientedRect.Separation(box,part)!=null) return true;
+        }
+        return false;
+    }
+
+    internal double? FirstIntersection(Vec2 start,Vec2 end,double padding=0)
+    {
+        double? first=null;
+        for (int i=0;i<PartCount;i++)
+        {
+            var part=Part(i);
+            if (part.Width>0 && OrientedRect.Segment(start,end,part,padding) is { } hit && (first==null || hit<first))
+                first=hit;
+        }
+        return first;
+    }
+
+    internal double OccupiedArea()
+    {
+        if (!CompanyFronts) return Width * Depth;
+        double area = 0;
+        foreach (var c in Companies!)
+            if (c.Strength > 0) area += c.Rect.Width*c.Rect.Depth;
+        return area;
+    }
+
+    internal double OverlapArea(Regiment other, Span<double> here = default, Span<double> there = default)
+    {
+        if (!CompanyFronts && !other.CompanyFronts)
+        {
+            double radius=Rect.Radius+other.Rect.Radius;
+            return (Position-other.Position).LengthSquared<radius*radius ? OrientedRect.IntersectionArea(Rect,other.Rect) : 0;
+        }
+        double area = 0;
+        for (int i=0;i<PartCount;i++)
+        {
+            var a = Part(i);
+            if (a.Width == 0) continue;
+            for (int j=0;j<other.PartCount;j++)
+            {
+                var b = other.Part(j);
+                double range = a.Radius+b.Radius;
+                if (b.Width>0 && (a.Position-b.Position).LengthSquared < range*range)
+                {
+                    double overlap = OrientedRect.IntersectionArea(a,b);
+                    area += overlap;
+                    if (!here.IsEmpty) here[i] += overlap;
+                    if (!there.IsEmpty) there[j] += overlap;
+                }
+            }
+        }
+        return area;
+    }
+
+    // Keep the original file capacity after casualties so a depleted face
+    // cannot shrink to restore its square defence.
+    internal int SquareFiles => (MaximumStrength + 11) / 12;
+    internal double SquareOffset => (SquareFiles + 3) * Formations.InfantryFileSpacing / 2;
+    internal bool CompanyLine => Companies != null && Formation == Formation.Line;
+    internal bool CompanySquare => Companies != null && Formation == Formation.Square;
+    internal bool CompanyFronts => Companies != null && Formation is Formation.Line or Formation.Square;
+
+    public bool SquareIntact
+    {
+        get
+        {
+            if (!CompanySquare || !Effective || TransitionLeft > 0 || AboutTurnTicks > 0) return false;
+            foreach (var face in Companies!)
+                if (!face.ClosedFace) return false;
+            return true;
+        }
+    }
+
+    // A closed square has no flank. A breach restores normal directional
+    // exposure, but the square cannot brace again until every face closes.
+    internal double DefenceAngle(Vec2 source) =>
+        SquareIntact ? 0 : Math.Abs(Vec2.AngleDelta(Facing,Vec2.AngleTo(Position,source)));
     internal bool UsesCompanies { get; set; }
     public FormationProfile Footprint(Formation formation) => !UsesCompanies ? Formations.Get(formation)
         : Archetype.Category == UnitCategory.Cavalry
-            ? Formations.Get(formation) with { Width = formation == Formation.Column ? 8 : 74, Depth = formation == Formation.Column ? 82 : 10 }
+            ? Formations.Get(formation) with { Width = formation == Formation.Column ? 8 : Companies != null && MaximumStrength > 96 ? 76 : 74, Depth = formation == Formation.Column ? 82 : 10 }
             : Formations.Battalion(formation);
     public double Width => TransitCompact?12:(UsesCompanies || Archetype.Category == UnitCategory.Infantry) ? Footprint(Formation).Width : Archetype.Category == UnitCategory.Cavalry ? 40 : 28;
     public double Depth => TransitCompact?(Archetype.Category==UnitCategory.Cavalry?60:42):(UsesCompanies || Archetype.Category == UnitCategory.Infantry) ? Footprint(Formation).Depth : 18;
@@ -177,10 +337,7 @@ public sealed class Regiment
     public double TerrainLoss { get; internal set; }
     public double ForestCover { get; internal set; }
     public double GroundSlope { get; internal set; }
-    internal Vec2? AvoidanceGoal, AvoidanceDestination;
-    internal double AvoidanceLeft;
-    internal bool AvoidanceUsed;
-    internal Vec2? TerrainWaypoint, TerrainDestination;
+    internal Vec2? SettledPost;
     internal bool TerrainRouteUsed;
     internal double TerrainRouteLeft;
     public Vec2? SettlingGoal { get; internal set; }

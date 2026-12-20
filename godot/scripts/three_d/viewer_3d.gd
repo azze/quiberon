@@ -211,10 +211,15 @@ func load_recording(path: String) -> bool:
     load_ms=(Time.get_ticks_usec()-start)/1000.0;refresh_frame();refresh_ui();return true
 func start_live(march: bool=false) -> bool:
     if is_live and playback!=null and playback.backend.IsCustom():custom_recipe=playback.backend.GetConfiguration()
+    var testing:=HUD.UnitPicker.is_test_scenario(live_scenario)
+    if testing:live_dynamics=true
     var start:=Time.get_ticks_usec();var next:=Live.new()
     if not next.attach(live_count,live_terrain,march,live_scenario,live_dynamics,live_seed,custom_recipe):
         load_error=next.error;hud.status.text=load_error;hud.mode_selector.select(1 if is_live else 0);return false
     playback=next;is_live=true;install_presentation()
+    if testing:
+        playback.playing=false
+        units.selected=0
     load_ms=(Time.get_ticks_usec()-start)/1000.;refresh_frame();refresh_ui();return true
 const TerrainTrial = preload("res://scripts/three_d/terrain3d_trial.gd")
 var trial_ground: Node3D
@@ -231,8 +236,11 @@ func install_presentation() -> void:
         trial_ground = TerrainTrial.create(surface, terrain_view, rig.camera)
         if trial_ground != null:terrain_view.mesh_instance.hide()
     environmental_view.configure(surface,source.terrain.environment,atmosphere,sunlight,trial_ground != null)
-    deployment_overlay.configure(surface,playback.backend.GetDeploymentZones() if is_live else [])
-    flat_view.deployment_zones=playback.backend.GetDeploymentZones() if is_live else []
+    var zones: Array = playback.backend.GetDeploymentZones() if is_live else []
+    var player_army: int = playback.backend.GetPlayerArmy() if is_live else 0
+    deployment_overlay.configure(surface, zones, player_army)
+    flat_view.deployment_zones = zones
+    flat_view.player_army = player_army
     flat_view.configure(source.terrain,source.armies)
     flat_view.units_view.shared_march_figure_limit=presentation.figures_per_regiment if presentation.cap_shared_march else 0
     if view_2d:flat_view.activate(true)
@@ -269,7 +277,7 @@ func select_at(pixel: Vector2) -> void:
     var hit: Variant=ground_under(pixel)
     var uid:=pick_at(pixel,hit)
     units.selected=uid
-    if is_live and not playback.backend.IsDeployment() and not playback.ai_enabled and uid>=0 and playback.current.units[uid].info.army!=0:units.selected=-1
+    if is_live and not playback.backend.IsDeployment() and not playback.ai_enabled and uid>=0 and playback.current.units[uid].info.army!=playback.backend.GetPlayerArmy():units.selected=-1
     if rig.follow_id>=0:rig.follow_id=units.selected;rig.follow_offset=Vector2.ZERO;rig.velocity=Vector2.ZERO
     if flat_view.follow_id>=0:flat_view.follow_id=units.selected
     refresh_frame();refresh_ui()
@@ -285,7 +293,7 @@ func begin_order(pixel: Vector2) -> void:
     var u: Object=playback.current.units.get(units.selected)
     if u==null or not u.effective:return
     var deployment: bool=playback.backend.IsDeployment()
-    if not deployment and u.info.army!=0:return
+    if u.info.army!=playback.backend.GetPlayerArmy():return
     var hit: Variant=ground_under(pixel)
     if not deployment:
         var enemy:=pick_at(pixel,hit)
@@ -315,13 +323,15 @@ func update_order_preview() -> void:
     var validation_key: Array=[facing,u.formation] if flexible else [playback.current,facing,u.formation]
     if gesture.get("validation_key",[])!=validation_key:
         gesture.validation_key=validation_key
-        if flexible:
-            gesture.slots=playback.backend.GetFlexibleMarchSlots(gesture.unit,gesture.destination,facing)
+        if flexible and not gesture.deployment:
+            var preview: Dictionary=playback.backend.GetFlexibleMarchPreview(gesture.unit,gesture.destination,facing)
+            gesture.slots=preview.slots
+            gesture.fit_position=preview.position
             gesture.validation_reason="Destination has no room to reform." if gesture.slots.is_empty() else ""
         else:
             gesture.validation_reason=playback.backend.CheckDeployment(gesture.unit,gesture.destination,facing,u.formation) if gesture.deployment else playback.backend.CheckMoveDestination(gesture.unit,gesture.destination)
     var reason: String=gesture.validation_reason
-    order_preview.display(u,gesture.destination,facing,reason=="",reason,units,gesture.get("slots",PackedVector2Array()))
+    order_preview.display(u,gesture.get("fit_position",gesture.destination),facing,reason=="",reason,units,gesture.get("slots",PackedVector2Array()))
 func finish_order(pixel: Vector2) -> void:
     if gesture.is_empty():return
     gesture_cursor=pixel;update_order_preview()
@@ -426,9 +436,7 @@ func action(key: String) -> void:
     if key.begins_with("scenario:"):
         live_scenario=key.trim_prefix("scenario:");live_terrain=live_scenario=="terrain-march"
         if live_terrain:live_scenario="movement"
-        if live_scenario.begins_with("scythemen-test:"):live_dynamics=true
-        if start_live() and live_scenario.begins_with("scythemen-test:"):
-            playback.playing=false;units.selected=0;refresh_frame();refresh_ui()
+        start_live()
         return
     if playback==null:return
     match key:
@@ -437,7 +445,10 @@ func action(key: String) -> void:
             if not is_live and playback.time>=playback.source.times[-1]:playback.restart()
             elif is_live and playback.result!="":pass
             else:playback.playing=not playback.playing
-        "restart":playback.restart();report_shown=false
+        "restart":
+            playback.restart();report_shown=false
+            if is_live and live_scenario.begins_with(HUD.UnitPicker.LINE_TEST):
+                playback.playing=false;units.selected=0
         "fit":rig.fit()
         "focus":
             var point: Variant=units.ground_position(units.selected)
@@ -462,6 +473,10 @@ func action(key: String) -> void:
                     if order=="hold":accepted=playback.issue_hold(units.selected)
                     elif order=="about_turn":accepted=playback.issue_about_turn(units.selected)
                     elif order=="advance":accepted=playback.issue_advance(units.selected)
+                    elif order=="fire_march":
+                        var selected_line: Object=playback.following.units.get(units.selected)
+                        if selected_line!=null:
+                            accepted=playback.backend.IssueAdvanceByFire(units.selected,not selected_line.advance_by_fire)
                     elif order=="formed_advance":
                         var selected_unit: Object=playback.following.units.get(units.selected)
                         if selected_unit!=null:
@@ -528,6 +543,8 @@ func refresh_ui() -> void:
     if playback==null:return
     var frame: Frame=playback.current
     hud.status.text="%s · %s | seed %s | %d regiments | %d balls | FPS %d" % ["LIVE" if is_live else "REPLAY",playback.source.title,playback.source.seed_text,frame.units.size(),frame.shots.size(),Engine.get_frames_per_second()]
+    if is_live and playback.backend.IsCustom():
+        hud.status.text += " | Playing as " + ("Blue" if playback.backend.GetPlayerArmy() == 0 else "Red")
     if is_live:hud.status.text+=" | tick %d · %.2f ms · debt %.2f s" % [playback.tick,playback.tick_ms,maxf(0,playback.backlog-.1)]
     if playback.source.terrain.environment.get("weather","clear")!="clear":hud.status.text+=" | Weather: "+str(playback.source.terrain.environment.weather).capitalize()
     if load_error!="":hud.status.text=load_error
@@ -543,7 +560,7 @@ func refresh_ui() -> void:
         var selected=frame.units.get(units.selected)
         var target: Variant=frame.units.get(selected.target) if selected!=null else null
         hud.update_live_commands(selected,playback.formations.get(units.selected,[]),target,
-            playback.playing,playback.backend.IsDeployment(),playback.result!="",playback.cavalry_enabled)
+            playback.playing,playback.backend.IsDeployment(),playback.result!="",playback.cavalry_enabled,playback.backend.GetPlayerArmy())
         var controls_height := -152 if hud.cavalry_orders.visible else -96
         viewport.get_parent().offset_bottom=controls_height
         hud.side_panel.offset_bottom=controls_height
@@ -632,7 +649,7 @@ func _handle_key(event: InputEvent) -> void:
     if event is InputEventKey:
         if is_live:
             if event.keycode==KEY_F8:effects.debug_enabled=not effects.debug_enabled;refresh_frame();get_viewport().set_input_as_handled();return
-            var live_keys: Dictionary={KEY_L:"line",KEY_J:"column",KEY_K:"skirmish",KEY_M:"square",KEY_H:"hold",KEY_Z:"about_turn",KEY_V:"advance",KEY_N:"formed_advance",KEY_PERIOD:"step",KEY_B:"charge",KEY_U:"pursue",KEY_X:"disengage",KEY_G:"reform",KEY_Y:"cease",KEY_I:"fire",KEY_O:"skirmish_order",KEY_5:"walk",KEY_6:"trot",KEY_7:"gallop",KEY_F9:"ammo_automatic",KEY_F10:"ammo_round_shot",KEY_F11:"ammo_canister"}
+            var live_keys: Dictionary={KEY_L:"line",KEY_J:"column",KEY_K:"skirmish",KEY_M:"square",KEY_H:"hold",KEY_Z:"about_turn",KEY_V:"advance",KEY_N:"formed_advance",KEY_8:"fire_march",KEY_PERIOD:"step",KEY_B:"charge",KEY_U:"pursue",KEY_X:"disengage",KEY_G:"reform",KEY_Y:"cease",KEY_I:"fire",KEY_O:"skirmish_order",KEY_5:"walk",KEY_6:"trot",KEY_7:"gallop",KEY_F9:"ammo_automatic",KEY_F10:"ammo_round_shot",KEY_F11:"ammo_canister"}
             if live_keys.has(event.keycode):action("live:"+live_keys[event.keycode]);return
         if event.keycode==KEY_SPACE:action("pause")
         elif event.keycode==KEY_R:action("restart")

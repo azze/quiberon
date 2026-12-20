@@ -241,17 +241,11 @@ public sealed class BattleEnvironment
         if (Farm.Blocks(polygon, bounds)) return false;
         return WaterPassable(polygon,bounds,category,crossings,only);
     }
-    private bool WaterPassable(IReadOnlyList<Vec2> polygon,Bounds2 bounds,UnitCategory category,bool crossings,CrossingGeometry? only,
-        (Vec2 From, Vec2 To, double Radius)? footpath = null)
+    private bool WaterPassable(IReadOnlyList<Vec2> polygon,Bounds2 bounds,UnitCategory category,bool crossings,CrossingGeometry? only)
     {
         if(Water.Count==0)return true;GeometryQueries++;
         foreach(var water in waterGrid.Query(bounds))
         {
-            if (water.IsPond && footpath is { } step)
-            {
-                if (EnvironmentGeometry.SweptDiscTouches(water.Points, step.From, step.To, step.Radius)) return false;
-                continue;
-            }
             var overlap=EnvironmentGeometry.Clip(polygon,water.Points);if(overlap.Length<3)continue;
             double area=0;for(int i=0;i<overlap.Length;i++)area+=Vec2.Cross(overlap[i],overlap[(i+1)%overlap.Length]);if(Math.Abs(area)<1e-6)continue;
             if(water.IsPond || !crossings || !Crossings.Any(c=>(only is null || c==only) && c.Definition.RiverId==water.RiverId && c.Permits(category) && overlap.All(c.Rect.Contains)))return false;
@@ -264,7 +258,37 @@ public sealed class BattleEnvironment
             Math.Max(from.X,to.X)+margin, Math.Max(from.Y,to.Y)+margin);
         if (Water.Count == 0 || !waterGrid.Intersects(bounds)) return true;
         var rect = new OrientedRect((from+to)*.5, Vec2.AngleTo(from,to), margin*2, (to-from).Length+margin*2);
-        return WaterPassable(EnvironmentGeometry.Corners(rect), bounds, category, crossings, null, (from, to, margin));
+        GeometryQueries++;
+        for(int x=(int)Math.Floor(bounds.MinX/100);x<=Math.Floor(bounds.MaxX/100);x++)
+        for(int y=(int)Math.Floor(bounds.MinY/100);y<=Math.Floor(bounds.MaxY/100);y++)
+        foreach(int i in waterGrid.Cell(x,y))
+        {
+            if (!waterGrid.Matches(i,bounds)) continue;
+            var water=waterGrid.At(i);
+            if (water.IsPond ? EnvironmentGeometry.SweptDiscTouches(water.Points,from,to,margin)
+                : !RiverStepClear(rect,water,category,crossings)) return false;
+        }
+        return true;
+    }
+
+    private bool RiverStepClear(OrientedRect rect,WaterPolygon water,UnitCategory category,bool crossings)
+    {
+        Span<Vec2> vertices=stackalloc Vec2[4+water.Points.Count];
+        int n=EnvironmentGeometry.ClipStep(rect,water.Points,vertices);
+        if(n<3) return true;
+        double area=0;
+        for(int i=0;i<n;i++) area+=Vec2.Cross(vertices[i],vertices[(i+1)%n]);
+        if(Math.Abs(area)<1e-6) return true;
+        if(!crossings) return false;
+        for(int i=0;i<Crossings.Count;i++)
+        {
+            var crossing=Crossings[i];
+            if(crossing.Definition.RiverId!=water.RiverId || !crossing.Permits(category)) continue;
+            int k=0;
+            while(k<n && crossing.Rect.Contains(vertices[k])) k++;
+            if(k==n) return true;
+        }
+        return false;
     }
 
     internal bool DryDeploymentApproach(OrientedRect from,OrientedRect to,UnitCategory category)
@@ -310,12 +334,13 @@ public sealed class BattleEnvironment
         return result;
     }
     public bool Fording(Regiment u)=>Crossings.Any(c=>c.Definition.Kind==CrossingKind.Ford && c.Permits(u.Archetype.Category) && OrientedRect.Touching(c.Rect,u.Rect,0)) && !Passable(u.Rect,u.Archetype.Category,false);
-    public (string Id,double Bonus,double RainProtection) Road(Regiment u,Vec2 motion)
+    public (string Id,double Bonus,double RainProtection) Road(Regiment u,Vec2 motion, Vec2? location=null)
     {
+        var point = location ?? u.Position;
         if(Roads.Count==0)return ("",1,0);GeometryQueries++;double bonus=1,protection=0;string id="";
-        foreach(var s in roadGrid.Query(new(u.Position.X,u.Position.Y,u.Position.X,u.Position.Y)))
+        foreach(var s in roadGrid.Query(new(point.X,point.Y,point.X,point.Y)))
         {
-            if(EnvironmentGeometry.Distance(u.Position,s.A,s.B)>s.Road.Width/2)continue;
+            if(EnvironmentGeometry.Distance(point,s.A,s.B)>s.Road.Width/2)continue;
             double shelter=s.Road.Surface==RoadSurface.MainRoad?.8:.4;protection=Math.Max(protection,shelter);
             double alignment=motion.Length<.01?1:Math.Abs(motion.Normalized.Dot((s.B-s.A).Normalized));
             double gain=u.Archetype.Category==UnitCategory.Artillery?.20:u.Archetype.Category==UnitCategory.Cavalry?.05:u.Formation==Formation.Column?.08:0;
@@ -326,9 +351,9 @@ public sealed class BattleEnvironment
         }
         return(id,bonus,protection);
     }
-    public TerrainEffect Movement(Regiment u,Vec2 motion,TerrainEffect baseline, bool applyCrossing = true)
+    public TerrainEffect Movement(Regiment u,Vec2 motion,TerrainEffect baseline, bool applyCrossing = true, Vec2? location=null)
     {
-        if(Legacy)return baseline;var road=Road(u,motion);u.RoadId=road.Id;
+        if(Legacy)return baseline;var road=Road(u,motion,location);if(location==null)u.RoadId=road.Id;
         double wet=1,loss=baseline.LossPerMetre;
         if(Weather.Type==WeatherType.Rain){double raw=u.Archetype.Category switch{UnitCategory.Artillery=>Weather.ArtilleryWetSpeed,UnitCategory.Cavalry=>Weather.CavalryWetSpeed,_=>Weather.InfantryWetSpeed};wet=raw+(1-raw)*road.RainProtection;loss=loss*Weather.WetDisorder+.004*(1-road.RainProtection);}
         double crossSpeed=1;if(applyCrossing && Fording(u)){var c=Crossings.First(c=>c.Definition.Kind==CrossingKind.Ford && OrientedRect.Touching(c.Rect,u.Rect,0));crossSpeed=c.Speed;loss+=c.Definition.CohesionPerMetre;}
@@ -345,18 +370,19 @@ public sealed class BattleEnvironment
         double attenuation=1-.65*Math.Clamp((distance/Weather.VisibilityLimit-.55)/.45,0,1);
         return original with{Transmission=original.Transmission*attenuation,Reason=attenuation<.99?"fog":original.Reason};
     }
-    public double Defence(Regiment defender,Vec2 attacker,bool charge=false)
+    public double Defence(Regiment defender,Vec2 attacker,bool charge=false, InfantryCompany? section=null)
     {
-        double factor = charge ? 1 : Farm.MusketExposure(defender.Rect);
+        var rect = section?.Rect ?? defender.Rect;
+        double factor = charge ? 1 : Farm.MusketExposure(rect);
         if (!charge && defender.Archetype.Category == UnitCategory.Infantry)
-            factor = Math.Min(factor, Farm.HedgerowExposure(attacker, defender.Position));
+            factor = Math.Min(factor, Farm.HedgerowExposure(attacker, rect.Position));
         if(Defences.Count==0 || !defender.Effective || charge && defender.State!=MoraleState.Steady || defender.Cohesion<45 || defender.Speed>.1 || defender.TransitionLeft>0 || defender.Formation==Formation.Skirmish)return factor;
         GeometryQueries++;
-        foreach(var f in defenceGrid.Query(new(defender.Position.X,defender.Position.Y,defender.Position.X,defender.Position.Y)))
+        foreach(var f in defenceGrid.Query(new(rect.Position.X,rect.Position.Y,rect.Position.X,rect.Position.Y)))
         {
-            var front=Vec2.Direction(f.Facing);var side=new Vec2(-front.Y,front.X);var offset=defender.Position-f.Position;
-            double behind=offset.Dot(front);if(behind+defender.Rect.Extent(front)> -f.Depth/2 || behind< -f.ProtectionDepth || Math.Abs(offset.Dot(side))+defender.Rect.Extent(side)>f.Width/2 || Math.Abs(Vec2.AngleDelta(defender.Facing,f.Facing))>Math.PI/4)continue;
-            if((attacker-f.Position).Dot(front)<=0 || (attacker-defender.Position).Normalized.Dot(front)<.5)continue;
+            var front=Vec2.Direction(f.Facing);var side=new Vec2(-front.Y,front.X);var offset=rect.Position-f.Position;
+            double behind=offset.Dot(front);if(behind+rect.Extent(front)> -f.Depth/2 || behind< -f.ProtectionDepth || Math.Abs(offset.Dot(side))+rect.Extent(side)>f.Width/2 || Math.Abs(Vec2.AngleDelta(rect.Facing,f.Facing))>Math.PI/4)continue;
+            if((attacker-f.Position).Dot(front)<=0 || (attacker-rect.Position).Normalized.Dot(front)<.5)continue;
             factor=Math.Min(factor,charge?f.ChargeResistance:f.MusketExposure);
         }
         return factor;

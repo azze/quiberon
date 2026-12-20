@@ -7,6 +7,9 @@ public static class Formations
 {
     internal const double InfantryFileSpacing = .76;
     internal const double InfantryRankSpacing = .76;
+    internal const int SquareFiles = 20;
+    // The inside rank ends one spacing from its neighbour at each corner.
+    internal const double SquareOffset = (SquareFiles + 3) * InfantryFileSpacing / 2;
     internal static FormationProfile Battalion(Formation value) => value switch
     {
         Formation.Line => Get(value) with { Width = 94, Depth = 8 },

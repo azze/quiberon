@@ -71,7 +71,7 @@ public static class HistoricalEffects
     public static double Shock(Regiment u)=>(Has(u,"revolutionary_fervour") && u.Archetype.Citizen && u.CommandOutnumbered?.82:Has(u,"improvised_defences") && UpgradeSystem.Prepared(u)?.88:1)*u.CommandShock;
     public static double CasualtyMorale(Regiment u)=>Has(u,"revolutionary_fervour") && u.Archetype.Citizen && u.CommandOutnumbered?.88:1;
     public static double Move(Regiment u)=>(Has(u,"vanguard_assault") && Attacking(u)?1.08:Has(u,"cossack_screen") && u.Archetype.Role=="light_cavalry"?1.06:1)*u.CommandMovement;
-    public static double Accuracy(Regiment u)=>Has(u,"steady_volley") && u.Archetype.Weapon is not null && u.Formation==global::Quiberon.Simulation.Formation.Line && u.Speed<=.1 && u.TransitionLeft<=0?1+.18*Math.Clamp((u.Cohesion-60)/30,0,1):1;
+    public static double Accuracy(Regiment u,InfantryCompany? source=null)=>Has(u,"steady_volley") && u.Archetype.Weapon is not null && u.Formation==global::Quiberon.Simulation.Formation.Line && u.Speed<=.1 && u.TransitionLeft<=0?1+.18*Math.Clamp(((source?.Cohesion ?? u.Cohesion)-60)/30,0,1):1;
     public static double Pursuit(Regiment u)=>Has(u,"relentless_pursuit_signature")?1.22:Has(u,"cossack_screen")?1.15:1;
     public static double PursuitLoss(Regiment u)=>u.PursuitId is null?1:Has(u,"relentless_pursuit_signature")?.8:Has(u,"cossack_screen")?.9:1;
     public static double PursuitGap(Regiment u)=>Has(u,"relentless_pursuit_signature")?1.12:1;

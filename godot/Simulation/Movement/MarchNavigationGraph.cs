@@ -30,7 +30,9 @@ internal sealed class MarchNavigationGraph
                 var bounds = new OrientedRect(building.Position, building.Facing, building.Width + 2 * clearance, building.Length + 2 * clearance);
                 return Enumerable.Range(0, 4).Select(bounds.Corner);
             });
-        }).Concat(PondCorners()).Where(p => Clear(p, p)).ToArray();
+        }).Concat(PondCorners())
+            .Concat(environment.Crossings.Where(c=>c.Permits(category)).SelectMany(c=>new[] { c.Entry, c.Exit }))
+            .Where(p => Clear(p, p)).ToArray();
         links = new double[corners.Length, corners.Length];
         for (int i = 0; i < corners.Length; i++)
             for (int j = i + 1; j < corners.Length; j++)

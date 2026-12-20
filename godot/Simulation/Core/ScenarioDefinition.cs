@@ -5,6 +5,8 @@ namespace Quiberon.Simulation;
 public sealed record UnitDefinition
 {
     public bool NonCombatant {get;init;}
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HoldFire { get; init; }
     public int Id { get; init; }
     public int Army { get; init; }
     public string Archetype { get; init; } = "infantry";
@@ -53,6 +55,7 @@ public sealed record ScenarioDefinition
     public int AiDecisionTicks { get; init; } = 50;
     public bool CommandersEnabled { get; init; }
     public long CommanderSeed { get; init; } = 1729;
+    public int PlayerArmy { get; init; }
     public int[] AiArmies { get; init; } = [];
     public Dictionary<int,string> AiStrategies { get; init; } = new();
     public bool CombatEnabled { get; init; }
@@ -65,6 +68,8 @@ public sealed record ScenarioDefinition
     public bool FlexibleCustomMovement { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool BattalionCompanies { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IndependentCompanies { get; init; }
     internal static bool IsCompanyInfantry(RegimentArchetype archetype) =>
         archetype.Category == UnitCategory.Infantry &&
         (archetype.Role == "line" || archetype.Tags?.Contains("grenadier") == true) &&
@@ -85,28 +90,27 @@ public sealed record ScenarioDefinition
     public bool SpecialistsEnabled { get; init; }
     public bool MoraleEnabled { get; init; }
     public bool CavalryEnabled { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public InfantryMeleeMode InfantryMelee { get; init; }
     public double MeleeDisengageDistance { get; init; } = 4;
     public double[]? RandomDraws { get; init; }
     public MissionDefinition? Mission {get;init;}
     public DeploymentArea[]? AiDeploymentAreas { get; init; }
     public DeploymentArea? PlayerDeploymentArea { get; init; }
-    public BattleSimulation Create(bool measureAllocations=false, bool useAiDeployment=true, bool planArmyDeployment=true) =>
-        Create(measureAllocations, false, useAiDeployment:useAiDeployment, planArmyDeployment:planArmyDeployment);
-
-    internal BattleSimulation CreatePythonReference() => Create(false,false,automaticAboutTurns:false,enableCavalryGaits:false,referenceRoster:true);
-    internal BattleSimulation CreatePythonArtilleryReference() => Create(false,true,automaticAboutTurns:false,enableCavalryGaits:false,referenceRoster:true);
-
-    private BattleSimulation Create(bool measureAllocations, bool pythonArtilleryReference, bool automaticAboutTurns=true, bool useAiDeployment=false, bool planArmyDeployment=false, bool enableCavalryGaits=true, bool referenceRoster=false)
+    public BattleSimulation Create(bool measureAllocations=false, bool useAiDeployment=true, bool planArmyDeployment=true)
     {
         if (Version != 1 || !double.IsFinite(Duration) || Duration < 0 || Duration > 100000 || Commands.Any(c => c.Tick < 0)) throw new ArgumentException("Invalid simulation scenario");
         var units = Units.Select(u =>
         {
-            var archetype = referenceRoster ? Archetypes.PythonReference(u.Archetype) : MovementArchetype(u.Archetype, BattalionCompanies);
+            var archetype = MovementArchetype(u.Archetype, BattalionCompanies);
             var formation = Archetypes.NormalizeLooseFormation(archetype, u.Formation);
             if (u.NonCombatant) archetype = archetype with { Weapon = null, Melee = 0, Speed = 1.5, Guns = 0, Role = "transport" };
             return new Regiment(u.Id, u.Army, u.Name, archetype, u.Position, u.Facing, formation, u.Commander)
             {
-                NonCombatant = u.NonCombatant, UsesCompanies = BattalionCompanies && !u.NonCombatant && UsesSubunits(archetype),
+                Companies = IndependentCompanies && BattalionCompanies && !u.NonCombatant &&
+                    UsesSubunits(archetype)
+                    ? [new(0), new(1), new(2), new(3)] : null,
+                HoldFire = u.HoldFire, NonCombatant = u.NonCombatant, UsesCompanies = BattalionCompanies && !u.NonCombatant && UsesSubunits(archetype),
                 Cohesion = Math.Clamp(u.Cohesion, 0, 100), Fatigue = Math.Clamp(u.Fatigue, 0, 100),
                 Strength = Math.Clamp(u.Strength ?? archetype.Strength, 0, archetype.Strength),
                 Morale = Math.Clamp(u.Morale ?? archetype.InitialMorale, 0, 100), State = u.State,
@@ -115,8 +119,9 @@ public sealed record ScenarioDefinition
         }).ToArray();
         var terrain=Terrain?.CreateMap(Width,Height) ?? new TerrainMap();
         var deploying = useAiDeployment ? AiDeployment.Place(this,units,terrain,planArmyDeployment) : [];
-        var battle=new BattleSimulation(units, new() { Width = Width, Height = Height,AiEnabled=AiEnabled,AiDecisionTicks=AiDecisionTicks,CommandersEnabled=CommandersEnabled,CommanderSeed=CommanderSeed,CombatEnabled=CombatEnabled,MeleeDisengageDistance=MeleeDisengageDistance,MoraleEnabled=MoraleEnabled,CavalryEnabled=CavalryEnabled,CavalryGaitsEnabled=CavalryEnabled && enableCavalryGaits,ArtilleryEnabled=ArtilleryEnabled,SpecialistsEnabled=SpecialistsEnabled,MeasureAllocations=measureAllocations,UsePythonArtilleryReference=pythonArtilleryReference,UsePythonVolleyReference=referenceRoster,AutomaticAboutTurns=automaticAboutTurns }, terrain, Seed,RandomDraws is null?null:new TapeRandom(RandomDraws));
+        var battle=new BattleSimulation(units, new() { Width = Width, Height = Height,AiEnabled=AiEnabled,AiDecisionTicks=AiDecisionTicks,CommandersEnabled=CommandersEnabled,CommanderSeed=CommanderSeed,CombatEnabled=CombatEnabled,InfantryMelee=InfantryMelee,MeleeDisengageDistance=MeleeDisengageDistance,MoraleEnabled=MoraleEnabled,CavalryEnabled=CavalryEnabled,CavalryGaitsEnabled=CavalryEnabled,ArtilleryEnabled=ArtilleryEnabled,SpecialistsEnabled=SpecialistsEnabled,MeasureAllocations=measureAllocations }, terrain, Seed,RandomDraws is null?null:new TapeRandom(RandomDraws), deferMarches:true);
         battle.SetArmyCommanders(ArmyCommanders);
+        battle.ObservingArmy = PlayerArmy;
         foreach(int army in AiArmies.Order())battle.Ai.ConfigureArmy(army,AiStrategies.GetValueOrDefault(army,battle.ArmyCommanders.Any(a=>a.Army==army && HistoricalCommanders.Get(a.CommanderId).Specialization=="speed_and_shock")?"all_out_attack":"balanced"));
         foreach(var u in Units)if(u.Autonomy is { } mode){var actual=battle.Unit(u.Id)!;actual.Autonomy=mode;actual.PlayerOrder=mode!=AutonomyMode.Autonomous;}
         foreach(var u in Units)if(u.Order is { } order){if(order.ViaCrossing is { } via && !battle.Terrain.Environment.Crossings.Any(c=>c.Definition.Id==via))throw new ArgumentException("Unknown movement crossing.");battle.Unit(u.Id)!.Order=order;}
@@ -128,10 +133,10 @@ public sealed record ScenarioDefinition
         if (SharedMarchRegiments is { Length: >0 } participants)
         {
             if (FlexibleInfantryTrial || Mission is not null) throw new ArgumentException("Shared march trials use their own scenario.");
-            battle.EnableSharedMarchTrial(participants);
+            battle.ValidateSharedMarchTrial(participants);
         }
         if(Mission is not null)battle.SetMission(Mission);
-        if (FlexibleCustomMovement || BattalionCompanies) battle.EnableFlexibleCustomMovement(FlexibleCustomMovement);
+        if (!FlexibleInfantryTrial) battle.RefreshMarches();
         foreach (var battery in deploying)
         {
             battery.SetupLeft = battery.Archetype.SetupSeconds * CommanderSystem.Redeploy(battery);
@@ -161,11 +166,31 @@ public sealed record ScenarioDefinition
         return new() { Name = terrain ? "Terrain March" : "Live Movement Sandbox", Width = 1000, Height = Math.Max(600, Math.Ceiling(count / 6.0) * 75 + 100), Units = units.ToArray(), Terrain = terrain ? new([new(500, 300, 95, 110, 30, true)], [new(450, 150, 95, 95, .9), new(620, 430, 105, 90, .6)]) : null };
     }
 }
+// Older scenarios and campaign saves wrote "pulse". Accept it on input only.
+internal sealed class MeleeModeJson : JsonConverter<InfantryMeleeMode>
+{
+    public override InfantryMeleeMode Read(ref Utf8JsonReader reader,Type type,JsonSerializerOptions options)
+    {
+        if (reader.TokenType==JsonTokenType.Number && reader.TryGetInt32(out int id) && id is >=0 and <=2)
+            return id==2 ? InfantryMeleeMode.Grouped : InfantryMeleeMode.Exchanges;
+        if (reader.TokenType==JsonTokenType.String)
+            return reader.GetString()?.ToLowerInvariant() switch
+            {
+                "pulse" or "exchanges"=>InfantryMeleeMode.Exchanges,
+                "grouped"=>InfantryMeleeMode.Grouped,
+                _=>throw new JsonException("Unknown melee mode")
+            };
+        throw new JsonException("Invalid melee mode");
+    }
+    public override void Write(Utf8JsonWriter writer,InfantryMeleeMode mode,JsonSerializerOptions options)
+        => writer.WriteStringValue(mode==InfantryMeleeMode.Grouped ? "grouped" : "exchanges");
+}
+
 public static class ScenarioJson
 {
     public static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true,
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }, WriteIndented = true
+        Converters = { new MeleeModeJson(), new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }, WriteIndented = true
     };
 }

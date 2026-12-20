@@ -25,10 +25,11 @@ public sealed class CampaignSession
         if (State.Encounter is { } encounter)
         {
             var playerStrengths = State.Roster.ToDictionary(regiment => regiment.Id, regiment => regiment.Strength);
-            State.Encounter = encounter with
+            State.Encounter = CampaignContent.RepairSavedRoutes(encounter,State.Stage) with
             {
                 FlexibleCustomMovement = true,
                 BattalionCompanies = true,
+                IndependentCompanies = true,
                 Units = encounter.Units.Select(unit => unit.Army == 0 && playerStrengths.TryGetValue(unit.Id, out int strength)
                     ? unit with { Strength = strength } : unit).ToArray()
             };
@@ -106,7 +107,7 @@ public sealed class CampaignSession
                 ? new(0,new(360,90),new(665,845))
                 : new(0,new(140,90),new(470,850)));
 
-    private static void FitRosterToDeployment(List<UnitDefinition> units, DeploymentArea area, TerrainDefinition? terrain)
+    internal static void FitRosterToDeployment(List<UnitDefinition> units, DeploymentArea area, TerrainDefinition? terrain)
     {
         var environment = new BattleEnvironment(terrain?.Environment);
         var footprints = units.Select(unit => new Regiment(unit.Id, unit.Army, unit.Name,
@@ -168,7 +169,7 @@ public sealed class CampaignSession
         {var weakened=units.FirstOrDefault(u=>u.Army==1 && u.Archetype=="russian_grenadiers");if(weakened is not null)units.Remove(weakened);directives.RemoveAll(p=>p.UnitId==weakened?.Id);}
         if(State.Stage==5 && State.Flags.Contains("allies_saved"))units.Add(new(){Id=850,Army=0,Name="Rescued allied support",Archetype="commonwealth_regulars",Position=new(180,750),Autonomy=AutonomyMode.Autonomous});
         directives=directives.Select(p=>p.Arrival>0 && units.Any(u=>u.Id==p.UnitId && u.Army==1)?p with{Arrival=p.Arrival+(State.Stage==5 && State.Flags.Contains("enemy_delay")?45:0)+StreamSeed(State.Seed,$"arrival-{State.Stage}-{p.UnitId}")%21-10}:p).ToList();
-        def=def with{FlexibleCustomMovement=true,BattalionCompanies=true,Units=units.ToArray(),Seed=StreamSeed(State.Seed,$"combat-{State.Stage}-{(State.Stage>=4?State.Branch:"")}"),CommanderSeed=StreamSeed(State.Seed,$"commanders-{State.Stage}"),AiArmies=autoPlayer?[0,1]:[1],Mission=def.Mission with{Directives=directives.ToArray()},PlayerDeploymentArea=deployment};
+        def=def with{FlexibleCustomMovement=true,BattalionCompanies=true,IndependentCompanies=true,Units=units.ToArray(),Seed=StreamSeed(State.Seed,$"combat-{State.Stage}-{(State.Stage>=4?State.Branch:"")}"),CommanderSeed=StreamSeed(State.Seed,$"commanders-{State.Stage}"),AiArmies=autoPlayer?[0,1]:[1],Mission=def.Mission with{Directives=directives.ToArray()},PlayerDeploymentArea=deployment};
         // Keep the invaders' placement outside the player's deployment zone.
         if (def.AiDeploymentAreas is null)
         {

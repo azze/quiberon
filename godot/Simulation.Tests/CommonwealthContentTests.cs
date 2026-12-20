@@ -136,7 +136,7 @@ public class CommonwealthContentTests
     }
     [Fact] public void CanisterIsPhysicalSweptFriendlyFireCapableAndBounded()
     {
-        var gun=U("commonwealth_field_artillery");var friend=U(id:1,x:440);var target=U(id:2,army:1,x:480);var b=new BattleSimulation([gun,friend,target],Rules());b.Artillery.Salvo(gun,target);Assert.Equal(48,b.Artillery.Projectiles.Count);Assert.All(b.Artillery.Projectiles,p=>Assert.Equal("canister",p.Type));
+        var gun=U("commonwealth_field_artillery");var friend=U(id:1,x:440);var target=U(id:2,army:1,x:480);var b=new BattleSimulation([gun,friend,target],Rules());b.Artillery.Salvo(gun,target);Assert.Equal(gun.AvailableGuns,b.Artillery.Projectiles.Count);Assert.All(b.Artillery.Projectiles,p=>Assert.Equal("canister",p.Type));
         for(int i=0;i<30;i++)b.Artillery.Update();Assert.True(friend.Strength<friend.MaximumStrength);Assert.True(b.Metrics.FriendlyFireHits>0);Assert.Empty(b.Artillery.Projectiles);
         var far=B(U("commonwealth_field_artillery"));far.Artillery.Salvo(far.Units[0],far.Units[1]);Assert.Equal(6,far.Artillery.Projectiles.Count);Assert.All(far.Artillery.Projectiles,p=>Assert.Equal("round_shot",p.Type));
     }

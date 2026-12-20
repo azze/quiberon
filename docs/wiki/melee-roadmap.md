@@ -1,0 +1,410 @@
+# Melee overhaul roadmap
+
+[Wiki home](README.md) · [Current company rules](company-trial.md#3-local-melee--trial-playable) · [Baseline runs](melee-baseline.csv)
+
+**Phases 1–4 have reached all native battle modes.** See the
+[rollout and test results](movement-combat-cleanup.md). Historical tables
+below preserve the retired comparison runs. Breakthroughs remain separate.
+
+## What should happen at an angle?
+
+A battalion charges from the left. A reaches one corner of the defender. Its nearest files fight, the next files move towards gaps and the rear rank backs them up. B closes on the next exposed stretch. C and D continue marching towards different reachable parts of the line. If a wall leaves room for only A and B, C and D support them until space opens. Nobody needs to wait for the battalion rectangle to align.
+
+A defender on Hold turns locally, fills gaps and keeps the rest of the line in place. A formed, uncommitted company can still fire through a safe lane. A narrow point of contact is a good starting condition. The problem is when it stays narrow despite open ground, or when soldiers far from the fight contribute full damage.
+
+## Starting point before phases 1 and 2
+
+- [AssaultFront](../../godot/Simulation/Movement/FlexibleMarch.Independent.cs) already aims infantry companies at a face and has a narrow-end wrapping manoeuvre. It still uses the enemy centre, facing and rectangle. A bad company slot can send the whole plan back to the formation fitting routine. This branch excludes riders.
+- [PrepareFronts](../../godot/Simulation/Combat/CombatSystem.CompanyMelee.cs) can mark a company from one reachable soldier within 6 m, retaining the regiment pair to 8 m. A flag signals proximity, not a count of fighting soldiers. Mounted contact also requires touching formation geometry.
+- [CloseContact](../../godot/Simulation/Movement/FlexibleMarch.Melee.cs) already uses a 3 m spatial grid, individual opponents and staggered searches. It only closes participating companies. The 12 m approach radius, 2 m lateral limit and nearest-opponent choice can strand files or attract several to one opponent. [March steering](../../godot/Simulation/Movement/FlexibleMarch.Flow.cs) skips the normal charge step for front fighters. The charge intent can continue towards the enemy, so removing one battalion stop check would be insufficient.
+- [ResolveMelee](../../godot/Simulation/Combat/CombatSystem.cs) normally rolls every two seconds per regiment pair. Power starts from regiment strength and is scaled by participating company shares. The local casualty selector already removes exposed individuals. An entire company can contribute even when only a few of its people could reach an enemy. Infantry uses 1.65 m for actual contact. The 6 m mounted casualty search is a separate approximation.
+- [3D rendering](../../godot/scripts/three_d/regiment_view_3d.gd) uses actual march positions for flexible infantry fighting infantry. Other pairings can use visual offsets. Measure simulation positions, then compare them with what the player sees.
+
+## Measured baseline
+
+Two 240-person infantry Lines, flat open ground, fire held on both sides. Blue charges Red on Hold. Four seeds per row. Values are mean Blue soldiers within 1.65 m of any Red soldier during each interval after first reach. The last columns show mean companies flagged for melee and total Blue / Red losses over the same 20 seconds.
+
+| Angle | 0–5 s | 5–10 s | 10–15 s | 15–20 s | Flagged of 4 | Losses |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0° | 119.8 | 128.0 | 135.7 | 138.8 | 4.00 | 27.8 / 32.3 |
+| 15° | 26.8 | 72.3 | 116.7 | 123.9 | 3.60 | 27.0 / 29.0 |
+| 30° | 15.4 | 39.5 | 67.1 | 93.8 | 2.99 | 19.0 / 26.8 |
+| 45° | 11.1 | 27.2 | 45.9 | 59.2 | 2.56 | 14.0 / 22.3 |
+| 60° | 6.4 | 18.2 | 30.3 | 40.2 | 2.38 | 12.0 / 24.8 |
+| 75° | 5.4 | 8.6 | 5.8 | 6.4 | 3.52 | 1.0 / 43.0 |
+| 90° | 4.1 | 8.0 | 4.3 | 7.5 | 3.62 | 0.8 / 40.5 |
+
+At 75° an average of only 39 distinct Blue soldiers came within reach in 20 s. Red lost 43 soldiers even with no recorded charge impact. This warrants checking participation and local facing together. The test does not isolate a single cause. Multiple attackers can be near the same defender. Proximity is an upper bound on participation, not a duel count. Do not aim for frontal participation at every angle.
+
+**Reproduction.** A temporary Release probe used the [company melee test](../../godot/Simulation.Tests/CompanyMeleeTests.cs) setup. Use a 900 × 600 m map, combat, morale, battalion companies, independent companies and flexible custom movement enabled. No AI. Set both HoldFire flags before stepping. Blue ID 0 at (200,300) faces 0, with Charge targeting ID 1. Red at (200 + dx,300 + dy) holds facing π − angle in radians. Main rows use (60,0). The CSV includes six additional offset and short approaches. Seeds 17–20. After each 0.1 s step compare live march positions, count each Blue identity at most once per step, and tally companies by CompanyAt and separately by MeleeTargetId. Start the 200 samples on the first step in reach. Stop early at 120 s, a battle result or either side losing effectiveness. All 52 runs completed the window. A repeat matched all common metrics. The diagnostic scan is for measurement only and timings would include its cost.
+
+## Flank approach after losses
+
+The [approach planner](../../godot/Simulation/Movement/FlexibleMarch.Independent.cs)
+now measures the occupied end of a Line before local melee begins. The
+earlier approach could finish outside the 6 m search radius after the end
+files died. With the 90° setup below and the nearest 40 defenders removed
+before the charge, both middle companies stopped 10.1 m short. In the
+corrected seed 17 run both reached fighting distance by 12.4 s, followed
+by the wings at 22.4 and 24.8 s (sampled every 0.2 s). The regression
+`CentreCompaniesReachTheSurvivingEndBeforeTheWings` also removes files
+during the approach and checks the mirrored flank and depleted attackers.
+
+## Phases 1 and 2 results before the flank approach correction
+
+Same test as the baseline, including the offsets. All 52 cases ran for 200 samples, none delivered more than one impact, and a second run matched the entire CSV. Counts are means across seeds 17–20. “In reach” counts charging soldiers within 1.65 m of an opponent, once per tick. The first and last windows use the new movement.
+
+| Angle | In reach before | In reach now | First 5 s | Last 5 s | Distinct attackers now | Losses now, Blue / Red |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0° | 130.6 | 127.6 | 124.9 | 130.1 | 177.3 | 26.3 / 33.0 |
+| 15° | 84.9 | 102.0 | 35.6 | 138.1 | 186.0 | 25.8 / 28.8 |
+| 30° | 54.0 | 67.3 | 20.0 | 114.8 | 171.0 | 20.8 / 26.5 |
+| 45° | 35.9 | 48.7 | 16.2 | 80.9 | 124.8 | 16.5 / 19.8 |
+| 60° | 23.8 | 39.1 | 13.0 | 65.6 | 103.5 | 12.5 / 21.3 |
+| 75° | 6.5 | 27.5 | 11.9 | 41.2 | 112.3 | 7.0 / 47.5 |
+| 90° | 6.0 | 28.7 | 12.7 | 41.4 | 110.5 | 8.3 / 55.3 |
+
+The open flank now develops over time. At 90° the average number of distinct attackers rose from 34.5 to 110.5. Both sides lost more soldiers there. Review that matchup when changing casualty budgets. At that stage the two-second pulse used company shares and existing flank modifiers. A reservation is a movement decision and grants no damage.
+
+[CompanyMeleeTests](../../godot/Simulation.Tests/CompanyMeleeTests.cs) covers mirrored flanks, holding distance, a partially blocked approach, shared targets, surviving identities, disengagement and recovery. In an additional seed 17 probe with the 90° defender removed at tick 230 and another enemy far away, all four attacking companies were formed again at tick 430 (20 s). Re-forming takes real movement time and depends on the shape of the survivors and terrain. Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~CompanyMeleeTests`.
+
+### Headless cost in dense contact
+
+Release, tiered compilation disabled, seed 17, independent 240-soldier infantry pairs in open ground, 60 m initial separation, Charge against Hold, fire disabled. Pairs are spaced 200 m apart and cycle through 27°, 54° and 81°. After 200 warmup ticks, time the next 120 without the diagnostic scan. Mean of two runs per version, alternating order. Times in ms per simulation tick, including all battle work.
+
+| Battalions | Mean before | Mean now | p95 before | p95 now |
+|---:|---:|---:|---:|---:|
+| 2 | 0.32 | 0.33 | 0.40 | 0.40 |
+| 12 | 2.13 | 2.20 | 2.30 | 2.41 |
+| 24 | 4.20 | 4.41 | 4.54 | 4.84 |
+| 36 | 6.33 | 6.66 | 7.01 | 7.39 |
+| 60 | 10.63 | 11.14 | 11.61 | 12.25 |
+
+At 60 battalions, thread allocations averaged 339 kB/tick before and 340 kB/tick now. These are local simulation measurements. They exclude rendering, tactical AI and campaign terrain.
+
+## Phase 3 measurements
+
+**Unit Testing Ground → Standard Line Infantry → Infantry line · Hold fire**.
+Set 60 m and choose **Individual exchanges**
+or **Grouped exchanges**. Press **B**, then **Space**. **R** resets the same
+mode. [Contact and casualty rules](../../godot/COMBAT.md) describe what each
+soldier contributes. The [automated cases](../../godot/Simulation.Tests/InfantryExchangeTests.cs)
+include a controlled first round on identical contacts, two opponents on the
+same battalion, a casualty before the due tick, rout, withdrawal, terrain,
+loose infantry and deterministic replays.
+
+Run from the repository root. The [runner](../../godot/Simulation.Runner/MeleeTrial.cs)
+takes seed count, time limit in seconds, then angles. Each scenario starts
+with a fresh battlefield. A missing 20-second observation is -1. A timeout
+is inconclusive.
+
+```bash
+bash tools/dotnet.sh build godot/Simulation.Runner -c Release
+runner=godot/Simulation.Runner/bin/Release/net10.0/Simulation.Runner.dll
+bash tools/dotnet.sh "$runner" --melee-trial 30 180 0 45 90 180
+bash tools/dotnet.sh "$runner" --melee-trial 30 55 0 --swap
+bash tools/dotnet.sh "$runner" --melee-trial defence
+DOTNET_TieredCompilation=0 bash tools/dotnet.sh "$runner" --melee-trial benchmark
+```
+
+### Local defence
+
+Stationary Lines in the exchange trial can seek openings around an
+attacking file. See the [movement rules](../../godot/COMBAT.md). The
+[regression test](../../godot/Simulation.Tests/InfantryExchangeTests.cs)
+leaves four attacking files two deep on one wing. With casualties suppressed,
+at least two defenders must get behind the attackers and engage, the far
+wing must hold and all companies must reform after the attackers leave.
+
+[Before and after](melee-defence.csv), seeds 17–22, 240 vs 240, 60 m,
+individual exchanges. Sample Red every half second for the first 40 s
+from the first attack reservation. Active counts soldiers with a reserved
+strike, including time between rolls. Waiting counts defenders within 4.5 m
+without a strike who moved less than 15 cm per sample for four successive
+samples. This includes legitimate reserves. A lower waiting count alone
+does not prove more participation.
+
+| Angle | Active before | Active after | Waiting before | Waiting after |
+|---:|---:|---:|---:|---:|
+| 0° | 145.5 | 147.0 | 45.0 | 9.7 |
+| 45° | 78.8 | 97.3 | 56.4 | 6.1 |
+| 75° | 51.7 | 51.9 | 18.0 | 1.6 |
+| 90° | 56.5 | 58.6 | 13.3 | 0.5 |
+| −90° | 54.0 | 52.3 | 13.5 | 1.4 |
+| 180° | 147.1 | 152.8 | 40.8 | 6.4 |
+
+The clearest increase was at 45°. At −90° slightly fewer defenders fought.
+Watch for unnecessary shuffling in dense ranks. The largest displacement
+including friendly pushes was 6.22 m. In one [headless timing run](melee-defence-timings.csv)
+with 60 battalions, individual resolution with local defence took 13.68 ms
+mean and 15.00 ms p95 against 11.67 and 12.93 ms for pulses. This comparison
+includes the different casualty systems. Earlier individual runs below
+predate local defence.
+
+### Independent attacks and fading surprise
+
+The individual trial gives each soldier one target. Up to three soldiers in
+reach can attack a defender at 100%, 70% and 40% effectiveness. Their clocks
+are independent in **Individual exchanges**. The first three seconds blend
+opening surprise with the soldier's actual exposure. Both sides then rely
+on individual facing. See [the rules](../../godot/COMBAT.md) for spacing,
+timer resets and simultaneous casualties.
+
+[360 battles](melee-independent.csv), seeds 17–46, 60 m separation, fire
+held, 240 soldiers per side. All finished within 180 seconds. Each row
+below covers 30 individual runs. The loss columns count the first 20 s
+from observed contact including initial impact. Rout time starts at
+battle start. The earlier comparison below used a paired roll.
+
+| Angle | Blue / Red losses | Mean impact losses | Blue wins | Mean first rout (s) |
+|---:|---:|---:|---:|---:|
+| 0° | 25.4 / 34.7 | 7.3 | 30 | 87.4 |
+| 45° | 9.3 / 9.4 | 0 | 19 | 111.8 |
+| 90° | 6.6 / 9.0 | 0 | 30 | 104.3 |
+| 180° | 23.3 / 42.1 | 11.8 | 30 | 72.6 |
+
+The 90° attack still wins, but average rout time increased from 81.3 to
+104.3 s. Frontal dominance also persists with no defensive fire. The
+one-off charge remains a separate balance question. Grouped rolls produced
+25 Blue wins, four Red wins and one draw at 45°. This is a different
+distribution from individual timing. In the new CSV, fighter_seconds
+counts active outgoing reservations. The secondary and third columns
+count attacks within the total, including misses.
+
+[Dense contact timings](melee-independent-timings.csv) use the same headless
+setup as the earlier trial. Mean of two runs, average tick / p95 in ms.
+
+| Battalions | Pulse | Individual | Grouped |
+|---:|---:|---:|---:|
+| 12 | 2.30 / 2.75 | 2.39 / 2.76 | 2.38 / 2.76 |
+| 24 | 4.83 / 5.76 | 4.88 / 5.58 | 5.02 / 5.79 |
+| 36 | 7.09 / 8.27 | 7.40 / 8.31 | 7.35 / 8.38 |
+| 60 | 11.86 / 13.48 | 12.60 / 13.98 | 12.43 / 13.82 |
+
+### Earlier paired exchange baseline
+
+[270 battles](melee-exchanges.csv), seeds 17–46, same starting setup as
+the angled baseline. The attacker alternates unit IDs. Losses are means for
+Blue charging / Red holding over the first 20 s beginning at the first
+observed physical contact. They include impact. Rout time starts at battle
+start. The rate counts sustained casualties per 100 paired fighter-seconds
+(two fighters per pair, excluding helpers). Contact evolves independently
+after the first rolls. No trial hit the 180 s limit.
+
+| Angle | Mode | Blue / Red losses | Blue wins of 30 | Mean first rout (s) | Rate |
+|---:|---|---:|---:|---:|---:|
+| 0° | Pulse | 27.2 / 34.5 | 30 | 93.9 | — |
+| 0° | Individual | 24.5 / 38.8 | 30 | 82.9 | 0.86 |
+| 0° | Grouped | 26.3 / 35.9 | 29 | 84.9 | 0.88 |
+| 45° | Pulse | 16.1 / 21.7 | 29 | 86.7 | — |
+| 45° | Individual | 10.1 / 10.7 | 18 | 111.3 | 0.83 |
+| 45° | Grouped | 11.0 / 10.8 | 19 | 112.5 | 0.84 |
+| 90° | Pulse | 9.1 / 52.6 | 30 | 40.4 | — |
+| 90° | Individual | 6.9 / 12.5 | 30 | 81.3 | 1.32 |
+| 90° | Grouped | 7.6 / 13.9 | 30 | 77.3 | 1.47 |
+
+The frontal individual result changes combined early losses by +2.6%.
+Both sides stay within 15% separately. Initial impact averaged 7.27 frontal
+casualties for all modes and zero at these other two angles. The existing
+charge controller still needs room for a run-up. The [same frontal seeds with
+IDs reversed](melee-exchanges-swap.csv) changed individual Blue losses by
+at most one and Red losses by zero at 20 s. This checks unit ordering, not
+army symmetry.
+
+The flank remains dangerous per engaged fighter, but fewer soldiers can
+participate early. At 45° the exchange is much more even. Eighteen individual
+fights were unresolved at 120 s, yet all had a rout by 134 s. Before wider
+rollout, inspect oblique exposure and support, especially where a small
+part of a company is surrounded. Soldier pairing is greedy in stable order,
+so a first opponent can keep an eligible fighter while a second one waits.
+These phase 3 results predate the mounted trial. The one-off charge formula and breakthrough logic are separate.
+
+[Simulation timings](melee-exchange-timings.csv) use the dense setup above,
+with separate idle controls, three runs and the same 200 warmup / 120 timed
+ticks. Cells are average mean / average p95 in ms per tick.
+
+| Battalions | Pulse | Individual | Grouped |
+|---:|---:|---:|---:|
+| 12 | 2.23 / 2.61 | 2.43 / 2.86 | 2.35 / 2.78 |
+| 24 | 4.47 / 5.02 | 4.67 / 5.16 | 4.65 / 5.26 |
+| 36 | 6.73 / 7.55 | 7.08 / 7.81 | 6.89 / 7.65 |
+| 60 | 11.37 / 12.61 | 11.71 / 12.76 | 11.70 / 12.91 |
+
+At 60 battalions idle means were 4.01 / 4.11 / 4.02 ms, all allocating
+332,728 bytes per tick on the simulation thread. Dense allocation rose
+from 340,546 to 347,701 bytes per tick with individual resolution.
+Grouped rolls save little time because they still validate pairs.
+These runs exclude Godot rendering and AI. They cover early fighting on
+open ground. Long siege-like engagements still need profiling.
+
+## Cavalry against batteries · 20 December 2026
+
+The [combat guide](../../godot/COMBAT.md) covers the current rules. A
+charging squadron used to enter melee as much as 6 m from the crew and
+could lose its impact if the gun rectangle had not made contact. The
+new gate uses actual crew positions. Moving out of melee interrupts the
+mover's own strikes and leaves nearby opponents free to attack.
+
+Isolated Vistula check with the stage 3 terrain and commanders from
+campaign seed 1796, battery 103 at (498, 510) holding fire, and National
+Cavalry starting 100 m away. At seed 17, 24 approaches in 15° steps
+registered 24 single impacts, previously 22. The two missing impacts
+were the perpendicular attacks. Testing both flanks with combat seeds
+17–21 gave these means from first registered contact to battery rout.
+
+| Battery order | Seconds before → after | Gunners lost before → after |
+| --- | ---: | ---: |
+| Hold | 109.5 → 58.0 | 8.9 → 6.6 |
+| Move to current position after 5 s | 167.2 → 55.3 | 0 → 7.0 |
+
+The second case isolates order handling without giving the crew a head
+start. Impact shock can break a battery with fewer deaths. On Hold, a mean
+of 5.5 riders were engaged at once after the fix. Participation and damage
+tuning remain separate work. See [battery regressions](../../godot/Simulation.Tests/MountedExchangeTests.cs)
+and [pending strike tests](../../godot/Simulation.Tests/InfantryExchangeTests.cs).
+
+## Oblique cavalry impact
+
+The first mounted trial spread initial casualties across the defending
+regiment and slowed all riders when the first squadron arrived. The
+[revised impact](../../godot/Simulation/Movement/FlexibleMarch.Impact.cs)
+uses one chance per actual rider contact. [Rules and limits](../../godot/COMBAT.md)
+explain who is eligible. Individual and grouped exchanges use this
+behaviour. Campaign uses the same rider checks.
+
+[Matched charges](melee-rear.csv) use Standard Cavalry against a silent
+infantry line at 100 m, seeds 17–26, before and after the change. Sample
+15 s after contact or until battle end. Count each rider with a reserved
+melee attack once, even if they fight several opponents. First participation
+times are seconds from the first impact, with negative values for no match.
+A rider can deliver impact without surviving long enough to make a reservation.
+
+| Red angle | Mean distinct riders A / B / C / D before | After | Mean impact losses before → after |
+| --- | --- | --- | ---: |
+| 180° | 13.5 / 12.2 / 12.4 / 13.7 | 13.7 / 12.6 / 12.4 / 13.6 | 34.6 → 35.6 |
+| 165° | 10.3 / 0 / 2.8 / 13.4 | 13.1 / 12.2 / 12.3 / 13.3 | 34.7 → 37.0 |
+| 155° | 12.2 / 10.2 / 1.0 / 12.4 | 13.5 / 12.8 / 12.7 / 13.8 | 34.7 → 34.7 |
+| 90° | 2.1 / 11.0 / 6.4 / 1.0 | 7.1 / 10.7 / 6.8 / 7.6 | 27.7 → 0.9 |
+
+All four squadrons joined within 2.5 s in all 80 rear approaches after the
+change, including the mirrored approaches. At 90° all four joined within
+8.5 s, but very few horses could physically hit the thin end of the line
+during the charge. Check the balance of flank attacks and rout rates
+before rollout. The 15 s red loss column includes pursuit and is distinct
+from impact losses. Run `bash tools/dotnet.sh run --project godot/Simulation.Runner -c Release -- --melee-trial rear 10`
+to reproduce the current rows.
+
+## Phase 4 measurements
+
+These are historical figures from before per-rider impact. The controls
+and original matchup suite remain available for comparison.
+
+In **Unit Testing Ground** choose **Standard Cavalry**, a holding opponent,
+100 m and **Individual exchanges**. Right-click Red and press **Space**.
+Try 0° against the square to see recoil, then 90° against the line to
+see the squadrons close. Test all four square faces by rotating Red.
+For the column test, put Blue in Column and finish reforming before
+attacking. **R** restores the scenario's starting formations.
+
+[200 samples](melee-formations.csv) cover ten matchups, seeds 17–26,
+both Old (company pulses) and Trial (individual exchanges). Blue attacks
+from 100 m on clear flat ground, guns silent. Count total losses including
+impact and pursuit through 30 s after first engagement or earlier battle
+end. The last column averages each run's peak number of Blue models
+with an outgoing attack reserved, after casualty removal. It excludes
+the initial charge. These measurements do not establish win rates.
+
+| Blue vs holding Red | Angle | Old losses Blue / Red | Trial losses Blue / Red | Peak Blue fighters |
+| --- | ---: | ---: | ---: | ---: |
+| Cavalry vs infantry line | 0° | 20.6 / 7.6 | 4.9 / 3.5 | 30.9 |
+| Cavalry vs infantry line | 90° | 4.0 / 36.6 | 1.4 / 34.6 | 27.2 |
+| Cavalry vs infantry line | 180° | 7.0 / 88.2 | 5.6 / 89.1 | 49.9 |
+| Cavalry vs cavalry line | 0° | 12.1 / 47.9 | 4.1 / 32.4 | 48.1 |
+| Cavalry vs infantry square | 0° | 13.2 / 6.8 | 1.4 / 2.6 | 12.1 |
+| Infantry line vs square | 45° | 19.4 / 46.0 | 8.8 / 12.0 | 42.2 |
+| Infantry line vs cavalry | 0° | 10.4 / 31.7 | 7.4 / 28.2 | 129.7 |
+| Infantry line vs column | 0° | 41.6 / 35.7 | 3.7 / 10.0 | 26.3 |
+| Infantry column vs line | 0° | 8.6 / 39.5 | 3.3 / 3.7 | 9.3 |
+| Cavalry column vs infantry line | 90° | 27.2 / 28.7 | 1.0 / 13.9 | 4.0 |
+
+Reproduce from the repository root with
+`bash tools/dotnet.sh run --project godot/Simulation.Runner -c Release -- --melee-trial formations 10`.
+CSV times are seconds since start. A negative time means no observation.
+Pulses have no individual reservations. The sections column counts distinct
+attacking companies or squadrons over the sample. A result of **sample**
+means the observation stopped without declaring a winner.
+
+Every cavalry trial delivered one initial impact. All frontal cavalry
+charges against steady infantry lines and squares recoiled. In these
+two cases about 21 s elapsed before riders re-engaged in striking reach.
+Earlier pulses could apply losses during recoil. Check whether failed
+charges are now too cheap before changing live battle defaults. A mounted
+column can reach its first model contact a tick later than the old
+rectangle-only check. Infantry columns fed only the leading company in
+these samples. The 45° infantry attack on square made sustained contact
+without a separate charge impact.
+
+The [tests](../../godot/Simulation.Tests/MountedExchangeTests.cs) cover
+turning, rider spacing, seeded repetition, a contested bridge, explicit
+withdrawal, pursuit, all square faces and mixed opponents. A fresh rear
+charge can break light or irregular defenders immediately, so the sustained
+mixed tests start on cooldown. [Combat rules](../../godot/COMBAT.md)
+describe reach, movement limits and the artillery exception. The 72
+recorded infantry defence rows in [phase 3](melee-defence.csv) reproduced
+exactly after this extension. Visual assessment in a rendered game and
+performance tests at army scale remain open.
+
+## Implementation sequence
+
+### 0 · Make contact observable
+
+- [x] Record the angled infantry baseline above.
+- [ ] Add a repeatable headless runner with mirrored approaches, army and ID swaps, both sides charging, a fixed defender, and the same cases without damage for movement diagnosis. Record charge start, cancellation reason, first contact, impact and release separately. A short approach may legitimately produce no impact.
+- [ ] Add a selected-unit overlay for each group's assigned frontage, remaining distance, fighters, supports, blocked files, reason for waiting and time since progress. Draw actual reach and target links on request. Keep debug scans out of normal ticks.
+
+### 1 · Keep the assault moving
+
+- [x] Start with infantry Line on open ground. Preserve the player's designated enemy separately from the transient opponent reported by combat. Keep a company assignment across first impact and casualty pulses. Allow at most one impact per regiment charge sequence. Late companies join sustained combat without refreshing the impact.
+- [x] Derive short exposed segments from occupied enemy files. Assign each approaching company a reachable segment using distance, turning, friendly claims, continuity and available width. Preserve left-to-right order where possible. Reserve capacity locally across friendly attackers, release it on invalidation and review stalled assignments. Never make a distant unit own a lane indefinitely.
+- [x] Reuse company paths for the approach and as a fallback for obstructed files. Use battalion bounds for broad searches. Check terrain along each local step, then test the destination against occupied positions at tick start. Use the existing crossing controller over water.
+- [ ] Stress-test dense opposing charges and split approaches around narrow obstacles. Spacing checks use short fixed steps, without continuous collision between two moving soldiers. A blocked long route can still require a battalion replan.
+- [x] Separate Charge from Hold, Fire At and ordinary ranged Attack. Unsplit melee-only units retain their existing approach. Hold permits nearby defence without pursuing. Move, Withdraw, Disengage, rout and target loss cancel incompatible assignments. A routing target leaves local assault handling.
+
+**Pass condition.** On an open oblique approach, each surviving attacking company is fighting, making measurable progress towards a separate opening, or supporting a genuinely full front. Flag two seconds of waiting with reachable space as a diagnostic. Check the defender's free wing still holds and fires. Keep existing damage rolls for this phase.
+
+### 2 · Let soldiers find space
+
+- [x] Within a closing company, keep a valid opponent or search a few nearby grid cells. Score a short list by reachable distance, facing, free space and existing claimants. Try the next candidate if a wall blocks the closest one. Prefer a free neighbour over joining a crowd.
+- [x] Give each fighter one primary opponent. Allow one nearby helper where space permits. Other soldiers follow their file, protect a side or fill the next vacancy. Let charging files sidestep blockers and seek openings within the local search radius. Limit defender drift to the local breach. Keep separation and a single movement budget per tick.
+- [x] Recheck reach and barriers every tick, stagger expensive searches and invalidate dead or detached identities immediately. Check regiment ID and the living soldier object, breaking ties by stable Identity. Array indices change after casualties. Compute desired steps from a common snapshot, resolve conflicts in stable order, then refresh contact geometry.
+- [x] At separation, release opponents and return survivors from their actual positions. Use the existing cohesion and reform rules. Prevent snap-back, repeated melee entry effects and continuous movement through a retreat order.
+
+**Manual check still needed.** Use **Unit Testing Ground → Infantry line · Hold fire** with **Standard Line Infantry** at 60 m. Start paused, press **B** then **Space**. Watch 45°, 75° and 90° in both views. Look for an expanding front where space exists, bounded crowding, replacements stepping forward and no ring around a single victim. Use Custom Battle for narrow lanes, a wall and two attackers. Check casualties mid-approach and withdrawal. Record time to reform.
+
+### 3 · Replace sustained infantry casualty rolls
+
+- [x] Compare two alternatives with the same starting contact, then allow casualties to change the fight. **Local exchanges** are the trial default. **Grouped exchanges** remain a comparison option. Both use the same contact rules, existing morale events and casualty identities.
+- [x] Persist individual targets and stagger each fighter's next opportunity over 1–3 s. Revalidate identities, distance, terrain, orders and morale. Give at most three spaced attackers independent strikes. One soldier cannot double their attack by fighting on several fronts.
+- [x] Decay formation-based surprise over three seconds. Retain exposure from the actual direction of each incoming attack. Remove passive helper and neighbour bonuses.
+- [x] Evaluate due exchanges from one tick snapshot. Deduplicate victims, then apply losses in a stable batch per attacker and victim regiment. Invalidate lost identities before the next step. Reuse seeded simulation randomness and existing damage attribution. Do not also run the old sustained pulse for the same fight.
+- [x] For grouped exchanges, count actual engaged files and limited support on each segment. Roll once per segment with fractional rounding and select victims from reachable exposed identities. Never enforce a minimum kill per pair. Compare outcomes, tick cost and how often casualties visibly match contact.
+- [x] Reuse melee skill, damage, shock, local cohesion, terrain, fatigue where supported, commander modifiers and morale state once each. Evaluate flank exposure from the local defended front, without erasing surprise when a single model turns. Test bounded pressure from multiple sides separately. Keep immediate impact distinct from sustained fighting. Aggregate morale shocks so many small exchanges cannot multiply a battalion-wide penalty.
+
+**Pass condition.** Zero casualties from proximity alone, walls, stale pairs or duplicate victims. Preserve front-on casualty rates within a provisional 15% across at least 30 paired seeds before tuning flanks. Compare rout times, loss distribution, casualties per fighter-second and attacker ID bias. Preserve a reason to maintain formation.
+
+### 4 · Extend to squadrons and special formations
+
+- [x] Give riders wider personal space, turning limits and their own contact distances measured against model spacing. Preserve gait, fatigue, charge, recoil and pursuit. A squadron can close only while the regiment is committed. Never give it another charge impact. Make mounted rendering follow the simulation where local movement is authoritative.
+- [x] Square defends each face without peeling off to chase. Column feeds from the head without projecting rear strength through the front. Preserve crossing lanes. Test mixed fights against loose infantry, militia, Scythemen and batteries. Do not treat gun positions as individual crew members. Keep the existing crew resolution until crew contact is represented.
+
+### 5 · Performance and rollout
+
+- [x] Open exchanges to Custom Battle. Compare **Squadron Rear Charges** with both timing settings in **Melee**. [Custom melee tests](../../godot/Simulation.Tests/CustomMeleeTests.cs) check the saved rules, deployment orders and three simultaneous impacts. Campaign uses individual exchanges.
+
+- [ ] Compare current, movement-only and new resolution builds under identical seeds and orders. Run 12, 24, 36 and 60 regiments with little contact and with simultaneous dense fighting. Include the farm, Vistula crossing, Two Eagles and a mounted engagement. Measure simulation mean and p95 tick, allocations, contact searches, replans, due exchanges and Godot frame time separately.
+- [ ] Use active fronts only, reuse buffers and spatial grids, stagger decisions by stable ID, and batch survivor compaction. No per-soldier scene physics or long-range path searches. Initial target under 10% added p95 tick cost in dense fights and negligible idle cost. Reassess after profiling. Use one deterministic resolution mode per test build, never switch based on frame rate.
+- [ ] Extend [company](../../godot/Simulation.Tests/CompanyMeleeTests.cs), [retention](../../godot/Simulation.Tests/MeleeRetentionTests.cs) and [squadron](../../godot/Simulation.Tests/IndependentSquadronTests.cs) tests. Check repeated runs, independent fire, manual orders, battle reports, campaign carryover and 2D/3D agreement. Trial in Custom Battle before changing campaign defaults.
+
+### Later · Breakthroughs
+
+Keep a record of sustained gaps, local pressure, depth and cohesion. Once contact and casualties are stable, test when a real gap allows riders or infantry through, how a line closes behind them, and what happens to isolated groups. Until then an empty rectangle alone never authorizes a breakthrough.

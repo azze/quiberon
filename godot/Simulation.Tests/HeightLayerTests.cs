@@ -35,13 +35,17 @@ public class HeightLayerTests
             Blue=new(){["infantry"]=1}, Red=new(){["infantry"]=1}
         };
         var restored = BattleConfiguration.Parse(original.Prepare().ToJson()).Prepare();
-        var battle = restored.Scenario().Create();
+        // Spawn the whole line on the slope so each company's footprint is sampled there.
+        var scenario = restored.Scenario();
+        var units = scenario.Units.ToArray();
+        units[0] = units[0] with { Position = new(129,120) };
+        var battle = (scenario with { Units = units }).Create(planArmyDeployment:false);
         var map = battle.Terrain;
         Assert.False(map.Empty);
         Assert.Equal(16, map.Elevation(new(140,120)));
         Assert.False(map.Visibility(new(90,120),new(190,120)).Visible);
         var unit = battle.Units[0];
-        unit.Position = new(129,120);
+        Assert.All(unit.Companies!, c => Assert.Equal(129, c.Position.X, 6));
         var uphill = map.MovementEffect(unit, new(1,0));
         Assert.True(uphill.Grade>0);
         Assert.True(uphill.Speed<1);

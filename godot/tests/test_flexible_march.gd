@@ -26,6 +26,8 @@ func run() -> void:
     viewer.units.selected=0
     var initial: Object=viewer.playback.current.units[0]
     check(initial.march_positions.size()==36,"All soldiers are present in the initial live frame")
+    var ghost: Dictionary=viewer.playback.backend.GetFlexibleMarchPreview(0,Vector2(235,120),1.2)
+    check(ghost.position==Vector2(235,120) and ghost.slots.size()==36,"The live preview carries the destination and all slots")
     check(viewer.playback.issue_move(0,Vector2(235,120),1.2),"A new arrival facing can be queued while paused")
     viewer.refresh_frame()
     check(viewer.playback.tick==0 and viewer.march_destination_preview.active and viewer.march_destination_preview.slots.size()==36,"The outline and all slots appear before moving or advancing the clock")
@@ -111,7 +113,7 @@ func run() -> void:
             viewer.units.visuals[id].capacity==240 and viewer.units.visuals[id].visible_count==240 and
             viewer.units.visuals[id].figures.multimesh.visible_instance_count==240,
             "Shared-trial infantry shows all 240 figures during the crossing")
-    check(viewer.units.visuals[2].capacity==viewer.presentation.figures_per_regiment,"Ordinary infantry uses the standard figure budget")
+    check(viewer.units.visuals[2].visible_count==viewer.playback.current.units[2].strength,"Supporting infantry also uses one model per soldier")
     check(viewer.playback.issue_hold(0),"Issue Hold to the first trial regiment")
     check(viewer.playback.current.units[0].march_target==null and viewer.playback.current.units[1].march_target!=null,
         "Queued orders update only their own regiment's preview")
@@ -136,7 +138,8 @@ func run() -> void:
         if layout=="flexible-cross-off-axis":
             var east: Object=viewer.playback.current.units[0]
             var west: Object=viewer.playback.current.units[1]
-            check(east.movement_state=="marching through traffic" and west.movement_state=="marching through traffic",
+            check(east.movement_state=="moving through friendly troops" and west.movement_state=="moving through friendly troops"
+                and east.friendly_contact>0 and west.friendly_contact>0,
                 "Both off-axis columns are marching")
             var gap := INF
             for a: Vector2 in east.march_positions:

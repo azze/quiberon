@@ -6,7 +6,7 @@ public class MovementTests
 {
     private static Regiment Unit(int id = 0, string kind = "infantry", Vec2? position = null, int army = 0) => new(id, army, $"Regiment {id}", Archetypes.Get(kind), position ?? new(300, 300));
     private static void Steps(BattleSimulation battle, int count) { for (int i = 0; i < count; i++) battle.Step(); }
-    [Fact] public void GeometryAndFacingUsePythonConvention()
+    [Fact] public void GeometryAndFacingUseBattlefieldAxes()
     {
         Assert.True((Vec2.Direction(Math.PI / 2) - new Vec2(0, 1)).Length < 1e-12);
         Assert.Equal(-Math.PI, Vec2.AngleDelta(0, Math.PI));
@@ -25,10 +25,13 @@ public class MovementTests
         Assert.Equal(300.21,u.Position.X,8);Assert.Equal(2.1,u.Speed,8);Assert.Equal(.1,battle.Time);
         Steps(battle,150);Assert.True((u.Position-new Vec2(310,300)).Length<1);Assert.Equal(OrderKind.Move,u.Order.Kind);Assert.Equal("arrived",u.MovementState);
     }
-    [Fact] public void TurningIsRateLimitedAndCostsCohesion()
+    [Fact] public void MarchTurnIsRateLimited()
     {
-        var u=Unit();MovementSystem.TurnTo(u,-Math.PI/2);
-        Assert.Equal(-.65*.65*.1,u.Facing,10);Assert.InRange(u.Cohesion,99,100);Assert.True(u.Cohesion<100);
+        var u=Unit();
+        var battle=new BattleSimulation([u]);
+        battle.Issue(new(0,new(OrderKind.Move,new(300,200))));
+        battle.Step();
+        Assert.Equal(-u.Archetype.TurnRate*Rules.Dt,u.Facing,10);
     }
     [Theory]
     [InlineData(110,false)]
@@ -68,7 +71,7 @@ public class MovementTests
     [Fact] public void ArrivalFacingStillTurnsGradually()
     {
         var u=Unit();var battle=new BattleSimulation([u]);battle.Issue(new(0,new(OrderKind.Move,u.Position,Math.PI/2)));battle.Step();
-        Assert.True(u.Facing>0 && u.Facing<Math.PI/2);Steps(battle,100);Assert.True(Math.Abs(Vec2.AngleDelta(u.Facing,Math.PI/2))<1e-8);
+        Assert.Contains(battle.March(0)!.Snapshot(),s=>Math.Abs(s.Facing)>0 && Math.Abs(s.Facing)<Math.PI/2);Steps(battle,300);Assert.True(Math.Abs(Vec2.AngleDelta(u.Facing,Math.PI/2))<1e-8);
     }
     [Fact] public void DirectionAndCategoryAffectCongestion()
     {
@@ -86,8 +89,8 @@ public class MovementTests
     [Fact] public void StationarySeparationIsGradualStableAndRespectsHoldPriority()
     {
         var a=Unit();var b=Unit(1);var battle=new BattleSimulation([a,b]);battle.Issue(new(0,new(OrderKind.Hold)));var anchor=a.Position;
-        Steps(battle,15);Assert.Equal(anchor,b.Position);Steps(battle,300);
-        Assert.Equal(anchor,a.Position);Assert.Equal(OrderKind.Hold,b.Order.Kind);Assert.True(OrientedRect.IntersectionArea(a.Rect,b.Rect)<.01);
+        Steps(battle,15);Assert.InRange((b.Position-anchor).Length,0,1.5);Steps(battle,300);
+        Assert.InRange((a.Position-anchor).Length,0,1.5);Assert.Equal(OrderKind.Hold,b.Order.Kind);Assert.True(OrientedRect.IntersectionArea(a.Rect,b.Rect)<.01);
         var final=b.Position;Steps(battle,200);Assert.True((b.Position-final).Length<.05);
     }
     [Fact] public void ConflictingMoveOrdersKeepTheirPreferredDestination()
@@ -106,7 +109,7 @@ public class MovementTests
     [Fact] public void EnemyContactDoesNotAllowPassingThrough()
     {
         var a=Unit(position:new(400,300));var b=Unit(1,position:new(480,300),army:1);var battle=new BattleSimulation([a,b]);battle.Issue(new(0,new(OrderKind.Move,new(900,300))));
-        Steps(battle,1200);Assert.True(a.Position.X<b.Position.X);Assert.True(OrientedRect.IntersectionArea(a.Rect,b.Rect)<.1);Assert.Equal(240,a.Strength);Assert.Equal(240,b.Strength);
+        Steps(battle,1200);Assert.True(a.Position.X<b.Position.X);Assert.All(battle.March(0)!.Snapshot(),s=>Assert.False(b.Rect.Contains(s.Position)));Assert.Equal(240,a.Strength);Assert.Equal(240,b.Strength);
     }
     [Fact] public void BattlefieldBoundsAccountForOrientedFootprints()
     {
@@ -160,28 +163,26 @@ public class MovementTests
     [InlineData("straight")] [InlineData("turning")] [InlineData("formation")] [InlineData("friendly-crossing")]
     [InlineData("cavalry-overtaking")] [InlineData("stationary-separation")] [InlineData("destination-conflict")]
     [InlineData("congested")] [InlineData("boundaries")] [InlineData("artillery-march")] [InlineData("woodland-march")]
-    public void PythonReferencesMatchAndCSharpIsDeterministic(string name)
+    public void MovementSnapshotsRepeatForIdenticalOrders(string name)
     {
-        string folder=Path.Combine(AppContext.BaseDirectory,"fixtures");var definition=ScenarioDefinition.Load(Path.Combine(folder,name+".json"));
+        var definition=ScenarioDefinition.Load(Path.Combine(AppContext.BaseDirectory,"fixtures",name+".json"));
+        var ticks=definition.SampleTicks.ToHashSet();
+        int lastTick=(int)Math.Round(definition.Duration/Rules.Dt);
+        ticks.Add(lastTick);
         string Run()
         {
-            var battle=definition.CreatePythonReference();var frames=new List<BattleSnapshot>();var ticks=definition.SampleTicks.ToHashSet();ticks.Add((int)Math.Round(definition.Duration*10));
-            for(;;){if(ticks.Contains(battle.Tick))frames.Add(battle.Snapshot());if(battle.Time>=definition.Duration)break;definition.IssueScheduled(battle);battle.Step();}
-            return JsonSerializer.Serialize(new{name=definition.Name,snapshots=frames},ScenarioJson.Options);
+            var battle=definition.Create();
+            var frames=new List<BattleSnapshot>();
+            while (true)
+            {
+                if (ticks.Contains(battle.Tick)) frames.Add(battle.Snapshot());
+                if (battle.Tick>=lastTick || battle.Result!=null) break;
+                definition.IssueScheduled(battle);
+                battle.Step();
+            }
+            Assert.Equal(lastTick,battle.Tick);
+            return JsonSerializer.Serialize(frames,ScenarioJson.Options);
         }
-        string actual=Run();Assert.Equal(actual,Run());
-        using var expected=JsonDocument.Parse(File.ReadAllText(Path.Combine(folder,"references",name+".json")));
-        using var result=JsonDocument.Parse(actual);Compare(expected.RootElement,result.RootElement,name);
-    }
-    private static void Compare(JsonElement expected,JsonElement actual,string path)
-    {
-        switch(expected.ValueKind)
-        {
-            case JsonValueKind.Object:foreach(var p in expected.EnumerateObject())Compare(p.Value,actual.GetProperty(p.Name),path+"."+p.Name);break;
-            case JsonValueKind.Array:
-                Assert.Equal(expected.GetArrayLength(),actual.GetArrayLength());int i=0;foreach(var item in expected.EnumerateArray()){Compare(item,actual[i],path+$"[{i}]");i++;}break;
-            case JsonValueKind.Number:Assert.True(double.IsFinite(actual.GetDouble())&&Math.Abs(expected.GetDouble()-actual.GetDouble())<=1e-5,$"{path}: {expected} != {actual}");break;
-            default:Assert.Equal(expected.ToString(),actual.ToString());break;
-        }
+        Assert.Equal(Run(),Run());
     }
 }

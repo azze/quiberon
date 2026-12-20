@@ -5,21 +5,63 @@ public readonly record struct VolleyCalculation(int Shots,double Probability,dou
 public readonly record struct MeleeCalculation(double Power,double Shock,double Flank,double Terrain);
 
 /// <summary>Shared musket, damage and sustained-melee rules from combat.py; no army AI planner.</summary>
-public sealed class CombatSystem(BattleSimulation battle)
+public sealed partial class CombatSystem(BattleSimulation battle)
 {
     private SpatialIndex? index;
     private readonly Dictionary<int,int> groups=new();
     private bool groupsDirty=true;
-    private readonly Dictionary<(int,int),int> meleeNext=new();
     private HashSet<(int,int)> engaged=new(),contacts=new();
     public int EngagementCount=>engaged.Count;
-    public bool IsEngaged(Regiment a,Regiment b)=>a.Active && b.Active && engaged.Contains(Key(a,b)) && OrientedRect.Touching(a.Rect,b.Rect,battle.Rules.MeleeDisengageDistance);
+    public bool IsEngaged(Regiment a,Regiment b)=>a.Active && b.Active && engaged.Contains(Key(a,b)) && (fronts.ContainsKey(Key(a,b)) || a.Touching(b,battle.Rules.MeleeDisengageDistance));
     public void PreparePhase(IReadOnlyList<Regiment> active)
     { index=active.Count>=12?new SpatialIndex(active):null;groupsDirty=true; }
     public Visibility Sight(Regiment a,Regiment b)
     =>SightFrom(a,b,a.Position);
-    public Visibility SightFrom(Regiment a,Regiment b,Vec2 origin)
-    {double opacity=HistoricalCommanders.Has(a,"cossack_screen")?.9:1;if(battle.Rules.SpecialistsEnabled && battle.Terrain.Forests.Count>0){opacity*=1+(b.Archetype.Concealment-1)*battle.Terrain.ForestDensity(b.Position);opacity*=1-(1-a.Archetype.ForestVision)*battle.Terrain.ForestDensity(origin);}return battle.Visibility.Query(origin,b.Position,opacity);}
+    public Visibility SightFrom(Regiment a, Regiment b, Vec2 origin) =>
+        InfantrySight(a, b, origin, out _);
+
+    private Visibility InfantrySight(Regiment a, Regiment b, Vec2 origin, out double openShare)
+    {
+        double opacity = HistoricalCommanders.Has(a, "cossack_screen") ? .9 : 1;
+        if (battle.Rules.SpecialistsEnabled && battle.Terrain.Forests.Count > 0)
+        {
+            opacity *= 1 + (b.Archetype.Concealment - 1) * battle.Terrain.ForestDensity(b.Position);
+            opacity *= 1 - (1 - a.Archetype.ForestVision) * battle.Terrain.ForestDensity(origin);
+        }
+        var centre = battle.Visibility.Query(origin, b.Position, opacity);
+        openShare = 1;
+        if (battle.Terrain.Environment.Buildings.Count == 0 || !battle.UsesSharedMarch(a.Id) ||
+            a.Archetype.Category != UnitCategory.Infantry || a.FiringRange <= 0 ||
+            (!centre.Visible && centre.Reason != "building")) return centre;
+
+        // Pair corresponding files across the two frontages. Reverse one side
+        // for opposing lines so every ray doesn't cross the same central point.
+        var side = origin == a.Position ? a.Rect.Side : Vec2.Direction(Vec2.AngleTo(origin, b.Position) + Math.PI / 2);
+        var endSide = b.Rect.Side;
+        if (side.Dot(endSide) < 0) endSide *= -1;
+        double pad = .4 * Math.Max(a.Width, b.Width);
+        if (!battle.Terrain.Environment.Farm.Near(new(Math.Min(origin.X,b.Position.X)-pad,
+            Math.Min(origin.Y,b.Position.Y)-pad, Math.Max(origin.X,b.Position.X)+pad,
+            Math.Max(origin.Y,b.Position.Y)+pad))) return centre;
+        int open = centre.Visible ? 1 : 0;
+        bool building = centre.Reason == "building";
+        double transmission = centre.Transmission, vegetation = centre.Vegetation;
+        for (int i = -2; i <= 2; i++)
+        {
+            if (i == 0) continue;
+            var ray = battle.Visibility.Query(origin + side * (.2 * i * a.Width),
+                b.Position + endSide * (.2 * i * b.Width), opacity);
+            building |= ray.Reason == "building";
+            if (!ray.Visible) continue;
+            open++;
+            transmission += ray.Transmission;
+            vegetation += ray.Vegetation;
+        }
+        if (!building) return centre;
+        openShare = open / 5.0;
+        if (open == 0) return centre with { Transmission = 0 };
+        return new(true, transmission / open, vegetation / open, "partial building cover");
+    }
     private static bool Enemy(Regiment a,Regiment? b)=>b is {Active:true} && a.Id!=b.Id && a.Army!=b.Army;
     public Regiment? Designated(Regiment u)=>u.Order.Kind is OrderKind.Attack or OrderKind.Charge or OrderKind.Pursue or OrderKind.FireAt && Enemy(u,battle.Unit(u.Order.TargetId??-1))?battle.Unit(u.Order.TargetId!.Value):null;
     public IEnumerable<Regiment> Nearby(Vec2 point,double radius)=>Candidates(point,point,radius);
@@ -32,13 +74,15 @@ public sealed class CombatSystem(BattleSimulation battle)
     }
     public void FaceThreat(Regiment u,Vec2 point)
     {
-        if(u.AboutTurnTicks>0 || battle.Navigation.OnBridge(u) is not null || u.Navigation.Route.Count>0 || u.InfantryCharging || u.TransitionLeft>0 || u.SettlingFacing is not null || battle.Rules.CavalryEnabled && u.Archetype.Category==UnitCategory.Cavalry && u.CavalryState is CavalryState.Charging or CavalryState.Recoil or CavalryState.Reforming)return;
-        double heading=Vec2.AngleTo(u.Position,point);
-        if(battle.TryFlexibleAim(u,heading))return;
-        double limit=u.Archetype.TurnRate*.65*Rules.Dt;
-        double turn=Math.Clamp(Vec2.AngleDelta(u.Facing,heading),-limit,limit);
-        u.Facing+=turn;if(turn!=0)groupsDirty=true;
+        if(u.AboutTurnTicks>0 || battle.Navigation.OnBridge(u) is not null || u.Navigation.InTransit || u.InfantryCharging || u.TransitionLeft>0 || u.SettlingFacing is not null || battle.Rules.CavalryEnabled && u.Archetype.Category==UnitCategory.Cavalry && u.CavalryState is CavalryState.Charging or CavalryState.Recoil or CavalryState.Reforming)return;
+        // Dress the existing four faces on a halt. Never wheel the whole
+        // square to follow a target already covered by another face.
+        double heading=u.CompanySquare ? u.Facing : Vec2.AngleTo(u.Position,point);
+        battle.TryFlexibleAim(u,heading);
     }
+    internal double EngagementRange(Regiment u) => u.FiringRange *
+        (Designated(u) != null ? 1 : battle.Ai.Autonomous(u) ? CommanderSystem.Policy(u).FiringDistance : .85);
+
     public Vec2? Intent(Regiment u)
     {
         u.TargetId=null;u.PursuitId=null;u.SightState="none";
@@ -63,8 +107,10 @@ public sealed class CombatSystem(BattleSimulation battle)
         var target=Designated(u)??NearestVisible(u);
         if(target is not null)
         {
-            u.TargetId=target.Id;var sight=Sight(u,target);
-            u.SightState=sight.Visible?sight.State:sight.Reason;u.SightTransmission=sight.Transmission;
+            u.TargetId=target.Id;
+            var sight=InfantrySight(u,target,u.Position,out double openShare);
+            u.SightState=sight.Visible && openShare==1 ? sight.State : sight.Reason;
+            u.SightTransmission=sight.Transmission;
             if(sight.Visible)u.LastSeenTargetPosition=target.Position;
             else if(battle.Rules.MoraleEnabled)u.TargetId=null;
         }
@@ -73,12 +119,25 @@ public sealed class CombatSystem(BattleSimulation battle)
         if(u.Order.Kind==OrderKind.Skirmish && battle.Rules.AiEnabled && target is not null)return battle.Ai.Skirmish(u,target);
         if(u.Order.Kind is OrderKind.Attack or OrderKind.Advance or OrderKind.Charge or OrderKind.Pursue or OrderKind.FireAt)
         {
+            if (u.CompanyFronts && u.Order.Kind != OrderKind.Charge && u.Companies!.Any(c=>c.MeleeTargetId.HasValue)) return null;
             if(target is null)return u.Order.Destination;
+            if (!cavalry && u.CompanyFronts && u.Order.Kind is (OrderKind.Attack or OrderKind.Advance or OrderKind.FireAt) &&
+                CompanyContact(u,target) is { } contact)
+            {
+                u.TargetId=target.Id;
+                u.LastSeenTargetPosition=target.Position;
+                u.SightState="company contact";
+                u.SightTransmission=contact.Sight.Transmission;
+                FaceThreat(u,target.Position);
+                return null;
+            }
             if(u.Archetype.Category!=UnitCategory.Artillery && !Sight(u,target).Visible)return u.LastSeenTargetPosition??u.Order.Destination;
             if(u.Order.Kind==OrderKind.FireAt){FaceThreat(u,target.Position);return null;}
             var key=Key(u,target);
             bool pursuing=cavalry && target.State==MoraleState.Routing && u.Cohesion>=battle.Rules.PursuitMinCohesion && u.Fatigue<battle.Rules.PursuitMaxFatigue;
-            if(!pursuing && battle.Tick<=meleeNext.GetValueOrDefault(key,-1) && OrientedRect.Touching(u.Rect,target.Rect)) { FaceThreat(u,target.Position);return null; }
+            if (!cavalry && u.CompanyLine && u.Order.Kind == OrderKind.Charge && target.Archetype.Category == UnitCategory.Infantry)
+                return target.Position;
+            if(!pursuing && !u.InfantryCharging && engaged.Contains(key) && u.Touching(target)) { FaceThreat(u,target.Position);return null; }
             if(cavalry || u.Archetype.MeleeOnly || u.Order.Kind==OrderKind.Charge)return target.Position;
             double range=u.FiringRange, distance=(target.Position-u.Position).Length;
             if(Designated(u) is { } designated && distance<=range)
@@ -87,7 +146,7 @@ public sealed class CombatSystem(BattleSimulation battle)
                 if(blocker?.Army==u.Army)return designated.Position;
                 FaceThreat(u,designated.Position);return null;
             }
-            if(distance<=range*(battle.Ai.Autonomous(u)?CommanderSystem.Policy(u).FiringDistance:.85)){FaceThreat(u,target.Position);return null;}
+            if(distance<=EngagementRange(u)){FaceThreat(u,target.Position);return null;}
             return target.Position;
         }
         if(u.Order.Kind==OrderKind.Defend && u.Order.Destination is { } anchor && (u.Position-anchor).Length>20)return anchor;
@@ -103,7 +162,7 @@ public sealed class CombatSystem(BattleSimulation battle)
         groups.Clear();var active=battle.Units.Where(u=>u.Active).ToArray();
         foreach(var u in active)groups[u.Id]=u.Id;
         int Root(int id){while(groups[id]!=id){groups[id]=groups[groups[id]];id=groups[id];}return id;}
-        foreach(var(a,b) in SpatialIndex.Candidates(active))if(a.Army==b.Army && OrientedRect.Separation(a.Rect,b.Rect)is not null)groups[Root(b.Id)]=Root(a.Id);
+        foreach(var(a,b) in SpatialIndex.Candidates(active))if(a.Army==b.Army && (a.CompanyFronts || b.CompanyFronts ? a.OverlapArea(b)>1e-8 : OrientedRect.Separation(a.Rect,b.Rect)is not null))groups[Root(b.Id)]=Root(a.Id);
         foreach(var u in active)groups[u.Id]=Root(u.Id);
         groupsDirty=false;
     }
@@ -117,7 +176,7 @@ public sealed class CombatSystem(BattleSimulation battle)
         foreach(double fraction in new[]{-.35,0,.35})
         {
             var shift=side*(shooter.Width*fraction);
-            if(OrientedRect.Segment(start+shift,target.Position+shift,obstacle.Rect) is not { } entry)continue;
+            if(obstacle.FirstIntersection(start+shift,target.Position+shift) is not { } entry)continue;
             if(!battle.Terrain.Empty && sourceZ+(targetZ-sourceZ)*entry>obstacleZ+battle.Rules.FriendlyFireClearance)continue;
             covered++;
         }
@@ -131,9 +190,9 @@ public sealed class CombatSystem(BattleSimulation battle)
         foreach(var u in Candidates(start,target.Position))
         {
             if(!u.Active || u.Id==shooter.Id || u.Id==target.Id)continue;
-            if(OrientedRect.Segment(start,target.Position,u.Rect) is not { } entry)continue;
+            if(u.FirstIntersection(start,target.Position) is not { } entry)continue;
             if(groups[u.Id]==groups[target.Id])continue;
-            if(origin is null && groups[u.Id]==groups[shooter.Id] && OrientedRect.IntersectionArea(shooter.Rect,u.Rect)>1e-8)continue;
+            if(origin is null && groups[u.Id]==groups[shooter.Id] && shooter.OverlapArea(u)>1e-8)continue;
             if(u.Army==shooter.Army && (u.Formation==Formation.Skirmish || LaneCover(shooter,target,u,origin)<.99))continue;
             if(entry<first || entry==first && u.Id<best!.Id){first=entry;best=u;}
         }
@@ -147,9 +206,8 @@ public sealed class CombatSystem(BattleSimulation battle)
         {
             if(friend.Id==shooter.Id || !friend.Active || friend.Army!=shooter.Army)continue;
             double density=friend.Formation==Formation.Skirmish?battle.Rules.FriendlyLooseDensity:1;
-            double radius=(shooter.Width+shooter.Depth+friend.Width+friend.Depth)/2;
-            double area=(friend.Position-shooter.Position).Length<radius?OrientedRect.IntersectionArea(shooter.Rect,friend.Rect):0;
-            if(area>1e-8)shared+=Math.Min(1,area/(shooter.Width*shooter.Depth))*density;
+            double area=shooter.OverlapArea(friend);
+            if(area>1e-8)shared+=Math.Min(1,area/shooter.OccupiedArea())*density;
             else cover=Math.Max(cover,LaneCover(shooter,target,friend)*density);
         }
         return Math.Clamp((1-cover)/shared,0,1);
@@ -159,6 +217,7 @@ public sealed class CombatSystem(BattleSimulation battle)
         if (shooter.Archetype.Category == UnitCategory.Artillery && shooter.AvailableGuns == 0) return false;
         if(!battle.Terrain.Environment.InVisibility(shooter.Position,target.Position) || shooter.Archetype.Category==UnitCategory.Artillery && (shooter.TransitCompact || shooter.Navigation.CrossingId.Length>0) || shooter.InfantryCharging || shooter.HoldFire || shooter.Archetype.Category==UnitCategory.Artillery && (shooter.Limbered || shooter.SetupLeft>0))return false;
         if(shooter.Archetype.Weapon is null || !shooter.Effective || !shooter.CombatCapable || !Enemy(shooter,target))return false;
+        if (shooter.CompanyFronts) return CompanyContact(shooter,target) != null;
         double range=shooter.FiringRange;
         if((target.Position-shooter.Position).LengthSquared>range*range || !InArc(shooter,target,battle.Rules.FiringHalfArc))return false;
         if(shooter.Archetype.Category==UnitCategory.Artillery && battle.Ai.Autonomous(shooter) && (!battle.Perceives(shooter,target) || battle.Ai.UnsafeShot(shooter,target)))return false;
@@ -175,10 +234,10 @@ public sealed class CombatSystem(BattleSimulation battle)
             .OrderBy(e=>(e.Position-u.Position).LengthSquared).ThenBy(e=>e.Id).FirstOrDefault(e=>CanFire(u,e) && battle.Perceives(u,e));
     }
     public double ForestCover(Regiment u)=>battle.Terrain.Forests.Count>0?battle.Terrain.MovementEffect(u,Vec2.Zero).Forest:0;
-    private double InfantryTargetExposure(Regiment shooter, Regiment target)
+    private double InfantryTargetExposure(Regiment shooter, Regiment target, Vec2 origin, InfantryCompany? section)
     {
         double formationFactor = target.Formation == Formation.Skirmish ? .65 : 1;
-        if (battle.Rules.UsePythonVolleyReference || shooter.Archetype.Category != UnitCategory.Infantry ||
+        if (shooter.Archetype.Category != UnitCategory.Infantry ||
             target.Archetype.Category != UnitCategory.Infantry) return formationFactor;
 
         const double aimedShare = .35;
@@ -186,13 +245,15 @@ public sealed class CombatSystem(BattleSimulation battle)
         if (march == null || march.Count == 0)
             return formationFactor * (aimedShare + (1 - aimedShare) * target.Strength / target.MaximumStrength);
 
-        var direction = (target.Position - shooter.Position).Normalized;
+        var body = section?.Rect ?? target.Rect;
+        var direction = (body.Position - origin).Normalized;
         var side = new Vec2(-direction.Y, direction.X);
         // Keep holes inside the intended frontage, but include stragglers and troops in transit.
-        double right = Math.Max(1, target.Rect.Extent(side)), left = -right;
+        double right = Math.Max(1, body.Extent(side)), left = -right;
         for (int i = 0; i < march.Count; i++)
         {
-            double across = (march.PositionAt(i) - target.Position).Dot(side);
+            if (section != null && march.CompanyAt(i) != section.Index) continue;
+            double across = (march.PositionAt(i) - body.Position).Dot(side);
             left = Math.Min(left, across - march.AgentRadius);
             right = Math.Max(right, across + march.AgentRadius);
         }
@@ -203,7 +264,8 @@ public sealed class CombatSystem(BattleSimulation battle)
         counts.Clear();
         for (int i = 0; i < march.Count; i++)
         {
-            double across = (march.PositionAt(i) - target.Position).Dot(side);
+            if (section != null && march.CompanyAt(i) != section.Index) continue;
+            double across = (march.PositionAt(i) - body.Position).Dot(side);
             int lane = Math.Clamp((int)((across - left) * lanes / width), 0, lanes - 1);
             counts[lane]++;
         }
@@ -225,16 +287,17 @@ public sealed class CombatSystem(BattleSimulation battle)
     public VolleyCalculation CalculateVolley(Regiment u,Regiment target)
     {
         var weapon=u.Archetype.Weapon??throw new InvalidOperationException("Combat-disabled unit");
-        double lane=FriendlyFireFactor(u,target),distance=(target.Position-u.Position).Length;
+        var sight = InfantrySight(u, target, u.Position, out double openShare);
+        double lane=FriendlyFireFactor(u,target)*openShare,distance=(target.Position-u.Position).Length;
         VolleyRank? rank=null;
         double ready;
-        if(!battle.Rules.UsePythonVolleyReference && u.Formation==Formation.Line &&
+        if(u.Formation==Formation.Line &&
             weapon.MagazineCapacity==0 && ScenarioDefinition.IsCompanyInfantry(u.Archetype))
         {
             rank=u.Strength==1?VolleyRank.Front:u.NextLineRank;
             ready=rank==VolleyRank.Front?(u.Strength+1)/2:u.Strength/2;
         }
-        else if(!battle.Rules.UsePythonVolleyReference && u.Formation==Formation.Skirmish &&
+        else if(u.Formation==Formation.Skirmish &&
             u.Archetype.LooseVolleyParticipation is { } participation)
             ready=u.Strength*Math.Clamp(participation,0,1);
         else
@@ -243,23 +306,30 @@ public sealed class CombatSystem(BattleSimulation battle)
             ready=u.Strength*.42*firing;
         }
         int shots=Math.Max(1,(int)(ready*lane*weapon.VolleyFraction));
-        double p=battle.Rules.MusketAccuracy*(1-.65*distance/weapon.Range)*(.3+u.Cohesion/140)*weapon.Accuracy;
+        return new(shots, VolleyProbability(u,target,sight,distance,u.Position),lane,distance,rank);
+    }
+
+    private double VolleyProbability(Regiment u,Regiment target,Visibility sight,double distance,Vec2 origin, bool settled=false, InfantryCompany? section=null, InfantryCompany? source=null)
+    {
+        var weapon=u.Archetype.Weapon!;
+        double p=battle.Rules.MusketAccuracy*(1-.65*distance/weapon.Range)*(.3+(source?.Cohesion ?? u.Cohesion)/140)*weapon.Accuracy;
         if(SpecialistSystem.Has(u,"drill"))p*=.85+.30*SpecialistSystem.Drill(u);
-        p*=Math.Min(1.5,SpecialistSystem.Aimed(u,Sight(u,target).Transmission)*CommanderSystem.Accuracy(u,Sight(u,target).Transmission));
-        p*=InfantryTargetExposure(u,target);
+        p*=Math.Min(1.5,SpecialistSystem.Aimed(u,sight.Transmission)*CommanderSystem.Accuracy(u,sight.Transmission,source));
+        p*=InfantryTargetExposure(u,target,origin,section);
         if(!battle.Terrain.Empty)
         {
-            var sight=Sight(u,target);double cover=ForestCover(u),targetCover=ForestCover(target);
+            double cover=source == null ? ForestCover(u) : battle.Terrain.CompanyForest(source);
+            double targetCover=section == null ? ForestCover(target) : battle.Terrain.CompanyForest(section);
             double depth=Math.Min(1,sight.Vegetation/40),protection=.60*targetCover*Math.Min(1,sight.Vegetation/4);
             var a=u.Archetype;bool special=battle.Rules.SpecialistsEnabled;
             double transmission=Math.Pow(sight.Transmission,1-(1-(special?a.ForestAim:1))*cover);
             p*=transmission*Math.Max(.1,1-.45*cover*(special?a.ForestFire:1)*depth)*Math.Max(.15,1-protection)*(1+((special?a.ForestAccuracy:1)-1)*SpecialistSystem.WoodlandSkill(cover));
         }
-        p*=battle.Terrain.Environment.Defence(target,u.Position);
-        if(u.Speed>.1)p*=.45;
+        p*=battle.Terrain.Environment.Defence(target,origin,section:section);
+        if(!settled && u.Speed>.1)p*=.45;
         if(battle.Rules.MoraleEnabled)
         {if(u.State==MoraleState.Shaken)p*=battle.Rules.ShakenAccuracyFactor;else if(u.State==MoraleState.Wavering)p*=battle.Rules.WaveringAccuracyFactor;}
-        return new(shots,Math.Clamp(p,0,.95),lane,distance,rank);
+        return Math.Clamp(p,0,.95);
     }
     public int ScaleCasualties(int losses,double multiplier)
     {
@@ -269,7 +339,13 @@ public sealed class CombatSystem(BattleSimulation battle)
     }
     public void AdvanceReload(Regiment u)
     {
-        if(u.RepeatingFire is { } repeating)UpdateRepeatingStatus(u,repeating);
+        if (u.Companies != null)
+        {
+            foreach (var c in u.Companies)
+                c.ReloadLeft = Math.Max(0, c.ReloadLeft - Rules.Dt * (u.FireMarch && c.MovedOnFireMarch ? .65 : 1));
+            u.ReloadLeft = CompanyReload(u);
+        }
+        else if(u.RepeatingFire is { } repeating)UpdateRepeatingStatus(u,repeating);
         else u.ReloadLeft=Math.Max(0,u.ReloadLeft-Rules.Dt);
     }
 
@@ -285,6 +361,7 @@ public sealed class CombatSystem(BattleSimulation battle)
 
     public bool Fire(Regiment u,Regiment target)
     {
+        if (u.CompanyFronts) return FireCompanies(u,target);
         if(!u.Effective || !u.CombatCapable || u.CombatState==CombatState.Melee || u.ReloadLeft>0 || u.MagazineReloading || u.TransitionLeft>0 || !CanFire(u,target))return false;
         var volley=CalculateVolley(u,target);u.FireLaneFactor=volley.LaneFactor;
         if(volley.LaneFactor<=0)return false;
@@ -302,7 +379,11 @@ public sealed class CombatSystem(BattleSimulation battle)
             // Each fired round uses normal weapon accuracy. Partial friendly obstruction still reduces hits.
             volley=volley with {Shots=shots,Probability=volley.Probability*volley.LaneFactor};
         }
-        else u.ReloadLeft=reload;
+        else
+        {
+            u.ReloadLeft=reload;
+            if (u.Companies != null) foreach (var c in u.Companies) c.ReloadLeft=reload;
+        }
         u.CombatState=CombatState.Firing;u.TargetId=target.Id;
         battle.Metrics.FirstEngagement??=battle.Time;u.ShotsFired++;
         if(u.Archetype.Category==UnitCategory.Artillery){battle.Artillery.Salvo(u,target);return true;}
@@ -335,14 +416,17 @@ public sealed class CombatSystem(BattleSimulation battle)
         int before=target.Strength;
         double shock=.9*volley.LaneFactor*weapon.VolleyFraction;
         if(repeating is not null)shock*=volley.Shots/(double)u.Strength;
-        Damage(target,ScaleCasualties(losses,battle.Rules.InfantryVolleyDamage),u,shock,repeating is not null?"air-rifle fire":"musket volley");
+        Damage(target,ScaleCasualties(losses,battle.Rules.InfantryVolleyDamage),u,shock,repeating is not null?"air-rifle fire":"musket volley", ranged:true);
         if(u.Commander.Upgrades is {Count:>0})UpgradeSystem.OnVolley(battle,u,target,before-target.Strength);
         return true;
     }
-    public MeleeCalculation CalculateMelee(Regiment a,Regiment target)
+    internal static double FlankFactor(double angle) => angle<Math.PI/3 ? 1 : angle<2.3 ? 1.6 : 2.2;
+
+    public MeleeCalculation CalculateMelee(Regiment a,Regiment target,int mask=-1,double? localAngle=null) =>
+        MeleeWithExposure(a,target,mask,FlankFactor(localAngle ?? target.DefenceAngle(a.Position)));
+
+    internal MeleeCalculation MeleeWithExposure(Regiment a,Regiment target,int mask,double flank)
     {
-        double angle=Math.Abs(Vec2.AngleDelta(target.Facing,Vec2.AngleTo(target.Position,a.Position)));
-        double flank=angle<Math.PI/3?1:angle<2.3?1.6:2.2;
         double density=a.Formation==Formation.Skirmish?.25:a.Formation==Formation.Column?.6:1;
         double terrain=Math.Max(.2,1-.45*ForestCover(a)*density);
         if(!battle.Terrain.Empty)
@@ -352,7 +436,7 @@ public sealed class CombatSystem(BattleSimulation battle)
         }
         double skill=SpecialistSystem.WoodlandSkill(ForestCover(a));
         double forestPower=battle.Rules.SpecialistsEnabled?1+(a.Archetype.ForestMeleeDamage-1)*skill:1;
-        double power=a.Strength*.013*(.3+a.Cohesion/100)*flank*terrain*forestPower;
+        double power=a.Strength*.013*(.3+FrontCohesion(a,mask)/100)*flank*terrain*forestPower;
         if(a.Formation==Formation.Skirmish)power*=.65;
         if(target.Archetype.Category==UnitCategory.Artillery)power*=battle.Rules.ArtilleryMeleeVulnerability;
         double state=battle.Rules.MoraleEnabled?MoraleSystem.MeleeEffectiveness(a,battle.Rules):1;
@@ -364,10 +448,16 @@ public sealed class CombatSystem(BattleSimulation battle)
         power*=CommanderSystem.FrontalPenalty(a,target)*HistoricalEffects.Melee(a);
         return new(power*state,shock,flank,terrain);
     }
-    public void Damage(Regiment target,int losses,Regiment attacker,double shock,string reason)
+    private static double CohesionCost(Regiment target, int losses, double shock) =>
+        losses/(double)target.MaximumStrength*130 + shock*.35;
+
+    public void Damage(Regiment target,int losses,Regiment attacker,double shock,string reason,bool ranged=false,
+        ReadOnlySpan<double> companyWeights=default)
     {
         if(!target.Active)return;
         losses=Math.Clamp(losses,0,target.Strength);target.Strength-=losses;
+        if (ranged) target.RangedLosses += losses;
+        else target.MeleeLosses += losses;
         if(losses>0 && target.RepeatingFire is { } repeating)UpdateRepeatingStatus(target,repeating);
         if(battle.Rules.MoraleEnabled)
         {
@@ -376,7 +466,7 @@ public sealed class CombatSystem(BattleSimulation battle)
             if(losses>0)attacker.Morale=Math.Min(100,attacker.Morale+losses*.025);
             if(losses>0 || actualShock>0)target.LastAttackerId=attacker.Id;
         }
-        target.Cohesion=Math.Max(0,target.Cohesion-(losses/(double)target.MaximumStrength*130+shock*.35)*CommanderSystem.Defence(target,attacker));
+        target.AdjustCohesion(-CohesionCost(target,losses,shock)*CommanderSystem.Defence(target,attacker),companyWeights);
         if(battle.Rules.MoraleEnabled)UpgradeSystem.Inspired(battle,attacker,target,losses);
         attacker.DamageInflicted+=losses;if(losses>0)battle.Metrics.FirstEngagement??=battle.Time;
         battle.Metrics.Casualties+=losses;
@@ -391,67 +481,70 @@ public sealed class CombatSystem(BattleSimulation battle)
     public void ResolveMelee(IReadOnlyList<Regiment> active)
     {
         contacts.Clear();
-        foreach(var(a,b) in SpatialIndex.Candidates(active,Math.Max(1.5,battle.Rules.MeleeDisengageDistance)))
+        activeFronts.Clear();
+        foreach(var(a,b) in PrepareFronts(active))
         {
             if(!a.Active || !b.Active || a.Army==b.Army || !CanMelee(a) && !CanMelee(b))continue;
-            var key=Key(a,b);bool touching=OrientedRect.Touching(a.Rect,b.Rect);
+            var key=Key(a,b);
             var marchA = battle.March(a.Id);
             var marchB = battle.March(b.Id);
-            bool individual = a.Archetype.Category == UnitCategory.Infantry && b.Archetype.Category == UnitCategory.Infantry &&
-                marchA != null && marchB != null;
-            if (!touching && (!engaged.Contains(key) ||
-                !OrientedRect.Touching(a.Rect,b.Rect,battle.Rules.MeleeDisengageDistance) &&
-                !(individual && marchA!.StillFighting(marchB!, battle.Tick)))) continue;
-            if(battle.Rules.CavalryEnabled && battle.Cavalry.Contact(a,b,touching))continue;
-            // Only physical contact can deliver a new impact, not the retention halo.
-            if(touching && battle.Rules.InfantryChargesEnabled){battle.InfantryCharges.Impact(a,b);battle.InfantryCharges.Impact(b,a);}
+            if (marchA == null || marchB == null || !fronts.TryGetValue(key,out var masks)) continue;
+            if (battle.Rules.CavalryEnabled && battle.Cavalry.Contact(a,b,masks.ImpactContact)) continue;
+            bool touching = marchA.StillFighting(marchB,battle.Tick);
+            if(touching && battle.Rules.InfantryChargesEnabled)
+            {
+                battle.InfantryCharges.Impact(a,b,FrontShare(a,masks.A));
+                battle.InfantryCharges.Impact(b,a,FrontShare(b,masks.B));
+            }
             if(!a.Active || !b.Active)continue;
+            a.EnemyContact=b.EnemyContact=true;
             contacts.Add(key);
             if(!engaged.Contains(key))battle.Emit("melee_enter",a,b,(a.Position+b.Position)/2,2,0,$"{a.Name} in melee with {b.Name}");
             a.CombatState=b.CombatState=CombatState.Melee;a.TargetId=b.Id;b.TargetId=a.Id;
-            if (individual)
+            marchA.UpdateStrength();
+            marchB.UpdateStrength();
+            marchA.CloseContact(marchB,battle.Tick,masks.A);
+            marchB.CloseContact(marchA,battle.Tick,masks.B);
+            if (!exchangeFronts.TryGetValue(key, out var front))
             {
-                marchA!.UpdateStrength();
-                marchB!.UpdateStrength();
-                marchA.CloseInfantryContact(marchB, battle.Tick);
-                marchB.CloseInfantryContact(marchA, battle.Tick);
+                front = a.Army < b.Army ? new(marchA,marchB) : new(marchB,marchA);
+                exchangeFronts.Add(key,front);
             }
-            if(battle.Tick<meleeNext.GetValueOrDefault(key,0))continue;
-            meleeNext[key]=battle.Tick+Math.Max(1,(int)Math.Round(battle.Rules.MeleeInterval/Rules.Dt));battle.Metrics.MeleePulses++;
-            Strike(a,b,individual ? marchB : null, marchA);Strike(b,a,individual ? marchA : null, marchB);
+            activeFronts.Add(front);
         }
+        // Resolve against the same post-movement snapshot before removing any victims.
+        // Preserve valid engagements across every front before filling vacancies.
+        FlexibleMarch.ExchangeFront.ResolveAll(battle,activeFronts);
         foreach(var key in engaged.OrderBy(k=>k.Item1).ThenBy(k=>k.Item2))
             if(!contacts.Contains(key))Leave(key);
         (engaged,contacts)=(contacts,engaged);
-        void Strike(Regiment a,Regiment b,FlexibleMarch? defender, FlexibleMarch? attacker)
-        {
-            if(!a.Active || !b.Active || !CanMelee(a) || a.ChargeImpactTick==battle.Tick)return;
-            var hit=CalculateMelee(a,b);
-            double rolled=hit.Power*(.65+(1.35-.65)*battle.Random.NextDouble());
-            int losses=a.Archetype.Category==UnitCategory.Artillery || !a.Effective?
-                (int)rolled+(battle.Random.NextDouble()<rolled-(int)rolled?1:0):Math.Max(1,(int)rolled);
-            if(battle.Rules.MoraleEnabled || battle.Rules.CavalryEnabled)losses=ScaleCasualties(losses,a.Archetype.MeleeDamage);
-            if (defender != null)
-            {
-                losses = defender.TakeContactLosses(attacker!, losses, battle.Tick, battle.Random);
-                if (losses == 0) return;
-            }
-            Damage(b,losses,a,hit.Shock,"melee");
-        }
     }
+    private readonly Dictionary<(int,int),FlexibleMarch.ExchangeFront> exchangeFronts = new();
+    private readonly List<FlexibleMarch.ExchangeFront> activeFronts = new();
+
     private void Leave((int,int) key)
     {
+        exchangeFronts.Remove(key);
         var a=battle.Unit(key.Item1);var b=battle.Unit(key.Item2);
         if(a is not null && b is not null)battle.Emit("melee_leave",a,b,(a.Position+b.Position)/2,1,0,$"{a.Name} disengaged from {b.Name}");
     }
     public void Cleanup()
     {
-        foreach(var key in engaged.Where(k=>battle.Unit(k.Item1)?.Active!=true || battle.Unit(k.Item2)?.Active!=true).ToArray()) {engaged.Remove(key);meleeNext.Remove(key);Leave(key);}
-        foreach(var key in meleeNext.Where(p=>!engaged.Contains(p.Key) && p.Value<=battle.Tick).Select(p=>p.Key).ToArray())meleeNext.Remove(key);
+        foreach(var key in engaged.Where(k=>battle.Unit(k.Item1)?.Active!=true || battle.Unit(k.Item2)?.Active!=true).ToArray()) {engaged.Remove(key);Leave(key);}
         foreach(var u in battle.Units)
         {
+            if (u.CompanyFronts)
+                foreach (var c in u.Companies!)
+                    if (!u.Active || c.Strength == 0 || c.MeleeTargetId is { } opponent && battle.Unit(opponent)?.Active != true)
+                        c.MeleeTargetId = null;
             if(u.TargetId is { } id && !Enemy(u,battle.Unit(id)))u.TargetId=null;
-            if(u.Order.TargetId is { } ordered && !Enemy(u,battle.Unit(ordered)))u.Order=u.Order with {TargetId=null};
+            if(u.Order.TargetId is { } ordered && !Enemy(u,battle.Unit(ordered)))
+            {
+                // A targeted charge is complete. Clearing just the ID makes
+                // Intent redirect the scattered line to the next visible enemy.
+                u.Order=u.CompanyLine && u.Archetype.Category==UnitCategory.Infantry && u.Order.Kind==OrderKind.Charge
+                    ? new(OrderKind.Hold,Facing:u.Facing) : u.Order with {TargetId=null};
+            }
             if(!u.Active || !u.Effective || u.InfantryChargeTargetId is { } chargeTarget && battle.Unit(chargeTarget)?.Active!=true)battle.InfantryCharges.Cancel(u);
             if(!u.Active){u.CombatState=u.Withdrawn?CombatState.Withdrawn:CombatState.Destroyed;u.TargetId=null;u.ReloadLeft=0;u.Speed=0;u.Velocity=Vec2.Zero;SeparationSystem.Reset(u);}
             else if(u.CombatState==CombatState.Melee && !engaged.Any(k=>k.Item1==u.Id||k.Item2==u.Id))u.CombatState=CombatState.Idle;

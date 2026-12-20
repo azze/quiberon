@@ -18,7 +18,7 @@ public class CampaignTests
             var scenario = campaign.PrepareBattle();
             var battle = scenario.Create();
             Assert.All(battle.Units, unit =>
-                Assert.Equal(unit.Active && !unit.NonCombatant, battle.UsesFlexibleMarch(unit.Id)));
+                Assert.Equal(unit.Active, battle.UsesFlexibleMarch(unit.Id)));
             Assert.Contains(battle.Snapshot().Units, unit =>
                 unit.Strength == 300 && unit.MarchSoldiers?.Length == 300);
             if (encounter.Id == "danger-intercept")
@@ -140,8 +140,10 @@ public class CampaignTests
         var scenario = campaign.PrepareBattle();
         var previous = scenario.Create(planArmyDeployment:false);
         var battle = scenario.Create();
-        var bridge = battle.Terrain.Environment.Crossings.Single(c=>c.Definition.Id=="main_bridge");
-        var assembly = scenario.Mission!.CrossingAssault!.Routes.Single(r=>r.Crossing=="main_bridge").Assembly;
+        var routes = scenario.Mission!.CrossingAssault!.Routes;
+        var bridge = battle.Terrain.Environment.Crossings.Single(c=>c.Definition.Kind==CrossingKind.Bridge &&
+            routes.Any(r=>r.Crossing==c.Definition.Id));
+        var assembly = routes.Single(r=>r.Crossing==bridge.Definition.Id).Assembly;
         var infantry = battle.Units.Where(u=>u.Army==1 && u.Effective && u.Archetype.Category==UnitCategory.Infantry).ToArray();
         var cavalry = battle.Unit(104)!;
 
@@ -249,10 +251,10 @@ public class CampaignTests
     static BattleSimulation Mission(ObjectiveDefinition objective,params Regiment[] units){var b=new BattleSimulation(units,new(){Width=1000,Height=800});b.SetMission(new([objective],Timeout:100));return b;}
     static Regiment U(int id,int army,double x=400,double y=300)=>new(id,army,"Test",Archetypes.Get("infantry"),new(x,y),0);
     [Theory][InlineData("capture")][InlineData("hold")]
-    public void CapturingAndHoldingNeedOrganizedUncontestedControl(string type){var a=U(0,0);var e=U(1,1,410);var b=Mission(new("point",type,"Control",new(400,300),100,2),a,e);for(int i=0;i<30;i++)b.Step();Assert.Null(b.Result);e.Position=new(800,600);a.State=MoraleState.Routing;for(int i=0;i<30;i++)b.Step();Assert.Null(b.Result);a.State=MoraleState.Steady;for(int i=0;i<30 && b.Result is null;i++)b.Step();Assert.Equal(0,b.Result!.WinnerArmy);}
+    public void CapturingAndHoldingNeedOrganizedUncontestedControl(string type){var a=U(0,0);var e=U(1,1,410);var b=Mission(new("point",type,"Control",new(400,300),100,2),a,e);for(int i=0;i<30;i++)b.Step();Assert.Null(b.Result);b.PlaceMarch(e,new(800,600));a.State=MoraleState.Routing;for(int i=0;i<30;i++)b.Step();Assert.Null(b.Result);a.State=MoraleState.Steady;for(int i=0;i<30 && b.Result is null;i++)b.Step();Assert.Equal(0,b.Result!.WinnerArmy);}
     [Fact] public void DelayLosesWhenEnemyControlsPositionAndWinsAtDeadline(){var b=Mission(new("delay","delay","Defend",new(400,300),60,30),U(0,0,100),U(1,1));for(int i=0;i<110;i++)b.Step();Assert.Equal(1,b.Result!.WinnerArmy);var safe=Mission(new("delay","delay","Defend",new(400,300),60,2),U(0,0),U(1,1,800));for(int i=0;i<25;i++)safe.Step();Assert.Equal(0,safe.Result!.WinnerArmy);}
     [Fact] public void RescueAndConvoyUsePhysicalUnits(){var ally=U(0,0);var b=Mission(new("rescue","rescue","Safety",new(400,300),100,Units:[0]),ally,U(1,1,800));b.Step();Assert.Equal(0,b.Result!.WinnerArmy);var convoy=U(2,1,600);convoy.Strength=0;var intercept=Mission(new("convoy","convoy","Intercept",new(900,300),50,Units:[2]),U(0,0),convoy);intercept.Step();Assert.Equal(0,intercept.Result!.WinnerArmy);}
-    [Fact] public void ReinforcementsWaitForClearEntryAndDoNotDuplicate(){var a=U(0,0);var reserve=U(1,0,400);var b=new BattleSimulation([a,reserve],new(){Width=1000,Height=800});b.SetMission(new([new("hold","hold","Hold",new(50,50),30,90)], [new(1,[],Arrival:1)]));for(int i=0;i<30;i++)b.Step();Assert.True(reserve.Withdrawn);a.Position=new(100,100);b.Step();Assert.False(reserve.Withdrawn);for(int i=0;i<20;i++)b.Step();Assert.Single(b.Events,e=>e.Kind=="reinforcement");}
+    [Fact] public void ReinforcementsWaitForClearEntryAndDoNotDuplicate(){var a=U(0,0);var reserve=U(1,0,400);var b=new BattleSimulation([a,reserve],new(){Width=1000,Height=800});b.SetMission(new([new("hold","hold","Hold",new(50,50),30,90)], [new(1,[],Arrival:1)]));for(int i=0;i<30;i++)b.Step();Assert.True(reserve.Withdrawn);b.PlaceMarch(a,new(100,100));b.Step();Assert.False(reserve.Withdrawn);for(int i=0;i<20;i++)b.Step();Assert.Single(b.Events,e=>e.Kind=="reinforcement");}
 
     [Fact] public void UpgradeRewardActuallyPersistsAcrossNextBattleAndRejectsBadChoices()
     {

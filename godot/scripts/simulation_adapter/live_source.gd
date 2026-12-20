@@ -84,6 +84,13 @@ func frame(data: Dictionary) -> Frame:
         u.state=row.morale_state if morale_enabled else row.movement_state;u.combat_state=row.combat_state if combat_enabled else "movement only";u.withdrawn=row.withdrawn;u.active=u.strength>0 and not u.withdrawn;u.speed=row.speed;u.order=row.order
         u.charge_state=row.cavalry_state;u.fatigue=row.fatigue;u.transition_left=row.transition_left;u.next_formation=row.next_formation
         u.destination=row.destination;u.arrival_facing=row.arrival_facing;u.settling_goal=row.settling_goal
+        if row.has("base_speed"):
+            u.base_speed=row.base_speed
+            u.adjusted_cap=row.adjusted_cap
+            u.formation_factor=row.formation_factor
+            u.fatigue_factor=row.fatigue_factor
+            u.woodland_factor=row.woodland_factor
+            u.friendly_contact=row.friendly_contact
         u.congestion=row.congestion;u.congestion_speed=row.congestion_speed;u.terrain_speed=row.terrain_speed
         u.morale_simulated=morale_enabled;u.combat_enabled=combat_enabled;u.ranged_capable=row.combat_capable;u.combat_capable=row.get("attack_capable",u.ranged_capable or cavalry_enabled and u.info.category=="cavalry")
         u.target=row.target;u.reload_left=row.reload_left;u.magazine_rounds=row.magazine_rounds;u.weapon_range=row.weapon_range
@@ -96,6 +103,9 @@ func frame(data: Dictionary) -> Frame:
         u.safe_time=row.safe_time;u.state_reason=row.state_reason;u.cavalry_target=row.cavalry_target;u.pursuit=row.pursuit;u.momentum=row.momentum
         u.last_momentum=row.last_momentum;u.charge_cooldown=row.charge_cooldown;u.charge_ready=row.charge_ready;u.charge_result=row.charge_result;u.charge_distance=row.charge_distance
         u.transport=row.get("transport",false);u.observed=row.get("observed",true);u.environment_state=row.get("environment_state","");u.crossing=row.get("crossing","");u.road=row.get("road","");u.route_points=row.get("route_points",[])
+        u.companies=row.get("companies",[])
+        u.square_intact=row.get("square_intact",false)
+        u.local_melee=row.get("local_melee",false)
         u.march_positions=row.get("march_positions",PackedVector2Array())
         u.shared_march=row.get("shared_march",false)
         u.march_footprint_clear=row.get("march_footprint_clear",true)
@@ -108,6 +118,7 @@ func frame(data: Dictionary) -> Frame:
         u.march_target=row.get("march_target")
         u.march_target_facing=row.get("march_target_facing",0.0)
         u.march_slots=row.get("march_slots",PackedVector2Array())
+        u.advance_by_fire=row.get("advance_by_fire",false)
         u.advance_in_formation=row.get("advance_in_formation",false)
         u.cavalry_gait=row.get("cavalry_gait","")
         u.charge_reach=row.get("charge_reach",0.0)

@@ -126,7 +126,10 @@ func draw_regiment(u: Frame.UnitState, point: Vector2, facing: float, pixel: flo
                 if next_crew < next.crew_identities.size() and next.crew_identities[next_crew] == identity:
                     position = position.lerp(next.crew_positions[next_crew], fraction)
             draw_circle(position, .8 * pixel, color.lightened(.25))
-    var show_footprint: bool=u.march_footprint_clear and (next==null or (next.march_target==null and next.march_footprint_clear))
+    for c in u.companies:
+        if c.formed:
+            draw_polyline(World.footprint(c.centre,c.facing,c.width,c.depth),Color("#ffe286") if u.info.id==selected else color,pixel,true)
+    var show_footprint: bool=u.companies.is_empty() and u.march_footprint_clear and (next==null or (next.march_target==null and next.march_footprint_clear))
     if show_footprint:
         draw_polyline(corners, Color(0.05, 0.08, 0.07), 3.0 * pixel, true)
         draw_polyline(corners, Color(1.0, 0.93, 0.55) if u.info.id == selected else color.lightened(0.35), (2.5 if u.info.id == selected else 1.0) * pixel, true)

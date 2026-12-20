@@ -26,6 +26,12 @@ internal sealed class FeatureGrid<T>
                 if(cells.TryGetValue((x,y),out var list))foreach(int i in list)if(bounds[i].Overlaps(b))return true;
         return false;
     }
+    // Boolean predicates can safely retest a feature on a cell boundary.
+    // Avoid allocating an iterator and a duplicate set for every soldier step.
+    public ReadOnlySpan<int> Cell(int x,int y) => cells.GetValueOrDefault((x,y));
+    public bool Matches(int index,Bounds2 b) => bounds[index].Overlaps(b);
+    public T At(int index) => values[index];
+
     public IEnumerable<T> Query(Bounds2 b)
     {
         int x0=(int)Math.Floor(b.MinX/100),x1=(int)Math.Floor(b.MaxX/100),y0=(int)Math.Floor(b.MinY/100),y1=(int)Math.Floor(b.MaxY/100);
@@ -131,6 +137,37 @@ public static class EnvironmentGeometry
                 return true;
         }
         return false;
+    }
+
+    // Sutherland-Hodgman, same winding and edge convention as Clip below.
+    // A convex subject gains at most one vertex per clip edge.
+    internal static int ClipStep(OrientedRect rect,IReadOnlyList<Vec2> clip,Span<Vec2> result)
+    {
+        Span<Vec2> scratch=stackalloc Vec2[4+clip.Count];
+        for(int i=0;i<4;i++) result[i]=rect.Corner(i);
+        int count=4;
+        double winding=0;
+        for(int i=0;i<clip.Count;i++) winding+=Vec2.Cross(clip[i],clip[(i+1)%clip.Count]);
+        winding=winding>=0?1:-1;
+        for(int edge=0;edge<clip.Count && count>0;edge++)
+        {
+            var a=clip[edge];
+            var direction=clip[(edge+1)%clip.Count]-a;
+            var previous=result[count-1];
+            double dp=winding*Vec2.Cross(direction,previous-a);
+            int next=0;
+            foreach(var point in result[..count])
+            {
+                double dc=winding*Vec2.Cross(direction,point-a);
+                if((dc>=0)!=(dp>=0)) scratch[next++]=previous+(point-previous)*(dp/(dp-dc));
+                if(dc>=0) scratch[next++]=point;
+                previous=point;
+                dp=dc;
+            }
+            scratch[..next].CopyTo(result);
+            count=next;
+        }
+        return count;
     }
 
     public static Vec2[] Clip(IReadOnlyList<Vec2> polygon,IReadOnlyList<Vec2> clip)

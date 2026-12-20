@@ -36,23 +36,26 @@ public sealed partial class BattleSimulation
     private readonly Dictionary<int, Regiment> byId;
     private readonly List<Regiment> active = new();
     private readonly List<Overlap> overlaps = new();
-    private readonly Dictionary<int, Vec2?> intents = new(), destinations = new();
+    private readonly Dictionary<int, Vec2?> intents = new();
     private readonly Queue<Command> commands = new();
     private FlexibleMarch? flexibleMarch;
-    private Dictionary<int, FlexibleMarch>? sharedMarches;
-    private SharedMarchSpace? sharedMarchSpace;
-    private bool flexibleCustomMovement;
+    private readonly Dictionary<int, FlexibleMarch> sharedMarches = new();
+    private readonly SharedMarchSpace sharedMarchSpace;
+    private readonly SeparationSystem separation = new();
+
 
     private readonly Dictionary<int, double> flexibleAim = new();
 
     internal bool TryFlexibleAim(Regiment u, double heading)
     {
-        if (!UsesLiveMarch(u) || u.NonCombatant ||
+        if (u.NonCombatant ||
             FlexibleMarch.AgentCount(u) < 1 || !u.Effective ||
             u.Order.Kind is not (OrderKind.Attack or OrderKind.FireAt or OrderKind.Advance or OrderKind.Hold or OrderKind.Defend or OrderKind.Skirmish))
             return false;
         bool canDress = Terrain.Environment.Passable(u.Rect, u.Archetype.Category, crossings: false);
-        if (!canDress) return UsesSharedMarch(u.Id);
+        if (!canDress && !(UsesSharedMarch(u.Id) && u.Archetype.Category == UnitCategory.Infantry &&
+            u.Order.Kind is (OrderKind.Attack or OrderKind.Advance or OrderKind.FireAt) && !Terrain.Environment.InWater(u.Position)))
+            return UsesSharedMarch(u.Id);
         if (u.CombatState != CombatState.Melee) flexibleAim[u.Id] = heading;
         return true;
     }
@@ -65,98 +68,64 @@ public sealed partial class BattleSimulation
             Emit("battery_deployed",u,null,u.Position,1,0,$"{u.Name}: deployed and ready");
     }
 
-    private bool ClearOfEnemyContact(Regiment u) =>
-        !Units.Any(enemy => enemy.Army != u.Army && enemy.Effective && OrientedRect.Touching(enemy.Rect, u.Rect, 12));
-
-    internal void EnableFlexibleCustomMovement(bool allEligibleUnits = true)
-    {
-        flexibleCustomMovement = allEligibleUnits;
-        sharedMarchSpace = new(Units, Rules.MeasureAllocations ? Metrics : null);
-        sharedMarches = new();
-        sharedMarchSpace.SetMarches(sharedMarches);
-        RefreshCustomMarches();
-    }
-
-    private bool UsesLiveMarch(Regiment u) => flexibleCustomMovement || u.UsesCompanies;
-
-    private bool CanMarchFlexibly(Regiment u) => UsesLiveMarch(u)
-        ? u.Active
-        : u.Effective && u.Order.Kind is (OrderKind.Hold or OrderKind.Move or OrderKind.AboutTurn) && ClearOfEnemyContact(u);
-
     private Vec2? FlexibleApproach(Regiment u)
     {
-        if (!UsesLiveMarch(u) || !intents.TryGetValue(u.Id, out var intent) || intent is null) return null;
+        if (!intents.TryGetValue(u.Id, out var intent) || intent is null) return null;
         if (u.State == MoraleState.Routing && u.RoutHeading is { } heading)
             return FlexibleMarch.RoutExit(u, heading, Rules);
-        return u.Order.Kind == OrderKind.Move ? null : intent;
+        if (u.SettlingGoal!=null) return intent;
+        if (u.Order.Kind==OrderKind.Defend && u.SettledPost is { } post && intent==u.Order.Destination) return post;
+        return u.Order.Kind==OrderKind.Move ? null : intent;
     }
 
-    private void RefreshCustomMarches()
+    // Mission arrival and removal are the only movement handoffs. Formation
+    // transitions, routing and combat keep the existing models and identities.
+    internal void RefreshMarches()
     {
-        if (sharedMarchSpace is null) return;
         foreach (var u in Units)
         {
-            if (!UsesLiveMarch(u) || u.NonCombatant ||
-                FlexibleMarch.AgentCount(u) < 1 || UsesSharedMarch(u.Id) ||
-                u.AboutTurnTicks != 0 || u.TransitionLeft > 0 || !CanMarchFlexibly(u) ||
-                !Terrain.Environment.Passable(u.Rect, u.Archetype.Category)) continue;
-            var march = new FlexibleMarch(u, Terrain, Rules, sharedMarchSpace);
+            if (!u.Active)
+            {
+                sharedMarches.Remove(u.Id);
+                continue;
+            }
+            if (sharedMarches.TryGetValue(u.Id, out var current))
+            {
+                current.UpdateStrength();
+                continue;
+            }
+            var march = new FlexibleMarch(u, Terrain, Rules, sharedMarchSpace, this);
             march.UpdateSharedExtent();
-            sharedMarches!.Add(u.Id, march);
+            sharedMarches.Add(u.Id, march);
         }
     }
 
-    internal void EnableSharedMarchTrial(int[] participants)
+    // Scenario tools that relocate an entire unit must also reposition its models.
+    internal void PlaceMarch(Regiment unit, Vec2 point)
+    {
+        unit.Position=point;
+        sharedMarches.Remove(unit.Id);
+        RefreshMarches();
+    }
+
+    internal void ValidateSharedMarchTrial(int[] participants)
     {
         if (participants.Length > 4 || Terrain.Environment.Water.Count != 0 ||
             participants.Distinct().Count() != participants.Length)
             throw new ArgumentException("Shared march trials support up to four distinct infantry regiments on dry ground.");
-        var space = new SharedMarchSpace(Units, Rules.MeasureAllocations ? Metrics : null);
-        sharedMarchSpace = space;
-        sharedMarches = new();
         foreach (int id in participants.Order())
         {
             if (Unit(id) is not { Effective:true, NonCombatant:false } unit || unit.Archetype.Category != UnitCategory.Infantry ||
                 unit.Strength > FlexibleMarch.MaximumTrialSoldiers || unit.Order.Kind is not (OrderKind.Hold or OrderKind.Move))
                 throw new ArgumentException($"Regiment {id} cannot participate in the shared march trial.");
-            var march = new FlexibleMarch(unit,Terrain,Rules,space);
-            march.UpdateSharedExtent();
-            sharedMarches.Add(id, march);
         }
     }
 
     internal FlexibleMarch? March(int id) => flexibleMarch is not null && Units[0].Id == id
-        ? flexibleMarch : sharedMarches?.GetValueOrDefault(id);
+        ? flexibleMarch : sharedMarches.GetValueOrDefault(id);
     public bool UsesFlexibleMarch(int id) => March(id) is not null;
-    internal bool UsesIndividualRoundShot => flexibleCustomMovement;
-    internal FlexibleMarch? RoundShotSoldiers(Regiment unit) =>
-        UsesIndividualRoundShot
-            ? sharedMarches?.GetValueOrDefault(unit.Id)
-            : null;
+    internal bool UsesSharedMarch(int id) => sharedMarches.ContainsKey(id);
 
-    internal bool UsesSharedMarch(int id) => sharedMarches?.ContainsKey(id) == true;
-
-    private void EndSharedMarches()
-    {
-        if (sharedMarches is not { Count:>0 } marches) return;
-        foreach (var id in marches.Keys.ToArray())
-        {
-            var u = Unit(id)!;
-            if (CanMarchFlexibly(u) && (FlexibleMarch.AgentCount(u) == marches[id].Count ||
-                UsesLiveMarch(u) && FlexibleMarch.AgentCount(u) is > 0 && FlexibleMarch.AgentCount(u) < marches[id].Count))
-            {
-                marches[id].UpdateStrength();
-                continue;
-            }
-            marches.Remove(id);
-            if (u.Order.Kind == OrderKind.AboutTurn)
-            {
-                if (MovementSystem.CanAboutTurn(u)) MovementSystem.BeginAboutTurn(u);
-                else u.Order = new(OrderKind.Hold);
-            }
-            u.Navigation.Status = "Standard movement resumed";
-        }
-    }
     internal void EnableFlexibleInfantryTrial()
     {
         if (Units.Count != 1 || Units[0].NonCombatant || Units[0].Archetype.Category != UnitCategory.Infantry ||
@@ -166,10 +135,10 @@ public sealed partial class BattleSimulation
         flexibleMarch = new(Units[0], Terrain, Rules);
     }
     public MarchDestinationSnapshot? PreviewFlexibleMarch(int id, Vec2 position, double? facing) =>
-        March(id)?.Preview(position, facing);
+        March(id)?.PreviewMove(position, facing);
     public MarchDestinationSnapshot? PreviewFlexibleAboutFace(int id) =>
         March(id)?.PreviewAboutFace();
-    public BattleSimulation(IEnumerable<Regiment> units, Rules? rules = null, TerrainMap? terrain = null, long seed = 1, ISimulationRandom? random = null)
+    public BattleSimulation(IEnumerable<Regiment> units, Rules? rules = null, TerrainMap? terrain = null, long seed = 1, ISimulationRandom? random = null, bool deferMarches = false)
     {
         Rules = rules ?? new(); Terrain = terrain ?? new(); Seed = seed;
         if(!double.IsFinite(Rules.MeleeDisengageDistance) || Rules.MeleeDisengageDistance<.75 || Rules.MeleeDisengageDistance>20)throw new ArgumentException("Melee disengagement distance must be .75–20 m");
@@ -190,8 +159,11 @@ public sealed partial class BattleSimulation
         foreach(var u in Units){UpgradeSystem.Validate(u.Commander,u.Archetype);u.Commander=UpgradeSystem.Freeze(u.Commander);}
         foreach (var u in Units){MovementSystem.ClampToField(u, Rules);u.WeatherReload=Terrain.Environment.Reload(u.Archetype.Category);if(!Terrain.Environment.Passable(u.Rect,u.Archetype.Category))throw new ArgumentException($"{u.Name}: initial footprint overlaps impassable terrain.");}
         Navigation=new(this);
+        sharedMarchSpace = new(Units, Rules.MeasureAllocations ? Metrics : null);
+        sharedMarchSpace.SetMarches(sharedMarches);
         HistoricalCommanders.ValidateAssignments(Units.Select(u=>u.Commander),ArmyCommanders,InitialStrength.Keys);
         Ai=new(this);CommandSupport=new(this);
+        if (!deferMarches) RefreshMarches();
     }
     public void SetArmyCommanders(IEnumerable<ArmyCommanderAssignment> leaders)
     {
@@ -218,10 +190,11 @@ public sealed partial class BattleSimulation
         if(Terrain.Empty || Combat.Sight(observer,target).Visible)return true;
         return observer.Archetype.Category==UnitCategory.Artillery && Units.Any(u=>u.Army==observer.Army && u.Effective && Combat.Sight(u,target).Visible);
     }
+    internal int ObservingArmy { get; set; }
     public bool VisibleToArmy(Regiment unit,int army=0)=>unit.Army==army || Terrain.Environment.Weather.Type!=WeatherType.Fog || Units.Any(friend=>friend.Army==army && friend.Effective && Terrain.Environment.InVisibility(friend.Position,unit.Position) && Combat.Sight(friend,unit).Visible);
-    internal void Emit(string kind,Regiment unit,Regiment? target,Vec2 position,double duration,int losses,string message)
+    internal void Emit(string kind,Regiment unit,Regiment? target,Vec2 position,double duration,int losses,string message,double? width=null,double? facing=null)
     {
-        events.Enqueue(new(nextEvent++,Tick,Time,kind,unit.Id,target?.Id,position,unit.Facing,unit.Width,duration,losses,message));
+        events.Enqueue(new(nextEvent++,Tick,Time,kind,unit.Id,target?.Id,position,facing??unit.Facing,width??unit.Width,duration,losses,message));
         while(events.Count>4096)events.Dequeue();
     }
     public void Issue(Command command)
@@ -241,9 +214,17 @@ public sealed partial class BattleSimulation
                 u.Gait = gait;
             if (command.Ammunition is { } ammunition && Rules.ArtilleryEnabled && u.CanSelectAmmunition && Enum.IsDefined(ammunition))
                 u.Ammunition = ammunition;
-            if (command.AdvanceInFormation is { } enabled && u.CanAdvanceInFormation && u.AdvanceInFormation != enabled)
+            if (command.AdvanceInFormation is { } enabled && u.CanAdvanceInFormation && (u.AdvanceInFormation != enabled || u.AdvanceByFire))
             {
+                u.AdvanceByFire = false;
                 u.AdvanceInFormation = enabled;
+                March(u.Id)?.Replan();
+            }
+            if (command.AdvanceByFire is { } fire && Rules.CombatEnabled && u.CanAdvanceByFire &&
+                u.TransitionLeft == 0 && u.AdvanceByFire != fire)
+            {
+                u.AdvanceByFire = fire;
+                u.AdvanceInFormation = false;
                 March(u.Id)?.Replan();
             }
             if (command.Order is { } order)
@@ -266,16 +247,20 @@ public sealed partial class BattleSimulation
                 if(order.Kind!=OrderKind.Move && order.Kind!=OrderKind.AboutTurn)u.AboutTurnTicks=0;
                 if(Rules.CavalryEnabled && u.Archetype.Category==UnitCategory.Cavalry)Cavalry.Cancel(u,"New player order");
                 if(u.Archetype.Category==UnitCategory.Infantry)InfantryCharges.Cancel(u);
-                u.AiIntention=$"Executing player {order.Kind.ToString().ToLowerInvariant()} order";u.Order = order; u.PlayerOrder = true;u.Autonomy=order.Kind is OrderKind.Hold or OrderKind.Defend?AutonomyMode.Hold:AutonomyMode.Ordered; SeparationSystem.Reset(u); MovementSystem.ResetAvoidance(u);
-                if(order.Kind==OrderKind.AboutTurn && !UsesFlexibleMarch(u.Id))
-                {
-                    Navigation.ResetRoute(u);
-                    MovementSystem.BeginAboutTurn(u);
-                }
+                u.AiIntention=$"Executing player {order.Kind.ToString().ToLowerInvariant()} order";u.Order = order; u.PlayerOrder = true;u.Autonomy=order.Kind is OrderKind.Hold or OrderKind.Defend?AutonomyMode.Hold:AutonomyMode.Ordered; SeparationSystem.Reset(u);
                 if(order.Kind==OrderKind.Skirmish)SpecialistSystem.Activate(this,u,"Skirmish: bounded withdrawal and re-engagement");
                 if (order.TargetId is { } id && Unit(id) is { } target && target.Army!=u.Army && target.Active)u.LastSeenTargetPosition=target.Position;
             }
-            if(command.Formation is { } requestedFormation && Terrain.Environment.HasMovementObstacles && !Terrain.Environment.Passable(new(u.Position,u.Facing,u.Footprint(requestedFormation).Width,u.Footprint(requestedFormation).Depth),u.Archetype.Category)){u.Navigation.Status="Formation would overlap impassable terrain";continue;}
+            if (command.Formation is { } requested && Terrain.Environment.HasMovementObstacles)
+            {
+                var shape = u.Footprint(requested);
+                if (!Terrain.Environment.Passable(new(u.Position,u.Facing,shape.Width,shape.Depth),u.Archetype.Category) &&
+                    !(requested==Formation.Line && March(u.Id)?.CanDeploySplitLine()==true))
+                {
+                    u.Navigation.Status="Formation would overlap impassable terrain";
+                    continue;
+                }
+            }
             if (command.Formation is { } formation && u.AboutTurnTicks==0 && (u.UsesCompanies || u.Archetype.Category == UnitCategory.Infantry) && u.Archetype.Formations.Contains(formation) && formation != u.Formation && u.TransitionLeft == 0)
             {
                 u.PlayerFormationPinned=true;ChangeFormation(u,formation);
@@ -283,7 +268,7 @@ public sealed partial class BattleSimulation
         }
     }
     public void ChangeFormation(Regiment u,Formation formation)
-    {u.NextFormation=formation;u.TransitionLeft=SpecialistSystem.FormationTime(u,Rules.FormationSeconds);u.Cohesion=Math.Max(0,u.Cohesion-6);u.FormationChanges++;Metrics.AiFormationChanges++;}
+    {u.AdvanceByFire=false;u.NextFormation=formation;u.TransitionLeft=SpecialistSystem.FormationTime(u,Rules.FormationSeconds);u.AdjustCohesion(-6);u.FormationChanges++;Metrics.AiFormationChanges++;}
     public void Step()
     {
         if(Result is not null)return;
@@ -296,11 +281,11 @@ public sealed partial class BattleSimulation
         }
         foreach(var u in Units)
         {
-            if(u.AboutTurnTicks==0)continue;
-            if(!u.Effective){u.AboutTurnTicks=0;continue;}
-            MovementSystem.UpdateAboutTurn(u);
+            if (u.Companies != null)
+                foreach (var c in u.Companies) c.Disrupted = false;
         }
-        Navigation.Begin(); active.Clear(); intents.Clear(); destinations.Clear(); flexibleAim.Clear();
+        RefreshMarches();
+        active.Clear(); intents.Clear(); flexibleAim.Clear();
         long allocationMark=Rules.MeasureAllocations?GC.GetAllocatedBytesForCurrentThread():0;
         foreach (var u in Units)
         {
@@ -326,103 +311,64 @@ public sealed partial class BattleSimulation
         }
         if(Rules.MeasureAllocations){long now=GC.GetAllocatedBytesForCurrentThread();Metrics.IntentAllocatedBytes+=now-allocationMark;allocationMark=now;}
         long movementStamp = Rules.MeasureAllocations ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        RefreshCustomMarches();
-        EndSharedMarches();
-        if (sharedMarches is not null)
+        CongestionSystem.Update(active, Rules, overlaps);
+        separation.Settle(this, active, intents, overlaps);
+        foreach (var march in sharedMarches.Values)
+        {
+            var u = Unit(march.Id)!;
+            double? aim = u.SettlingGoal.HasValue ? u.SettlingFacing :
+                flexibleAim.TryGetValue(march.Id, out double heading) ? heading : null;
+            march.BeginSharedTick(aim, FlexibleApproach(u));
+        }
+        if (Rules.CombatEnabled)
             foreach (var march in sharedMarches.Values)
-                march.BeginSharedTick(flexibleAim.TryGetValue(march.Id, out double heading) ? heading : null,
-                    FlexibleApproach(Unit(march.Id)!));
+                march.PrepareAssault(Tick);
         if (Rules.MeasureAllocations)
         {
             Metrics.MovementPlanningMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(movementStamp).TotalMilliseconds;
             movementStamp = System.Diagnostics.Stopwatch.GetTimestamp();
         }
-        CongestionSystem.Update(active, Rules, overlaps);
-        SeparationSystem.Settle(this, active, intents, overlaps);
-        foreach (var u in active) destinations[u.Id] = UsesSharedMarch(u.Id) ? intents[u.Id] : MovementSystem.AvoidFriends(u, intents[u.Id], active, Rules, intents);
         foreach (var u in active)
         {
-            bool mayReverse=Rules.AutomaticAboutTurns && MovementSystem.CanAboutTurn(u) && !u.InfantryCharging &&
-                (!Rules.CavalryEnabled || u.Archetype.Category!=UnitCategory.Cavalry || u.CavalryState==CavalryState.Approach);
             if(Rules.CombatEnabled){u.CombatState=CombatState.Idle;Combat.AdvanceReload(u);u.ChargeCooldown=Math.Max(0,u.ChargeCooldown-global::Quiberon.Simulation.Rules.Dt);}
-            if (sharedMarches?.GetValueOrDefault(u.Id) is { } march)
+            var march = sharedMarches[u.Id];
+            sharedMarchSpace.Rebuild(active, march);
+            var beforeMarch = u.Position;
+            string batteryBeforeMarch = u.BatteryState;
+            bool mounted = Rules.CavalryEnabled && u.Archetype.Category == UnitCategory.Cavalry;
+            bool mountedRush = mounted && u.CavalryState == CavalryState.Charging;
+            double? marchSpeed = mountedRush
+                ? Rules.ChargeMaxSpeed * u.Archetype.ChargeSpeed
+                : u.InfantryCharging
+                    ? InfantryCharges.SpeedCap(u)
+                    : mounted ? Cavalry.MarchSpeed(u) : null;
+            if (mounted && !march.FollowingFugitives && u.PursuitSpeedLimit is { } limit)
+                marchSpeed = Math.Min(limit, marchSpeed ?? u.Archetype.Speed * Formations.Get(u.Formation).Speed);
+            double turn = mountedRush ? Rules.ChargeTurnMultiplier *
+                (UpgradeSystem.Has(u,"controlled_charge") ? UpgradeSystem.T("controlled_turn") : 1) : 1;
+            // Both charges accelerate towards the adjusted cap. The previous
+            // measured speed already includes terrain and fatigue.
+            double? acceleration = mountedRush ? Rules.ChargeAcceleration :
+                u.InfantryCharging ? Rules.InfantryChargeAcceleration : null;
+            march.Step(marchSpeed, turn, acceleration);
+            if (mounted) Cavalry.AfterMove(u, beforeMarch);
+            if (u.InfantryCharging) InfantryCharges.AfterMove(u, beforeMarch);
+            if (mounted && Terrain.Environment.Fording(u))
             {
-                sharedMarchSpace!.Rebuild(active, march);
-                var beforeMarch = u.Position;
-                string batteryBeforeMarch = u.BatteryState;
-                bool mounted = Rules.CavalryEnabled && u.Archetype.Category == UnitCategory.Cavalry;
-                bool mountedRush = mounted && u.CavalryState == CavalryState.Charging;
-                double? marchSpeed = mountedRush
-                    ? Rules.ChargeMaxSpeed * u.Archetype.ChargeSpeed
-                    : u.InfantryCharging
-                        ? Math.Min(InfantryCharges.SpeedCap(u), u.Speed + Rules.InfantryChargeAcceleration * global::Quiberon.Simulation.Rules.Dt)
-                        : mounted ? Cavalry.MarchSpeed(u) : null;
-                if (mounted && u.PursuitSpeedLimit is { } limit)
-                    marchSpeed = Math.Min(limit, marchSpeed ?? u.Archetype.Speed * Formations.Get(u.Formation).Speed);
-                double turn = mountedRush ? Rules.ChargeTurnMultiplier *
-                    (UpgradeSystem.Has(u,"controlled_charge") ? UpgradeSystem.T("controlled_turn") : 1) : 1;
-                march.Step(marchSpeed, turn, mountedRush ? Rules.ChargeAcceleration : null);
-                if (mounted) Cavalry.AfterMove(u, beforeMarch);
-                if (u.InfantryCharging) InfantryCharges.AfterMove(u, beforeMarch);
-                if (mounted && Terrain.Environment.Fording(u))
-                {
-                    u.ChargeMomentum = Math.Min(.15,u.ChargeMomentum);
-                    u.ChargeDistance = 0;
-                }
-                if (u.Commander.Upgrades is { Count: > 0 }) UpgradeSystem.UpdateStationary(u);
-                ReportBatteryTransit(u, batteryBeforeMarch);
-                march.UpdateSharedExtent();
-                continue;
+                u.ChargeMomentum = Math.Min(.15,u.ChargeMomentum);
+                u.ChargeDistance = 0;
             }
-            var priorPose=Navigation.Before(u);
-            var destination = MovementSystem.TerrainSteer(this, u, destinations[u.Id]);
-            if(Terrain.Environment.HasMovementObstacles){var routed=Navigation.Destination(u,intents[u.Id],mayReverse);if(Navigation.Active(u) || routed!=intents[u.Id] || destination is { } detour && !Terrain.Environment.Swept(u.Rect,new(detour,u.Facing,u.Width,u.Depth),u.Archetype.Category))destination=routed;}
-            double? arrival = u.Effective && u.Order.Kind is OrderKind.Move or OrderKind.Advance && (destination == u.Order.Destination || destination == u.SettlingGoal) ? u.Order.Facing : null;
-            if (u.SettlingFacing is not null && destination == u.SettlingGoal) arrival = u.SettlingFacing;
-            bool onBridge=Navigation.OnBridge(u) is not null;
-            if(onBridge)arrival=null;
-            if(mayReverse && !onBridge && !u.Navigation.Waiting && u.Navigation.WaitingBridge.Length==0 && u.AboutTurnTicks==0 && destination is { } waypoint)
-            {
-                var offset=waypoint-u.Position;
-                double? heading=offset.LengthSquared<(u.Navigation.AlignAtWaypoint ? .18*.18 : 1)
-                    ? arrival : Vec2.AngleTo(u.Position,waypoint);
-                if(heading is { } direction)MovementSystem.TryAboutTurnTowards(u,direction,Terrain.Environment);
-            }
-            var before=u.Position;string batteryBefore=u.BatteryState;
-            var priorRect=sharedMarches is { Count:>0 } ? u.Rect : default;
-            if(Rules.CavalryEnabled && u.Archetype.Category==UnitCategory.Cavalry)
-            {
-                bool charging=u.CavalryState==CavalryState.Charging;
-                MovementSystem.Move(u,destination,Rules,Terrain,arrival,charging?Rules.ChargeMaxSpeed*u.Archetype.ChargeSpeed:Cavalry.MarchSpeed(u),
-                    charging?Rules.ChargeAcceleration:null,charging?Rules.ChargeTurnMultiplier*(UpgradeSystem.Has(u,"controlled_charge")?UpgradeSystem.T("controlled_turn"):1):1,u.PursuitSpeedLimit);
-                Cavalry.AfterMove(u,before);
-            }
-            else if(u.InfantryCharging){MovementSystem.Move(u,destination,Rules,Terrain,arrival,InfantryCharges.SpeedCap(u),Rules.InfantryChargeAcceleration,.85);InfantryCharges.AfterMove(u,before);}
-            else MovementSystem.Move(u, destination, Rules, Terrain, arrival);
-            if (sharedMarches is { Count:>0 } && (u.Position != priorRect.Position || u.Facing != priorRect.Facing))
-            {
-                var nextRect = u.Rect;
-                foreach (var neighbor in sharedMarches.Values)
-                {
-                    if (neighbor.Army == u.Army || !neighbor.WouldEnter(priorRect, nextRect)) continue;
-                    u.Position = priorRect.Position;
-                    u.Facing = priorRect.Facing;
-                    u.Velocity = Vec2.Zero;
-                    u.Speed = 0;
-                    break;
-                }
-            }
-            if(Terrain.Environment.HasMovementObstacles){Navigation.Constrain(u,priorPose);if(Terrain.Environment.Fording(u)){u.ChargeMomentum=Math.Min(.15,u.ChargeMomentum);u.ChargeDistance=0;}}
-            if(u.Commander.Upgrades is {Count:>0})UpgradeSystem.UpdateStationary(u);
-            ReportBatteryTransit(u, batteryBefore);
-            if (u.SettlingGoal is { } goal && u.SettlingFacing is { } facing && (u.Position - goal).Length < 1 && Math.Abs(Vec2.AngleDelta(u.Facing, facing)) < .001) u.SettlingFacing = null;
+            if (u.Commander.Upgrades is { Count: > 0 }) UpgradeSystem.UpdateStationary(u);
+            ReportBatteryTransit(u, batteryBeforeMarch);
+            march.UpdateSharedExtent();
+            SeparationSystem.Complete(u);
         }
         if (Rules.MeasureAllocations)
         {
             Metrics.MovementSteeringMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(movementStamp).TotalMilliseconds;
             movementStamp = System.Diagnostics.Stopwatch.GetTimestamp();
         }
-        if (sharedMarches is { Count: > 0 }) sharedMarchSpace!.Resolve(active, sharedMarches);
+        sharedMarchSpace.Resolve(active, sharedMarches);
         if (Rules.MeasureAllocations)
             Metrics.MovementContactMilliseconds += System.Diagnostics.Stopwatch.GetElapsedTime(movementStamp).TotalMilliseconds;
         CongestionSystem.Update(active, Rules, overlaps, global::Quiberon.Simulation.Rules.Dt);
@@ -433,7 +379,9 @@ public sealed partial class BattleSimulation
             if(Rules.CavalryEnabled)Cavalry.Pursuits(active);
             foreach(var u in active)
             {
-                if(!u.Effective || !u.CombatCapable || u.CombatState==CombatState.Melee || March(u.Id)?.ReformingToFire == true)continue;
+                if(!u.Effective || !u.CombatCapable || !u.CompanyFronts && u.CombatState==CombatState.Melee)continue;
+                if (u.CompanyFronts) { Combat.FireCompanies(u, Combat.Designated(u)); continue; }
+                if (March(u.Id)?.ReformingToFire == true)continue;
                 var target=Combat.SelectFireTarget(u);
                 if(target is not null){u.TargetId=target.Id;Combat.Fire(u,target);}
             }
@@ -448,7 +396,8 @@ public sealed partial class BattleSimulation
         if(Rules.CombatEnabled && Rules.MoraleEnabled)MoraleSystem.Update();
         else foreach (var u in active)
         {
-            if ((!Rules.CombatEnabled || u.CombatState==CombatState.Idle) && u.CongestionLoss < 1e-6 && u.TerrainLoss < 1e-6)
+            if (u.Companies != null) MoraleSystem.RecoverCohesion(u,Rules);
+            else if ((!Rules.CombatEnabled || u.CombatState==CombatState.Idle) && u.CongestionLoss < 1e-6 && u.TerrainLoss < 1e-6)
             {
                 double rate = u.Speed < .1 ? Rules.CohesionRestRecovery : Rules.CohesionMoveRecovery;
                 u.Cohesion = Math.Min(100, u.Cohesion + global::Quiberon.Simulation.Rules.Dt * rate * Math.Min(UpgradeSystem.Has(u,"swift_reform")?1.8:1.5, u.Archetype.Recovery*CommanderSystem.Recovery(u)));
@@ -463,9 +412,7 @@ public sealed partial class BattleSimulation
         if(Rules.CombatEnabled && Rules.MoraleEnabled)Combat.Cleanup();
         if(Rules.MeasureAllocations){long now=GC.GetAllocatedBytesForCurrentThread();Metrics.MoraleAllocatedBytes+=now-allocationMark;}
         int finalRemoved=active.RemoveAll(u=>!u.Active);
-        EndSharedMarches();
-        MovementSystem.SeparateEnemies(sharedMarches is { Count:>0 } ? active.Where(u=>!UsesSharedMarch(u.Id)).ToArray() : active, Rules);
-        Navigation.FinalGuard();
+        RefreshMarches();
         if(Mission is not null && finalRemoved>0)Combat.PreparePhase(active); // Mission queries cannot use stale spatial ordinals.
         Tick++;
         if(Mission is not null)Mission.AfterTick();
@@ -510,7 +457,8 @@ public sealed partial class BattleSimulation
             Rules.MoraleEnabled,Rules.CavalryEnabled,Combat.CanMelee(u),u.ChargeDistance,u.ChargeImpactTargetId,u.InfantryCharging,
             CavalrySystem.UsesGaits(u, Rules) ? u.Gait : null, CavalrySystem.UsesGaits(u, Rules) ? Cavalry.ChargeReach(u) : null):null,
         Rules.ArtilleryEnabled||Rules.SpecialistsEnabled?new RegimentAbilities(u.AvailableGuns,u.BatteryState,u.Limbered,u.LimberLeft,u.SetupLeft,u.HoldFire,SpecialistSystem.Reload(u),u.SpecialistsEnabled?u.Archetype.Ability:"",SpecialistSystem.Drill(u),SpecialistSystem.Aimed(u,u.SightTransmission),u.Ammunition):null,
-        Rules.AiEnabled||Rules.CommandersEnabled?new RegimentIntel(u.Commander,u.Autonomy,u.PlayerOrder,u.AiIntention,u.AiNextDecision,u.AiTarget,u.AiThreatRatio,u.AiTargetScore,CommanderSystem.Effects(u),Rules.AiEnabled,u.Decisions,u.TargetChanges,u.FormationChanges,u.AiAssignment,u.AiFriendlySupport,u.AiEnemySupport,u.AiPositionReason,u.AiArmyPlan,u.AiArmyRole,u.AiMountedIntent,u.AiArmyGoal):null,Terrain.Environment.Legacy?null:new EnvironmentUnitState(u.Navigation.Status,u.Navigation.CrossingId,u.Navigation.Waiting,u.TransitCompact,u.RoadId,VisibleToArmy(u),Navigation.Waypoints(u)),StatusOf(u),u.MagazineRounds,march?.Snapshot(),march?.Destination,u.AdvanceInFormation,march?.BatteryCrew(),u.ReloadingRifles,u.LastVolleyRank);
+        Rules.AiEnabled||Rules.CommandersEnabled?new RegimentIntel(u.Commander,u.Autonomy,u.PlayerOrder,u.AiIntention,u.AiNextDecision,u.AiTarget,u.AiThreatRatio,u.AiTargetScore,CommanderSystem.Effects(u),Rules.AiEnabled,u.Decisions,u.TargetChanges,u.FormationChanges,u.AiAssignment,u.AiFriendlySupport,u.AiEnemySupport,u.AiPositionReason,u.AiArmyPlan,u.AiArmyRole,u.AiMountedIntent,u.AiArmyGoal):null,Terrain.Environment.Legacy?null:new EnvironmentUnitState(u.Navigation.Status,u.Navigation.CrossingId,u.Navigation.Waiting,u.TransitCompact,u.RoadId,VisibleToArmy(u,ObservingArmy),Navigation.Waypoints(u)),StatusOf(u),u.MagazineRounds,march?.Snapshot(),march?.Destination,u.AdvanceInFormation,u.NonCombatant?null:march?.BatteryCrew(),u.ReloadingRifles,u.LastVolleyRank,
+        u.CompanyFronts ? u.Companies!.Select(c=>new CompanySnapshot(c.Strength,c.Position,c.Facing,c.Formed,c.ReloadLeft,c.TargetId,c.LastShots,c.MeleeTargetId,c.Rect.Position,c.Rect.Width,c.Rect.Depth,c.CrossingId,c.OnCrossing,c.ClosedFace,c.Cohesion,c.MarchLineReady,c.AimTicks>0)).ToArray() : null, u.AdvanceByFire, march?.Pace);
     }).ToArray()),Result?.Id,Rules.ArtilleryEnabled?Artillery.Snapshot():null);
 }
 
@@ -522,7 +470,13 @@ public readonly record struct RegimentSnapshot(int Id, int Army, Vec2 Position, 
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool AdvanceInFormation=false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] MarchSoldierSnapshot[]? BatteryCrew=null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] int ReloadingRifles=0,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] VolleyRank? LastVolleyRank=null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] VolleyRank? LastVolleyRank=null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] CompanySnapshot[]? Companies=null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool AdvanceByFire=false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] MarchPace? Pace=null);
+public readonly record struct CompanySnapshot(int Strength,Vec2 Position,double Facing,bool Formed,double ReloadLeft,int? TargetId,int LastShots,int? MeleeTargetId=null,Vec2 Centre=default,double Width=23,double Depth=3,string? CrossingId=null,int OnCrossing=0,bool ClosedFace=false,double Cohesion=100,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool MarchLineReady=false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Aiming=false);
 public sealed record EnvironmentUnitState(string Status,string Crossing,bool Waiting,bool Compact,string Road,bool Observed,IReadOnlyList<Vec2> Waypoints);
 public sealed record RegimentIntel(CommanderIdentity Commander,AutonomyMode Autonomy,bool PlayerOrder,string Intention,double NextDecision,int? AiTarget,double ThreatRatio,double TargetScore,string Effects,bool AiEnabled,int Decisions,int TargetChanges,int FormationChanges,string Assignment="",double FriendlySupport=0,double EnemySupport=0,string PositionReason="",string ArmyPlan="",string ArmyRole="",string MountedIntent="",Vec2? ArmyGoal=null);
 public sealed record RegimentAbilities(int Guns,string BatteryState,bool Limbered,double LimberLeft,double SetupLeft,bool HoldFire,double ReloadSeconds,string Ability,double Drill,double Aimed,

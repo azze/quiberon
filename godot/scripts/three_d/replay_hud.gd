@@ -64,8 +64,8 @@ var bottom_panel: PanelContainer
 var scenario_choices: Array=SCENARIOS.duplicate(true)
 var order_buttons: Dictionary={}
 const SCENARIOS := [["Infantry Duel","infantry-duel"],["Ridge Defence","ridge-defence"],["Forest Engagement","forest-engagement"],["Flank Attack","flank-attack"],["Firing Lanes","friendly-obstruction"],["Combined Arms","combined"],["Movement Sandbox","movement"],["Terrain March","terrain-march"]]
-const LIVE_HINT := "LIVE C# SIMULATION\n\nLeft click: select Blue\nRight click enemy: attack\nRight click ground: move\nHold right + drag: set facing\nV: advance and engage\nH: hold and fire\nZ: about-turn\nL/J/K: line/column/loose\n.: single tick while paused\nSpace: pause · R: reset\n1/2/3/4: 1×/2×/4×/10×\n\nUse the scenario selector for terrain, firing lanes and melee tests.\n\nMorale/routing, cavalry combat, artillery fire and tactical AI are not ported.\n\nCamera: WASD, Q/E, middle drag, Alt+middle, wheel, Home/F/C/T/P."
-const DYNAMICS_HINT := "LIVE C# BATTLE\n\nLeft click: select Blue\nRight click enemy: attack\nRight click ground: move\nHold right + drag: set facing\nB: infantry charge\nCavalry charges automatically on attack\n5/6/7: walk, trot, gallop\nU: pursue routing target\nX: disengage\nG: reform (hold/recover)\nH: hold · V: advance\nZ: about-turn\nL/J/K: formations\nSpace: pause · .: single tick\nR: reset · 1/2/3/4: speeds\n\nRouting regiments flee danger. Orders unlock after rallying.\n\nThe scenario selector includes morale cascades, prepared/flank charges, pursuit and rallying.\n\nY: hold fire · I: resume fire · O: skirmish stance.\nAI scenarios add named officers and army objectives. Use the AI button for setup and autonomy. Other scenarios retain earlier milestone rules.\n\nRoute: choose a bridge/ford or Auto. F8: environment and combat debug. Narrow bridges require a column.\n\nCamera controls are unchanged."
+const LIVE_HINT := "LIVE C# SIMULATION\n\nLeft click: select a regiment\nRight click enemy: attack\nRight click ground: move\nHold right + drag: set facing\nV: advance and engage\nH: hold and fire\nZ: about-turn\nL/J/K: line/column/loose\n.: single tick while paused\nSpace: pause · R: reset\n1/2/3/4: 1×/2×/4×/10×\n\nUse the scenario selector for terrain, firing lanes and melee tests.\n\nMorale/routing, cavalry combat, artillery fire and tactical AI are not ported.\n\nCamera: WASD, Q/E, middle drag, Alt+middle, wheel, Home/F/C/T/P."
+const DYNAMICS_HINT := "LIVE C# BATTLE\n\nLeft click: select a regiment\nRight click enemy: attack\nRight click ground: move\nHold right + drag: set facing\nB: infantry charge\nCavalry charges automatically on attack\n5/6/7: walk, trot, gallop\nU: pursue routing target\nX: disengage\nG: reform (hold/recover)\nH: hold · V: advance\nZ: about-turn\nL/J/K: formations\nSpace: pause · .: single tick\nR: reset · 1/2/3/4: speeds\n\nRouting regiments flee danger. Orders unlock after rallying.\n\nThe scenario selector includes morale cascades, prepared/flank charges, pursuit and rallying.\n\nY: hold fire · I: resume fire · O: skirmish stance.\nAI scenarios add named officers and army objectives. Use the AI button for setup and autonomy. Other scenarios retain earlier milestone rules.\n\nRoute: choose a bridge/ford or Auto. F8: environment and combat debug. Narrow bridges require a column.\n\nCamera controls are unchanged."
 const HINT := "REGIMENT INSPECTION\n\nClick a formation or its flag.\n\nWASD: pan\nQ/E: rotate\nShift: fast movement\nMiddle drag: grab ground\nAlt + middle: orbit/tilt\nWheel: zoom to cursor\n\nHome: overview\nF: focus selected\nC: follow selected\nT: tactical overhead\nP: projection\n\nSpace: pause replay\nR: restart replay\n1/2/4: replay speed"
 func panel(root: Control,rect: Rect2,anchors: Vector4) -> PanelContainer:
     var result := PanelContainer.new();root.add_child(result)
@@ -124,10 +124,12 @@ func _ready() -> void:
         ["Line", "line", "L"], ["Column", "column", "J"], ["Loose", "skirmish", "K"], ["Square", "square", "M"],
         ["Hold", "hold", "H"], ["Turn", "about_turn", "Z", "Reverse facing in place."],
         ["Advance", "advance", "V"], ["Keep ranks", "formed_advance", "N", "Move at 65% pace and keep formation where terrain permits."],
+        ["Advance by fire", "fire_march", "8", "Right-click a destination. Move in line at 45% pace, reload at 65% while moving and halt by company to fire."],
         ["Step", "step", ".", "Advance the paused battle by one tick."]
     ]:
         add_order_button(live_orders, spec)
     order_buttons.formed_advance.toggle_mode=true
+    order_buttons.fire_march.toggle_mode=true
 
     cavalry_orders=HBoxContainer.new();cavalry_orders.visible=false;column.add_child(cavalry_orders)
     for spec in [
@@ -189,12 +191,12 @@ func _ready() -> void:
             if upgrade_options[id].button_pressed:keys.append(id)
         action_requested.emit("upgrades:"+JSON.stringify(keys)))
     test_picker=UnitPicker.new();root.add_child(test_picker)
-    test_picker.test_unit_selected.connect(func(id):action_requested.emit("scenario:scythemen-test:"+id))
+    test_picker.test_scenario_selected.connect(func(id):action_requested.emit("scenario:"+id))
     setup_dialog=Setup.new();root.add_child(setup_dialog)
     setup_dialog.configuration_requested.connect(func(json):action_requested.emit("custom:"+json))
     results_dialog=Results.new();root.add_child(results_dialog);results_dialog.action_requested.connect(func(key):action_requested.emit(key))
-    autonomy_button=button("Selected Blue regiment: Autonomous","live:auto",setup)
-    button("Selected Blue regiment: Hold (player priority)","live:ordered",setup)
+    autonomy_button=button("Selected regiment: Autonomous","live:auto",setup)
+    button("Selected regiment: Hold (player priority)","live:ordered",setup)
 func blocked() -> bool:
     var focus:=get_viewport().gui_get_focus_owner()
     return setup_dialog.visible or test_picker.visible or results_dialog.visible or ai_dialog.visible or dialog.visible or settings_dialog.visible or speeds.get_popup().visible or mode_selector.get_popup().visible or scenario_selector.get_popup().visible or crossing_choice.get_popup().visible or focus is LineEdit or focus is TextEdit
@@ -224,7 +226,7 @@ func set_live(value: bool,scenario: String="",combat: bool=false,dynamics: bool=
         for spec in scenario_choices:scenario_selector.add_item(spec[0])
     if scenario=="custom" and not scenario_choices.any(func(entry):return entry[1]=="custom"):
         scenario_choices.append(["Custom Battle","custom"]);scenario_selector.add_item("Custom Battle")
-    if scenario.begins_with("scythemen-test:") and not scenario_choices.any(func(entry):return entry[1]==scenario):
+    if UnitPicker.is_test_scenario(scenario) and not scenario_choices.any(func(entry):return entry[1]==scenario):
         scenario_choices.append(["Unit Testing Ground",scenario]);scenario_selector.add_item("Unit Testing Ground")
     for i in scenario_choices.size():
         if scenario_choices[i][1]==scenario:scenario_selector.select(i)
@@ -241,8 +243,8 @@ func add_order_button(row: HBoxContainer, spec: Array) -> void:
     order_buttons[key] = control
 
 func update_live_commands(unit: Object, allowed: Array, target: Object, playing: bool,
-        deployment: bool, finished: bool, cavalry_enabled: bool) -> void:
-    var commanded: bool = unit != null and unit.info.army == 0 and unit.effective and not finished
+        deployment: bool, finished: bool, cavalry_enabled: bool, player_army: int) -> void:
+    var commanded: bool = unit != null and unit.info.army == player_army and unit.effective and not finished
     var battle: bool = commanded and not deployment
     var transition: bool = commanded and (unit.transition_left > 0 or unit.movement_state == "about turn")
     var foot: bool = commanded and unit.info.category == "infantry" and not unit.transport
@@ -255,6 +257,8 @@ func update_live_commands(unit: Object, allowed: Array, target: Object, playing:
     show_order("advance", battle and combat_mode and unit.combat_capable)
     show_order("formed_advance", battle and (foot or mounted))
     order_buttons.formed_advance.set_pressed_no_signal(commanded and unit.advance_in_formation)
+    show_order("fire_march", battle and combat_mode and foot and unit.combat_capable and unit.formation=="line" and not unit.companies.is_empty(), not transition)
+    order_buttons.fire_march.set_pressed_no_signal(commanded and unit.advance_by_fire)
     show_order("step", not deployment and not finished and not playing)
     var gaits: bool = mounted and unit.cavalry_gait != ""
     show_order("charge", battle and combat_mode and (foot or mounted and cavalry_enabled and not gaits))
@@ -290,6 +294,25 @@ func show_order(key: String, available: bool, enabled: bool = true) -> void:
     order_buttons[key].visible = available
     order_buttons[key].disabled = not available or not enabled
 
+func movement_details(u: Object) -> String:
+    var details := "%s\nSpeed: %.2f m/s" % [u.movement_state,u.speed]
+    if u.base_speed > 0:
+        details += "\nBase cap: %.2f m/s · adjusted: %.2f m/s" % [u.base_speed,u.adjusted_cap]
+        details += "\nTerrain: %+.1f%%" % ((u.terrain_speed-1)*100)
+        if u.woodland_factor < 1:
+            details += " (incl. woodland %.1f%%)" % ((u.woodland_factor-1)*100)
+        if u.formation_factor < 1:
+            details += "\nFormation pace: %.0f%%" % ((u.formation_factor-1)*100)
+        details += "\nFatigue: %.1f (%.1f%% speed penalty)" % [u.fatigue,(1-u.fatigue_factor)*100]
+    else:
+        details += "\nFatigue: %.1f" % u.fatigue
+    if u.friendly_contact >= 0:
+        details += "\nIn friendly traffic: %.1f%%" % (u.friendly_contact*100)
+    else:
+        details += "\nCongestion: %.0f%% (speed ×%.2f)" % [u.congestion*100,u.congestion_speed]
+        details += "\nTerrain speed: ×%.2f" % u.terrain_speed
+    return details
+
 func inspect_unit(u: Object,units: Dictionary,rules: Dictionary={}) -> void:
     if u==null:inspector.text=DYNAMICS_HINT if dynamics_mode else LIVE_HINT if live_mode else HINT;return
     var officer: String=u.info.commander
@@ -298,7 +321,7 @@ func inspect_unit(u: Object,units: Dictionary,rules: Dictionary={}) -> void:
     if units.has(u.target):target+=" — "+units[u.target].info.name
     inspector.text="%s\n\n%s\nArmy %d · #%d\n\nCommander\n%s\n\nStrength: %d / %d\nMorale: %.1f\nCohesion: %.1f\n\nFormation: %s\nState: %s\nCombat: %s\nOrder: %s\nTarget: %s\n\nCharge: %s\nMomentum: %.0f%%\nSpeed: %.1f m/s\n\n%s" % [u.info.name,u.info.category+" / "+u.info.archetype,u.info.army,u.info.id,officer,u.strength,u.info.maximum,u.morale,u.cohesion,u.formation,u.state,u.combat_state,u.order,target,u.charge_state,u.momentum*100,u.speed,"Withdrawn/destroyed" if not u.active else ""]
     if live_mode:
-        inspector.text="%s\n%s · Army %d · #%d\n\nCommander\n%s\n\nStrength: %d / %d\nCohesion: %.1f\nMorale: not simulated\n\nFormation: %s\nMovement: %s\nCombat: %s\nOrder: %s\nTarget: %s" % [u.info.name,u.info.faction if u.info.faction!="" else u.info.archetype,u.info.army,u.info.id,officer,u.strength,u.info.maximum,u.cohesion,u.formation,u.movement_state,u.combat_state,u.order,target]
+        inspector.text="%s\n%s · Army %d · #%d\n\nCommander\n%s\n\nStrength: %d / %d\nCohesion: %.1f\nMorale: not simulated\n\nFormation: %s\nMovement: %s\nCombat: %s\nOrder: %s\nTarget: %s" % [u.info.name,u.info.faction if u.info.faction!="" else u.info.archetype,u.info.army,u.info.id,officer,u.strength,u.info.maximum,u.cohesion,u.formation,movement_details(u),u.combat_state,u.order,target]
         if u.status_flags != 0:
             inspector.text = inspector.text.replace("\n\nCommander", "\nStatus · " + StatusIcons.describe(u.status_flags) + "\n\nCommander")
         if u.morale_simulated:
@@ -332,12 +355,31 @@ func inspect_unit(u: Object,units: Dictionary,rules: Dictionary={}) -> void:
             var fire_label := "Last shots" if u.info.magazine_capacity>0 else "Last volley"
             if u.last_volley_rank!="":
                 fire_label+=" (%s rank)" % u.last_volley_rank
-            inspector.text+="\nVisibility: %s (%.0f%%)\nFiring lane: %.0f%%\n%s: %d shots · %.1f%% hit chance" % [u.sight_state,u.sight_transmission*100,u.fire_lane*100,fire_label,u.last_volley_shots,u.last_volley_probability*100]
+            inspector.text+="\nVisibility: %s (%.0f%%)\nLast volley lane: %.0f%%\n%s: %d shots · %.1f%% hit chance" % [u.sight_state,u.sight_transmission*100,u.fire_lane*100,fire_label,u.last_volley_shots,u.last_volley_probability*100]
         elif u.combat_enabled and u.cavalry_simulated and u.info.category=="cavalry":
-            inspector.text+="\n\nCavalry: %s\nSpeed: %.2f / %.1f m/s charge cap\nMomentum: %.0f%% · last %.0f%%\nCharge run: %.1f m\nCharge target: %s\nPursuit target: %s\nCharge ready: %s · cooldown %.1f s\nLast impact: %s" % [u.charge_state,u.speed,u.info.charge_max_speed,u.momentum*100,u.last_momentum*100,u.charge_distance,str(u.cavalry_target) if u.cavalry_target>=0 else "None",str(u.pursuit) if u.pursuit>=0 else "None",str(u.charge_ready),u.charge_cooldown,u.charge_result]
+            inspector.text+="\n\nCavalry: %s\nCharge cap: %.1f m/s\nMomentum: %.0f%% · last %.0f%%\nCharge run: %.1f m\nCharge target: %s\nPursuit target: %s\nCharge ready: %s · cooldown %.1f s\nLast impact: %s" % [u.charge_state,u.info.charge_max_speed,u.momentum*100,u.last_momentum*100,u.charge_distance,str(u.cavalry_target) if u.cavalry_target>=0 else "None",str(u.pursuit) if u.pursuit>=0 else "None",str(u.charge_ready),u.charge_cooldown,u.charge_result]
             if u.cavalry_gait != "":
                 inspector.text += "\nMarch gait: %s\nCharge reach: %s" % [u.cavalry_gait.capitalize(),
                     "%.0f m" % u.charge_reach if u.charge_reach > 0 else "Too fatigued"]
+        if not u.companies.is_empty():
+            if u.formation=="square":
+                inspector.text+="\nSquare perimeter · "+("Closed" if u.square_intact else "Open")
+            var squadrons: bool = u.info.category=="cavalry"
+            inspector.text+="\n\nSquadrons · riders · cohesion · state" if squadrons else "\n\nCompanies · men · cohesion · state · shots"
+            for i in u.companies.size():
+                var c: Dictionary=u.companies[i]
+                var state: String="Ready" if c.reload_left<=0 else "%.1f s" % c.reload_left
+                if u.formation=="square" and not c.closed_face:state+=" · Gap"
+                if c.get("march_line_ready",false):
+                    state="Aiming" if c.get("aiming",false) else ("Advancing" if c.reload_left<=0 else "Reload · %.1f s" % c.reload_left)
+                elif not c.formed:state="Forming"
+                if not c.formed and c.get("crossing","")!="":
+                    state="%s · %d crossing" % [c.crossing,c.on_crossing] if c.on_crossing>0 else "To %s" % c.crossing
+                if c.get("melee_target",-1)>=0:state="Melee #%d" % c.melee_target
+                if c.strength==0:state="Lost"
+                var cohesion_text: String="%.0f%%" % c.cohesion if c.strength>0 else "—"
+                inspector.text+="\n%s   %d   %s   %s" % ["ABCD"[i],c.strength,cohesion_text,state]
+                if not squadrons:inspector.text+="   %d%s" % [c.shots," → #%d" % c.target if c.target>=0 else ""]
         if u.personality!="":inspector.text+="\n\nPersonality: %s\nSpecialization: %s\nAutonomy: %s\nOrder owner: %s\nLast decision: %s\nNext decision: %.1f s\nLast threat ratio: %s · target score %s\n%s" % [u.personality,u.specialization_name if u.specialization_name!="" else u.specialization,u.autonomy,u.order_owner,u.intention,maxf(0,u.next_decision-rules.get("simulation_time",0)),("%.2f" % u.threat_ratio) if u.threat_ratio>0 else "n/a",("%.1f" % u.target_score) if u.info.category=="cavalry" or u.personality=="opportunistic" else "distance priority",u.commander_effects]
         if u.ai_enabled:inspector.text+="\nAssignment: %s\nNearby support: friendly %.0f / enemy %.0f\n%s" % [u.tactical_assignment if u.tactical_assignment!="" else "Army doctrine",u.friendly_support,u.enemy_support,u.position_reason]
         if u.army_plan!="":inspector.text+="\nArmy plan: %s\nRole: %s %s" % [u.army_plan,u.army_role,u.mounted_intent]
@@ -346,7 +388,7 @@ func inspect_unit(u: Object,units: Dictionary,rules: Dictionary={}) -> void:
         if u.ability!="":inspector.text+="\n\n"+u.ability+"\nDrill: %.0f%% · Aimed fire: ×%.2f" % [u.drill*100,u.aimed]
         if u.info.category=="artillery" and u.battery_state!="not ported":inspector.text+="\nGuns: %d / %d\nBattery: %s\nLimber/setup: %.1f / %.1f s\nReload cycle: %.1f s\nHold fire: %s" % [u.guns,u.info.guns,u.battery_state,u.limber_left,u.setup_left,u.reload_seconds,str(u.hold_fire)]
         elif u.combat_enabled and not u.ranged_capable and not (u.cavalry_simulated and u.info.category=="cavalry"):inspector.text+=("\nCrew melee only; artillery fire not ported." if u.info.category=="artillery" else "\nMelee-only shock infantry: no ranged weapon.") if u.melee_capable else "\nOutgoing combat: disabled (not ported)"
-        inspector.text+="\n\nSpeed: %.2f m/s\nFatigue: %.1f\nCongestion: %.0f%% (speed ×%.2f)\nTerrain speed: ×%.2f\nForest cover: %.0f%%\nSlope: %.3f" % [u.speed,u.fatigue,u.congestion*100,u.congestion_speed,u.terrain_speed,u.forest_cover*100,u.slope]
+        inspector.text+="\n\nForest cover: %.0f%%\nSlope: %.3f" % [u.forest_cover*100,u.slope]
         if u.environment_state!="":inspector.text+="\n\n"+("Crossing: " if u.march_positions.is_empty() else "March: ")+u.environment_state
         if u.road!="":inspector.text+="\nRoad: "+u.road
         if u.destination!=null:inspector.text+="\nDestination: (%.1f, %.1f) m" % [u.destination.x,u.destination.y]
@@ -363,7 +405,7 @@ func configure_ai(enabled: bool,before: bool,u: Object,backend: Object) -> void:
     var strategies: Array=["manual","balanced","all_out_attack","hold_the_line","skirmish"]
     for army in [0,1]:army_options[army].select(strategies.find(backend.GetArmyStrategy(army)))
     reroll_button.disabled=not before or u==null;assign_button.disabled=not before or u==null;personality_option.disabled=not before or u==null;specialty_option.disabled=not before or u==null
-    autonomy_button.disabled=u==null or u.info.army!=0 or not u.effective
+    autonomy_button.disabled=u==null or u.info.army!=backend.GetPlayerArmy() or not u.effective
     for option in upgrade_options.values():option.disabled=not before
     upgrade_apply.disabled=not before or u==null
     for army in [0,1]:

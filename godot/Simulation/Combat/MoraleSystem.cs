@@ -16,7 +16,25 @@ public sealed class MoraleSystem(BattleSimulation battle)
     public static void RecoverCohesion(Regiment u, Rules rules)
     {
         if (u.State == MoraleState.Routing)
-        { u.Cohesion = Math.Max(0, u.Cohesion - rules.RoutingCohesionLoss * Rules.Dt); return; }
+        { u.AdjustCohesion(-rules.RoutingCohesionLoss * Rules.Dt); return; }
+        if (u.Companies is { } companies)
+        {
+            // Recover once at the end of the tick. A quiet wing can catch
+            // its breath while other companies are in local contact.
+            if (u.TransitionLeft > 0 || u.InfantryCharging || u.CavalryState == CavalryState.Charging) return;
+            bool sharedMelee = u.CombatState == CombatState.Melee && !companies.Any(c=>c.MeleeTargetId.HasValue);
+            if (sharedMelee || !u.CompanyFronts && u.CombatState == CombatState.Firing) return;
+            double factor = Math.Min(UpgradeSystem.Has(u,"swift_reform") ? 1.8 : 1.5,
+                u.Archetype.Recovery * CommanderSystem.Recovery(u));
+            foreach (var c in companies)
+            {
+                if (c.Strength == 0 || c.Cohesion >= 100 || c.Disrupted || c.MeleeTargetId.HasValue) continue;
+                bool resting = u.CompanyFronts ? c.Formed : u.Speed < .1;
+                double rate = resting ? rules.CohesionRestRecovery : rules.CohesionMoveRecovery;
+                c.AdjustCohesion(Rules.Dt * rate * factor);
+            }
+            return;
+        }
         if (u.CombatState == CombatState.Idle && u.CongestionLoss < 1e-6 && u.TerrainLoss < 1e-6)
         {
             double rate = u.Speed < .1 ? rules.CohesionRestRecovery : rules.CohesionMoveRecovery;
@@ -62,7 +80,7 @@ public sealed class MoraleSystem(BattleSimulation battle)
                 else
                 {
                     u.Morale = Math.Min(60, u.Morale + Rules.Dt * .9 * u.Archetype.Recovery);
-                    if (u.CongestionLoss < 1e-6 && u.TerrainLoss < 1e-6) u.Cohesion = Math.Min(100, u.Cohesion + Rules.Dt * 1.2);
+                    if (u.CongestionLoss < 1e-6 && u.TerrainLoss < 1e-6) u.AdjustCohesion(Rules.Dt * 1.2);
                     if (u.Morale >= 48 && u.Cohesion >= 45)
                     { u.State = MoraleState.Shaken; Emit(u, "rally", "Returned to duty, still shaken"); }
                 }
@@ -94,7 +112,8 @@ public sealed class MoraleSystem(BattleSimulation battle)
             if (!CavalrySystem.UsesGaits(u, r)) HistoricalEffects.RecoverFatigue(u);
             if(u.Effective && u.State!=MoraleState.Routing)u.Morale=Math.Min(100,u.Morale+Rules.Dt*Math.Min(.15,u.CommandMorale));
             if(CommanderSystem.Is(u,"stalwart") && CommanderSystem.Defending(u) && u.State is MoraleState.Shaken or MoraleState.Wavering)u.Morale=Math.Min(66,u.Morale+Rules.Dt*.04);
-            u.Morale = Math.Clamp(u.Morale, 0, 100); u.Cohesion = Math.Clamp(u.Cohesion, 0, 100);
+            u.Morale = Math.Clamp(u.Morale, 0, 100);
+            if (u.Companies == null) u.Cohesion = Math.Clamp(u.Cohesion, 0, 100);
             if (previous != u.State)
                 battle.Emit("morale_state", u, battle.Unit(u.LastAttackerId ?? -1), u.Position, 2, 0,
                     $"{u.Name}: {previous.ToString().ToLowerInvariant()} → {u.State.ToString().ToLowerInvariant()}");
@@ -114,8 +133,9 @@ public sealed class MoraleSystem(BattleSimulation battle)
             else u.Morale = Math.Min(100, u.Morale + 3);
         }
     }
-    private static void StartRoute(Regiment u)
+    private void StartRoute(Regiment u)
     {
+        u.FirstRoutTime ??= battle.Time;
         u.State = MoraleState.Routing; u.SafeTime = 0; u.RoutHeading = null; u.RoutNextPlan = 0;
         u.AboutTurnTicks=0;
         if(u.Order.Kind==OrderKind.AboutTurn)u.Order=new();

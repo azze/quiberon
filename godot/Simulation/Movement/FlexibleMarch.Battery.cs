@@ -32,7 +32,7 @@ internal sealed partial class FlexibleMarch
         var result = new MarchSoldierSnapshot[crew.Count];
         Span<int> displaced = stackalloc int[soldiers.Length];
         displaced.Clear();
-        int originalGuns = unit.Archetype.Guns;
+        int originalGuns = Math.Max(1,unit.Archetype.Guns); // Convoys use a single wagon anchor.
         int regularSlots = (unit.MaximumStrength + originalGuns - 1) / originalGuns;
         bool mounted = unit.Archetype.Weapon?.Id == "rocket";
         int columns = mounted ? 2 : 3;
@@ -53,7 +53,11 @@ internal sealed partial class FlexibleMarch
             var side = new Vec2(-forward.Y, forward.X);
             double behind = (mounted ? 2.8 : 1.9) + slot / columns * (mounted ? 2.3 : .9);
             double lateral = (slot % columns - (columns - 1) * .5) * spacing;
-            var position = CrewPosition(gun.Position, forward * -behind + side * lateral, mounted ? .65 : .28);
+            // The convoy's durability belongs to the wagon. Keep its hit points
+            // inside that silhouette instead of trailing a battery of phantom crew.
+            var offset = unit.NonCombatant ? forward * ((slot % 5 - 2) * .55) + side * (slot % 3 - 1) * .55
+                : forward * -behind + side * lateral;
+            var position = CrewPosition(gun.Position, offset, mounted ? .65 : .28);
             result[i] = new(position, gun.Facing, Identity: identity);
         }
         return crewSnapshot = result;

@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "name": "Company farmhouse",
+  "width": 450,
+  "height": 360,
+  "seed": 17,
+  "battalion_companies": true,
+  "independent_companies": true,
+  "blue": {"infantry": 1, "cavalry": 0, "artillery": 0},
+  "red": {"infantry": 1, "cavalry": 0, "artillery": 0},
+  "ai_armies": [],
+  "terrain": {
+    "hills": [],
+    "forests": [],
+    "environment": {
+      "buildings": [
+        {"id":"farm","position":{"x":200,"y":180},"facing":0,"width":16,"length":16,"wallHeight":4,"roofHeight":3}
+      ]
+    }
+  },
+  "placements": [
+    {
+      "id": 0, "army": 0, "name": "Blue • Farmhouse line",
+      "archetype_id": "infantry", "formation": "line",
+      "position": [105,180], "facing": 0,
+      "order": {"kind":"move","destination":[200,180],"facing":0}
+    },
+    {
+      "id": 1, "army": 1, "name": "Red • Opposing line",
+      "archetype_id": "infantry", "formation": "line",
+      "position": [330,180], "facing": 3.141592653589793,
+      "order": {"kind":"hold"}
+    }
+  ]
+}

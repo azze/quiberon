@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "name": "Company river crossing",
+  "width": 720,
+  "height": 500,
+  "seed": 17,
+  "battalion_companies": true,
+  "independent_companies": true,
+  "blue": {"infantry": 1, "cavalry": 0, "artillery": 0},
+  "red": {"infantry": 1, "cavalry": 0, "artillery": 0},
+  "ai_armies": [],
+  "terrain": {
+    "hills": [],
+    "forests": [],
+    "environment": {
+      "version": 1,
+      "rivers": [
+        {"id":"river","name":"River","points":[{"x":360,"y":0},{"x":360,"y":500}],"width":42}
+      ],
+      "crossings": [
+        {"id":"bridge","riverId":"river","position":{"x":360,"y":210},"facing":0,"length":65,"width":9,"kind":"bridge"},
+        {"id":"ford","riverId":"river","position":{"x":360,"y":290},"facing":0,"length":65,"width":38,"kind":"ford"}
+      ],
+      "buildings": [
+        {"id":"cottage","position":{"x":410,"y":235},"facing":0,"width":10,"length":12,"wallHeight":4,"roofHeight":3}
+      ]
+    }
+  },
+  "placements": [
+    {
+      "id":0,"army":0,"name":"Blue • Crossing battalion",
+      "archetype_id":"infantry","formation":"line","position":[220,250],"facing":0,
+      "order":{"kind":"move","destination":[450,250],"facing":0}
+    },
+    {
+      "id":1,"army":1,"name":"Red • Bank guard",
+      "archetype_id":"infantry","formation":"line","position":[565,250],"facing":3.141592653589793,
+      "order":{"kind":"hold"}
+    }
+  ]
+}

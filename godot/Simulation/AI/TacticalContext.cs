@@ -109,7 +109,7 @@ public sealed partial class TacticalAi
     {
         double morale=other.State switch{MoraleState.Shaken=>.7,MoraleState.Wavering=>.4,MoraleState.Routing=>.08,MoraleState.Rallying=>.15,_=>1};
         double readiness=other.TransitionLeft>0?.45:1;
-        double facing=Math.Abs(Vec2.AngleDelta(other.Facing,Vec2.AngleTo(other.Position,contact)));
+        double facing=other.DefenceAngle(contact);
         double alignment=facing>Math.PI*.65?.45:1;
         double weapon=other.Archetype.Category==UnitCategory.Artillery?(other.Limbered?.15:1.3):1;
         return other.Strength*other.Archetype.Melee*(.3+other.Cohesion/100)*morale*readiness*alignment*weapon*ForestPower(other,battle.Combat.ForestCover(other));
@@ -183,7 +183,7 @@ public sealed partial class TacticalAi
     }
     private bool TryFiringPosition(Regiment u,Regiment target,string strategy)
     {
-        if(u.Archetype.Category!=UnitCategory.Infantry || u.Archetype.MeleeOnly || u.Archetype.Weapon is null || u.CombatState==CombatState.Melee || u.Navigation.Route.Count>0 || u.TransitionLeft>0 || u.SkirmishRetreat || u.Archetype.Skirmisher && (target.Position-u.Position).Length<100)return false;
+        if(u.Archetype.Category!=UnitCategory.Infantry || u.Archetype.MeleeOnly || u.Archetype.Weapon is null || u.CombatState==CombatState.Melee || u.Navigation.InTransit || u.TransitionLeft>0 || u.SkirmishRetreat || u.Archetype.Skirmisher && (target.Position-u.Position).Length<100)return false;
         double range=u.Archetype.Weapon.Range,distance=(target.Position-u.Position).Length;
         // Prepare before a position move can return early. Transition time and player pins remain authoritative.
         if(distance<=range*1.35)ChooseFormation(u,u.Archetype.Skirmisher?Formation.Skirmish:Formation.Line);

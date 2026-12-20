@@ -1,0 +1,10 @@
+case,mode,musket volley,company volley,round_shot,canister,charge impact,melee,cavalry pursuit,pursuit resistance
+company_river_crossing,Exchanges,0,70,0,0,0,0,0,0
+balanced_engagement,Exchanges,0,191,59,0,4,1,0,0
+squadron_rear_charges,Exchanges,0,0,0,0,70,71,116,3
+frontier,Pulse,58,216,48,0,19,3,78,1
+frontier,Exchanges,57,245,33,0,0,0,76,0
+vistula,Pulse,13,0,41,212,0,3,20,0
+vistula,Exchanges,13,0,41,212,0,3,20,0
+warsaw,Pulse,51,285,270,0,67,582,57,0
+warsaw,Exchanges,34,160,567,0,0,13,37,1

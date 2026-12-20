@@ -6,11 +6,73 @@ public static class CombatScenarios
     private static readonly IReadOnlyDictionary<string,ScenarioDefinition> definitions=Load();
     public static IEnumerable<(string Id,string Name)> Available=>definitions.Where(p=>!p.Key.StartsWith("benchmark-",StringComparison.Ordinal)).OrderBy(p=>p.Key,StringComparer.Ordinal).Select(p=>(p.Key,p.Value.Name));
     public const string ScythemenTestPrefix = "scythemen-test:";
+    public const string LineTestPrefix = "line-test:";
     public static ScenarioDefinition Get(string id)
     {
-        if (id.StartsWith(ScythemenTestPrefix, StringComparison.Ordinal))
-            return ScythemenTest(Archetypes.Get(id[ScythemenTestPrefix.Length..]));
+        // Preserve old launch IDs without offering identical comparison entries.
+        if (id=="flexible-shared-battle-rigid") id="flexible-shared-battle";
+        if (id=="flexible-skirmish-standard") id="flexible-skirmish";
+        bool line = id.StartsWith(LineTestPrefix, StringComparison.Ordinal);
+        if (line || id.StartsWith(ScythemenTestPrefix, StringComparison.Ordinal))
+        {
+            var parts = id.Split(':');
+            int fields = line ? 4 : 2;
+            string opponent = "line";
+            if (line && parts.Length>fields && parts[fields] is "square" or "column" or "cavalry")
+            {
+                opponent = parts[fields];
+                fields++;
+            }
+            if (parts.Length != fields && parts.Length != fields+1)
+                throw new ArgumentException("Invalid unit test scenario.");
+            var tested = Archetypes.Get(parts[1]);
+            var mode = parts.Length == fields ? InfantryMeleeMode.Exchanges : parts[^1] switch
+            {
+                "pulse" => InfantryMeleeMode.Exchanges,
+                "grouped" => InfantryMeleeMode.Grouped,
+                "exchanges" => InfantryMeleeMode.Exchanges,
+                _ => throw new ArgumentException("Unknown melee mode.")
+            };
+            ScenarioDefinition trial;
+            if (line)
+            {
+                if (!int.TryParse(parts[2], out int angle) || angle is < -180 or > 180 ||
+                    !int.TryParse(parts[3], out int distance) || distance is < 60 or > 250)
+                    throw new ArgumentException("Expected line-test:<unit>:<angle -180 to 180>:<distance 60 to 250>.");
+                trial = LineTest(tested, angle, distance, opponent);
+            }
+            else trial = ScythemenTest(tested);
+            return tested.Category != UnitCategory.Artillery
+                ? trial with { InfantryMelee = mode, Name = $"{trial.Name} · {mode}" } : trial;
+        }
         return definitions.TryGetValue(id,out var scenario)?scenario:throw new ArgumentException($"Unknown combat scenario: {id}");
+    }
+
+    private static ScenarioDefinition LineTest(RegimentArchetype tested, int angle, int distance, string opponent)
+    {
+        // Keep Blue facing east. Rotate Red in place so angle changes preserve
+        // the centre-to-centre distance and the camera works from either flank.
+        double facing = Math.PI - angle * Math.PI / 180;
+        return new()
+        {
+            Name = $"{tested.DisplayName} vs holding {opponent} · {angle}° · {distance} m",
+            Width = 600, Height = 400, Duration = 600,
+            CombatEnabled = true, MoraleEnabled = true, CavalryEnabled = true,
+            ArtilleryEnabled = true, SpecialistsEnabled = true,
+            BattalionCompanies = true, IndependentCompanies = true, FlexibleCustomMovement = true,
+            Units =
+            [
+                new() { Id = 0, Army = 0, Archetype = tested.Id, Name = tested.DisplayName,
+                    Position = new(300 - distance * .5, 200), Autonomy = AutonomyMode.Hold,
+                    HoldFire = true, Order = new(OrderKind.Hold, Facing: 0) },
+                new() { Id = 1, Army = 1, Archetype = opponent == "cavalry" ? "cavalry" : "infantry", Name = $"Holding {opponent}",
+                    Position = new(300 + distance * .5, 200), Formation = opponent switch
+                    {
+                        "square" => Formation.Square, "column" => Formation.Column, _ => Formation.Line
+                    }, Facing = facing,
+                    Autonomy = AutonomyMode.Hold, HoldFire = true, Order = new(OrderKind.Hold, Facing: facing) }
+            ]
+        };
     }
 
     private static ScenarioDefinition ScythemenTest(RegimentArchetype tested) => new()
@@ -19,7 +81,7 @@ public static class CombatScenarios
         Width = 900, Height = 500, Duration = 180,
         CombatEnabled = true, MoraleEnabled = true, AiEnabled = true, AiArmies = [1],
         CavalryEnabled = true, ArtilleryEnabled = true, SpecialistsEnabled = true,
-        BattalionCompanies = true, FlexibleCustomMovement = true,
+        BattalionCompanies = true, IndependentCompanies = true, FlexibleCustomMovement = true,
         Units =
         [
             new() { Id = 0, Army = 0, Archetype = tested.Id, Name = tested.DisplayName,
@@ -39,17 +101,6 @@ public static class CombatScenarios
             result.Add(name["combat_scenarios.".Length..^5],scenario);
         }
         var shared = result["flexible-shared-battle"];
-        result.Add("flexible-shared-battle-rigid", shared with
-        {
-            Name = "Movement lab — Shared battlefield (standard movement)",
-            SharedMarchRegiments = null
-        });
-        var skirmish = result["flexible-skirmish"];
-        result.Add("flexible-skirmish-standard", skirmish with
-        {
-            Name = "Skirmish — Standard infantry (12 regiments)",
-            SharedMarchRegiments = null
-        });
         // Isolate the crossing layouts from combatants that can occupy the destination.
         // The original 26-regiment scenario continues to exercise both systems together.
         var pair = shared with { Units = shared.Units.Take(2).ToArray(), CombatEnabled = false,

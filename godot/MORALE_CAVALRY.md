@@ -43,23 +43,47 @@ Baseline: 102 xUnit tests pass; matching M2 performance is retained under
   requires range≤100 m, footprint gap≥12 m, alignment<.55 rad, cohesion≥50,
   fatigue<75, cover≤.45/slope≤.25, no detour and a ready/cooldown-cleared charge.
   Max speed12 m/s; acceleration2 m/s²; turning×.5; charge timeout16 s.
-  Flexible cavalry accelerates from its actual approach speed. Terrain and
-  fatigue set the speed cap for the charge, while acceleration limits how
-  quickly the riders can reach it.
+  Flexible cavalry refreshes its route once when the charge starts. A clear
+  path lets the squadrons leave their marching files. Against the narrow end
+  of a line (within about 20° of its long axis), a cavalry line aims two
+  mounted rank spacings beyond the nearest occupied end. The usual terrain,
+  formation and contact checks still apply.
+  Riders start from the regiment's approach speed. Each subsequent stride
+  accelerates from that horse's own travel, before friendly push-out.
+  A stopped file therefore slows independently. **Keep Ranks** slows the
+  approach but allows the regiment to turn into an attack. On clear ground,
+  a rider whose last stride would enter an enemy formation uses the available
+  distance up to the nearest padded edge before trying to slide sideways.
+  This preserves forward motion for impact. Terrain, crossing limits
+  and fatigue still constrain speed. The inspector and impact momentum use
+  actual regiment movement, so turning or partial contact can reduce both.
 - Momentum = bounded speed above3 m/s × run-distance/12 × cohesion × velocity
   alignment × `(1-.8*cover)/(1+5*slope)`. A short start cannot grant full impact.
 - Readiness belongs to stationary, steady, dense, front-facing infantry. Impact
-  power = strength×.20×momentum×flank×(1−.85×readiness), uniform [.8,1.2];
+  power = strength×.20×momentum×flank×(1−.85×readiness),
   flank factors1/1.5/1.9; column target×.85. Shock24 and extra cohesion18 use
   momentum/resistance. Prepared resistance can trigger a40 m recoil, then reform.
+- All native battles use this power for [per-rider contact rolls](COMBAT.md).
+  Late files can finish the same charge for up to 3.5 s. The first
+  contact still owns shock, recoil and the cooldown. Against artillery,
+  this requires a rider within 2.4 m of an unobstructed crew member.
+  The approach continues through the wider melee detection radius.
 - One sequence consumes one impact; no outgoing ordinary melee on that impact
   tick, though defenders can resist. Rearming requires gap≥30 m, timed clearance,
   4 s reform and20 s cooldown. Repeated orders never clear this lock.
-- Pursuit requires routing target, valid attack-like order, cohesion≥25/fatigue<85.
-  Gap≤6 m enters moving pursuit, matching the fleeing edge. Damage every2 s is
-  a shared weighted budget divided by sqrt(pursuers), capped at12% target maximum.
-  Resistance is one weak fractional budget, not a minimum casualty per pursuer.
-  Shared aligned cavalry uses .02 crossing cost; lateral lanes are deterministic.
+- Pursuit requires a routing target, an attack-like order, cohesion ≥25 and
+  fatigue <85. A gap of 6 m normally starts pursuit. Each rider searches first within 6 m, then out to 24 m.
+  Riders close at their own gait and terrain allowance without the nearest
+  squadron slowing the whole regiment. Crossing routes retain their speed
+  and lane constraints. Hold, a rally or losing contact cancels pending strikes.
+- [Actual combat pairs](COMBAT.md) determine pursuit casualties in both
+  directions. Base chance per rider is 12% times the existing cohesion,
+  pursuit skill, commander, woodland and slope factors. Resistance starts at
+  3% × routing melee factor × (0.3 + cohesion/100). Ordinary attacker slot
+  weights apply. Pursuers share a ceiling of 12% of the target's maximum
+  strength in each two-second window starting at the first lethal hit.
+  `PursuitExchanges` counts strikes in both directions. Battery crew members
+  use the same reach and survival checks when fleeing.
 - Victory: effective surviving strength <18% of the army's **initial current**
   strength continuously for12 s; recovering fighting strength resets the timer.
 
@@ -73,12 +97,12 @@ movement archetypes retain their basic statistics; no new archetype is introduce
 `Regiment` owns distinct `MoraleState` and `CavalryState` plus safe-time, escape,
 charge sequence/lock/cooldown, momentum and pursuit data. The new `MoraleSystem`,
 `RoutingSystem` and `CavalrySystem` extend the shared damage/movement/contact path.
-There is no second engine or individual soldier simulation. `Rules.MoraleEnabled`
+The live movement controller supplies soldier positions for contact. `Rules.MoraleEnabled`
 and `CavalryEnabled` preserve old M1/M2 fixtures; normal live combat enables both.
 
 Phase order matches Python: commands → ordinary/routing intent → cavalry intent
 and stable pursuit lanes → congestion/settling/avoidance → movement, acceleration
-and momentum → congestion loss → contact/one-time impact/melee → aggregate pursuit
+and momentum → congestion loss → contact/one-time impact/melee → moving pursuit
 → fire → morale/recovery/deferred rout shocks → enemy correction → victory.
 The same ordinary melee system handles cavalry at ×.80 power. Artillery crew uses
 the existing ×.10 weak melee factor without firing cannons. Current movement

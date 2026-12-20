@@ -68,7 +68,7 @@ public sealed partial class TacticalAi
             var distance = (blocker.Position - u.Position).Length;
             if (plan.Supported && plan.ContactSince is { } since && battle.Time - since >= 25 &&
                 plan.Wings.Contains(u.Id) && u.Cohesion >= 45 && distance is > 70 and < 265 &&
-                u.CombatState != CombatState.Melee && u.Navigation.Route.Count == 0)
+                u.CombatState != CombatState.Melee && !u.Navigation.InTransit)
             {
                 var station = Clamp(u, blocker.Position - plan.Forward * 30 + side * (offset < 0 ? -105 : 105));
                 if ((station - u.Position).Length > 18 && ValidFiringPosition(u, station, blocker))
@@ -90,7 +90,7 @@ public sealed partial class TacticalAi
 
         double advance = (u.Position - plan.Origin).Dot(plan.Forward);
         double remaining = (assignment.Position - u.Position).Dot(plan.Forward);
-        if (remaining > assignment.Radius && advance > plan.MedianProgress + 85 && u.Navigation.Route.Count == 0)
+        if (remaining > assignment.Radius && advance > plan.MedianProgress + 85 && !u.Navigation.InTransit)
         {
             u.AiArmyPlan = "Assault: keep the line together";
             u.AiTarget = null;

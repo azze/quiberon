@@ -11,7 +11,7 @@ public sealed class InfantryChargeSystem(BattleSimulation battle)
     public Vec2? Intent(Regiment u, Vec2? destination)
     {
         var r = battle.Rules;
-        if(u.Navigation.Route.Count>0){Cancel(u);return destination;}
+        if(u.Navigation.InTransit){Cancel(u);return destination;}
         if (!u.ChargeReady)
         {
             var previous = battle.Unit(u.ChargeImpactTargetId ?? -1);
@@ -46,14 +46,14 @@ public sealed class InfantryChargeSystem(BattleSimulation battle)
             Math.Clamp(velocity.Normalized.Dot((target.Position-u.Position).Normalized),0,1);
         if (u.Speed > .1) u.Fatigue = Math.Min(100,u.Fatigue+Rules.Dt*.06);
     }
-    public void Impact(Regiment u, Regiment target)
+    public void Impact(Regiment u, Regiment target, double? localShare = null)
     {
         if (u.Archetype.Category != UnitCategory.Infantry || !u.InfantryCharging || !u.Effective || !target.Active || u.ChargeImpactedSequence == u.ChargeSequence) return;
-        var r=battle.Rules; double momentum=u.ChargeMomentum;
+        var r=battle.Rules; double momentum=u.ChargeMomentum*(localShare ?? 1);
         u.InfantryCharging=false;u.ChargeReady=false;u.ChargeClearSince=null;u.ChargeImpactedSequence=u.ChargeSequence;
         u.ChargeImpactTargetId=target.Id;u.ChargeImpactTick=battle.Tick;u.ChargeContactAt=battle.Time;u.ChargeCooldown=r.InfantryChargeCooldown;
         u.ChargeLastMomentum=momentum;u.ChargeMomentum=0;
-        double angle=Math.Abs(Vec2.AngleDelta(target.Facing,Vec2.AngleTo(target.Position,u.Position))),flank=angle<Math.PI/3?1:angle<2.3?1.3:1.6;
+        double angle=target.DefenceAngle(u.Position),flank=angle<Math.PI/3?1:angle<2.3?1.3:1.6;
         double density=u.Formation==Formation.Skirmish?.25:u.Formation==Formation.Column?.6:1,cover=battle.Combat.ForestCover(u);
         double terrain=Math.Max(.2,1-.45*cover*density);
         terrain/=1+Math.Max(0,battle.Terrain.Elevation(target.Position)-battle.Terrain.Elevation(u.Position))/Math.Max(10,(target.Position-u.Position).Length)*2;
@@ -63,11 +63,16 @@ public sealed class InfantryChargeSystem(BattleSimulation battle)
         if(u.Formation==Formation.Skirmish)power*=.65;
         double boost=CommanderSystem.ChargeShock(u,target,momentum,false),shock=r.InfantryChargeShock*momentum*flank*terrain*forestShock*boost;
         int losses=battle.Combat.ScaleCasualties((int)(power*(.8+.4*battle.Random.NextDouble())),u.Archetype.MeleeDamage),before=target.Strength;
-        battle.Combat.Damage(target,losses,u,shock,"bayonet charge");target.Cohesion=Math.Max(0,target.Cohesion-4*momentum*terrain);
+        Span<double> victims = stackalloc double[4];
+        victims.Clear();
+        if (localShare.HasValue)
+            losses = battle.March(target.Id)!.TakeContactLosses(battle.March(u.Id)!,losses,battle.Tick,battle.Random,victims);
+        battle.Combat.Damage(target,losses,u,shock,"bayonet charge",companyWeights:victims);
+        target.AdjustCohesion(-4*momentum*terrain,victims);
         u.ChargeResult="bayonet impact";u.Charges++;battle.Metrics.ChargeImpacts++;battle.Metrics.ImpactCasualties+=before-target.Strength;
         battle.Metrics.ImpactMomentum+=momentum;battle.Metrics.ImpactMoraleShock+=shock*target.Archetype.ShockResistance;
         if(before-target.Strength>=target.MaximumStrength*.03)battle.Metrics.ChargeSuccesses++;
-        if(boost>1 && CommanderSystem.Has(u,"firebrand"))u.Cohesion=Math.Max(0,u.Cohesion-CommanderSystem.T("firebrand_disorder")*momentum);
+        if(boost>1 && CommanderSystem.Has(u,"firebrand"))u.AdjustCohesion(-CommanderSystem.T("firebrand_disorder")*momentum);
         battle.Emit("charge_impact",u,target,u.Position,.8,before-target.Strength,$"{u.Name}: bayonet impact, {before-target.Strength} losses");
     }
 }

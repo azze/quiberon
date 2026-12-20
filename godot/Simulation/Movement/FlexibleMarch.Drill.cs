@@ -90,6 +90,7 @@ internal sealed partial class FlexibleMarch
     {
         phase = Phase.Pivot;
         pivotTicks = MovementSystem.AboutTurnDuration(unit);
+        unit.AboutTurnTicks = pivotTicks;
         pivotHeading = Vec2.AngleDelta(0, unit.Facing + Math.PI);
         unit.Navigation.Status = "About-face in place";
     }
@@ -99,7 +100,8 @@ internal sealed partial class FlexibleMarch
         double heading = unit.Order.Kind == OrderKind.AboutTurn ? pivotHeading : facing;
         double turn = Math.PI / MovementSystem.AboutTurnDuration(unit);
         foreach (var soldier in soldiers) TurnSoldier(soldier, heading, turn);
-        if (--pivotTicks > 0) return;
+        unit.AboutTurnTicks = --pivotTicks;
+        if (pivotTicks > 0) return;
 
         if (unit.Order.Kind == OrderKind.AboutTurn)
         {
@@ -140,7 +142,7 @@ internal sealed partial class FlexibleMarch
         bool aligned = true;
         foreach (var soldier in soldiers)
         {
-            double heading = unit.UsesCompanies ? CompanyHeading(soldier.Company, facing) : facing;
+            double heading = unit.UsesCompanies ? DressHeading(soldier.Company, facing) : facing;
             TurnSoldier(soldier, heading);
             aligned &= Math.Abs(Vec2.AngleDelta(soldier.Facing, heading)) < 1e-8;
         }
@@ -157,11 +159,11 @@ internal sealed partial class FlexibleMarch
         Recover();
     }
 
-    private void ApplyMarchCost(double travel, double lossPerMetre, double disorder)
+    private void ApplyMarchCost(double travel, double lossPerMetre, double disorder, bool localLoss = false)
     {
         if (!CavalrySystem.UsesGaits(unit, rules)) unit.Fatigue = Math.Min(100, unit.Fatigue + Rules.Dt * .025);
         unit.TerrainLoss = lossPerMetre * travel / Rules.Dt + disorder * .55;
-        unit.Cohesion = Math.Max(0, unit.Cohesion - unit.TerrainLoss * Rules.Dt);
+        if (!localLoss) unit.AdjustCohesion(-unit.TerrainLoss * Rules.Dt);
         if (unit.TerrainLoss < 1e-6) Recover();
     }
 }

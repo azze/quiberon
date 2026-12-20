@@ -23,7 +23,8 @@ public class BattalionCompanyTests
         {
             bool usesCompanies = unit.Archetype.Role == "line" ||
                 unit.Archetype.Id is "royal_grenadiers" or "prussian_grenadiers" or "russian_grenadiers";
-            Assert.Equal(usesCompanies, battle.UsesFlexibleMarch(unit.Id));
+            Assert.Equal(usesCompanies,unit.UsesCompanies);
+            Assert.True(battle.UsesFlexibleMarch(unit.Id));
             Assert.Equal(usesCompanies, unit.Archetype.Formations.Contains(Formation.Square));
         }
     }
@@ -129,6 +130,8 @@ public class BattalionCompanyTests
         var moving = battle.Snapshot().Units[0];
 
         Assert.True(moving.AdvanceInFormation);
+        Assert.Equal("advancing in formation", moving.MovementState);
+        Assert.Equal(Regiment.FormedAdvanceSpeed, moving.Pace!.Value.FormationFactor);
         Assert.Equal("Advancing in formation", battle.Unit(0)!.Navigation.Status);
         Assert.InRange(moving.Speed, .63 * Archetypes.Get(archetype).Speed * Formations.Get(Formation.Line).Speed,
             .66 * Archetypes.Get(archetype).Speed * Formations.Get(Formation.Line).Speed);
@@ -235,12 +238,13 @@ public class BattalionCompanyTests
                 scenario.Units[0] with { Order = new(OrderKind.Hold, Facing: 0) },
                 scenario.Units[0] with
                 {
-                    Id = 1, Army = 1, Position = new(158.4, 325 + lateralOffset), Facing = Math.PI,
+                    Id = 1, Army = 1, Position = new(154, 325 + lateralOffset), Facing = Math.PI,
                     Order = new(OrderKind.Hold, Facing: Math.PI)
                 },
                 scenario.Units[0] with { Id = 2, Army = 1, Position = new(800, 500) }
             ]
         }).Create();
+        foreach (var u in battle.Units) u.HoldFire=true;
         battle.Step();
         Assert.Equal(0, battle.Metrics.Casualties);
         var initial = battle.Snapshot().Units[0].MarchSoldiers!.ToDictionary(s => s.Identity);
@@ -285,7 +289,7 @@ public class BattalionCompanyTests
                 Facing = Math.PI, Order = new(OrderKind.Hold, Facing: Math.PI) }
         ] }).Create();
         var original = battle.Snapshot().Units[0].MarchSoldiers!;
-        battle.Step();
+        for (int tick=0;tick<100 && battle.Unit(0)!.MeleeLosses==0;tick++) battle.Step();
         var afterImpact = battle.Snapshot().Units[0].MarchSoldiers!;
         var alive = afterImpact.Select(s => s.Identity).ToHashSet();
         var gaps = original.Where(s => !alive.Contains(s.Identity)).ToArray();

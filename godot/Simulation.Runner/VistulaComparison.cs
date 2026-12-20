@@ -34,21 +34,22 @@ internal sealed class VistulaComparison
         {
             Assignments = mission.Assignments?.Where(a => a.Kind != "bombard").ToArray()
         };
-        if (defence == "open") definition = definition with
+        if (defence == "open")
         {
-            // Keep the same roster at the eastern edge, beyond the objective and both approaches.
-            Units = definition.Units.Select(u => u.Army != 0 ? u : u with
+            // Park defenders beyond the objective. Edited villages can block the old slots.
+            var units = definition.Units.Select(u => u.Army != 0 ? u : u with
             {
-                Position = new(1060 + 85 * (u.Id % 2), 105 + 160 * (u.Id / 2)),
+                Position = new(1140 - 80 * ((u.Id - 1) / 5), 500 + 105 * ((u.Id - 1) % 5)),
                 Autonomy = AutonomyMode.Hold
-            }).ToArray(),
-            AiArmies = [1]
-        };
-        if (defence == "open") mission = mission with
-        {
-            Directives = mission.Directives?.Select(p => definition.Units.Any(u => u.Id == p.UnitId && u.Army == 0)
-                ? p with { Waypoints = [] } : p).ToArray()
-        };
+            }).ToList();
+            CampaignSession.FitRosterToDeployment(units, new(0,new(980,350),new(1195,995)), definition.Terrain);
+            definition = definition with { Units = units.ToArray(), AiArmies = [1] };
+            mission = mission with
+            {
+                Directives = mission.Directives?.Select(p => units.Any(u => u.Id == p.UnitId && u.Army == 0)
+                    ? p with { Waypoints = [] } : p).ToArray()
+            };
+        }
         return definition with { Mission = mission };
     }
 

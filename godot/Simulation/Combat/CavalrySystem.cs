@@ -3,8 +3,6 @@ namespace Quiberon.Simulation;
 /// <summary>Charge lifecycle/moving pursuit from cavalry.py; ordinary melee is shared.</summary>
 public sealed class CavalrySystem(BattleSimulation battle)
 {
-    private readonly Dictionary<int,int> pursuitNext = new();
-    private readonly SortedDictionary<int,List<Regiment>> groups = new();
     private static double Clamp(double x) => Math.Clamp(x,0,1);
     public static bool UsesGaits(Regiment unit, Rules rules) =>
         rules.CavalryGaitsEnabled && unit.Archetype.Category == UnitCategory.Cavalry;
@@ -55,12 +53,31 @@ public sealed class CavalrySystem(BattleSimulation battle)
     private static double Support(Regiment u,Vec2 axis)=>Math.Abs(Vec2.Direction(u.Facing).Dot(axis))*u.Depth/2+
         Math.Abs(Vec2.Direction(u.Facing+Math.PI/2).Dot(axis))*u.Width/2;
     public static double Gap(Regiment a,Regiment b)
-    {var offset=b.Position-a.Position;var axis=offset.Normalized;return offset.Length-Support(a,axis)-Support(b,axis);}
+    {
+        if (a.Archetype.Category==UnitCategory.Cavalry && (a.CompanyFronts || b.CompanyFronts))
+        {
+            double nearest=double.PositiveInfinity;
+            for (int i=0;i<a.PartCount;i++)
+            for (int j=0;j<b.PartCount;j++)
+            {
+                var left=a.Part(i);
+                var right=b.Part(j);
+                if (left.Width==0 || right.Width==0) continue;
+                var delta=right.Position-left.Position;
+                var direction=delta.Normalized;
+                nearest=Math.Min(nearest,delta.Length-left.Extent(direction)-right.Extent(direction));
+            }
+            if (double.IsFinite(nearest)) return nearest;
+        }
+        var offset=b.Position-a.Position;var axis=offset.Normalized;
+        return offset.Length-Support(a,axis)-Support(b,axis);
+    }
     public static double Readiness(Regiment attacker,Regiment target)
     {
         if(target.Archetype.Category!=UnitCategory.Infantry || target.State!=MoraleState.Steady || target.TransitionLeft>0 || target.Formation==Formation.Skirmish)return 0;
-        double front=Clamp(1-Math.Abs(Vec2.AngleDelta(target.Facing,Vec2.AngleTo(target.Position,attacker.Position)))/(Math.PI/3));
-        return front*Clamp(1-target.Speed/1.5)*Clamp((target.Cohesion-40)/50);
+        if (target.CompanySquare && !target.SquareIntact) return 0;
+        double front=Clamp(1-target.DefenceAngle(attacker.Position)/(Math.PI/3));
+        return front*Clamp(1-target.Speed/1.5)*Clamp(((target.FacingCompany(attacker.Position)?.Cohesion ?? target.Cohesion)-40)/50);
     }
     public bool CanPursue(Regiment u,Regiment target)=>u.Effective && target.Active && target.State==MoraleState.Routing &&
         u.Order.Kind is OrderKind.Attack or OrderKind.Advance or OrderKind.Charge or OrderKind.Pursue &&
@@ -85,7 +102,7 @@ public sealed class CavalrySystem(BattleSimulation battle)
     public Vec2? Intent(Regiment u,Vec2? destination)
     {
         var r=battle.Rules;u.PursuitSpeedLimit=null;
-        if(u.Navigation.Route.Count>0 || u.TransitCompact){Cancel(u,"Crossing travel mode");return destination;}double reform=r.ChargeReformSeconds*HistoricalEffects.Reform(u)*(UpgradeSystem.Has(u,"controlled_charge")?UpgradeSystem.T("controlled_reform"):1);
+        if(u.Navigation.InTransit || u.TransitCompact){Cancel(u,"Crossing travel mode");return destination;}double reform=r.ChargeReformSeconds*HistoricalEffects.Reform(u)*(UpgradeSystem.Has(u,"controlled_charge")?UpgradeSystem.T("controlled_reform"):1);
         if(!u.ChargeReady)
         {
             var previous=battle.Unit(u.ChargeImpactTargetId??-1);
@@ -110,7 +127,7 @@ public sealed class CavalrySystem(BattleSimulation battle)
         if(CanPursue(u,target))
         {
             u.PursuitId=target.Id;
-            if(clearance<=CommanderSystem.PursuitGap(u,r.PursuitContactGap))
+            if(clearance<=CommanderSystem.PursuitGap(u,battle.Rules.PursuitContactGap))
             {
                 if(u.CavalryState==CavalryState.Charging)return target.Position;
                 EnterPursuit(u,target);
@@ -125,20 +142,20 @@ public sealed class CavalrySystem(BattleSimulation battle)
         else if(u.CavalryState==CavalryState.Pursuit)
         {
             Emit("pursuit_end",u,target,"Target rallied or cavalry too disorganized/tired");
-            u.CavalryState=OrientedRect.Touching(u.Rect,target.Rect)?CavalryState.Melee:CavalryState.Approach;u.ChargeMomentum=0;u.PursuitId=null;
+            u.CavalryState=u.Touching(target)?CavalryState.Melee:CavalryState.Approach;u.ChargeMomentum=0;u.PursuitId=null;
         }
         if(u.CavalryState==CavalryState.Recoil)
         {
             if((u.Position-u.RecoilGoal!.Value).Length<4 || battle.Time>=u.CavalryRetreatUntil)
             {
-                if(OrientedRect.Touching(u.Rect,target.Rect)){u.CavalryState=CavalryState.Melee;u.ChargeMeleeSince=battle.Time;}
+                if(u.Touching(target)){u.CavalryState=CavalryState.Melee;u.ChargeMeleeSince=battle.Time;}
                 else {u.CavalryState=CavalryState.Reforming;u.CavalryRetreatUntil=battle.Time+reform;}
             }
             else return u.RecoilGoal;
         }
         if(u.CavalryState==CavalryState.Reforming)
         {if(battle.Time<u.CavalryRetreatUntil)return null;u.CavalryState=CavalryState.Approach;}
-        if(u.CavalryState==CavalryState.Melee && !OrientedRect.Touching(u.Rect,target.Rect) && !battle.Combat.IsEngaged(u,target))u.CavalryState=CavalryState.Approach;
+        if(u.CavalryState==CavalryState.Melee && !u.Touching(target) && !battle.Combat.IsEngaged(u,target))u.CavalryState=CavalryState.Approach;
         if(u.CavalryState==CavalryState.Charging)
         {
             bool spentRun = UsesGaits(u, r) && u.ChargeRunLimit > 0 && u.ChargeDistance >= u.ChargeRunLimit;
@@ -156,10 +173,14 @@ public sealed class CavalrySystem(BattleSimulation battle)
         double reach = ChargeReach(u);
         if(u.ChargeReady && u.ChargeCooldown<=0 && destination is not null && clearance>=r.ChargeMinRun && distance<=reach &&
             aligned && u.Cohesion>=r.ChargeMinCohesion && u.Fatigue<75 && u.ForestCover<=r.ChargeMaxForest && u.GroundSlope<=r.ChargeMaxSlope &&
-            u.TerrainWaypoint is null && u.AvoidanceGoal is null)
+            u.Navigation.CrossingId.Length==0)
         {
             u.CavalryState=CavalryState.Charging;u.ChargeSequence++;u.ChargeDistance=0;u.ChargeStarted=battle.Time;u.ChargeMomentum=0;
             u.ChargeRunLimit = reach;
+            // An attack can start outside charge reach. Its approach paths
+            // still lead through narrow marching files even when the target
+            // hasn't moved. Give squadrons a fresh route on commitment.
+            battle.March(u.Id)?.Replan();
             battle.Metrics.ChargeStarts++;Emit("charge_start",u,target,$"Charging from {distance:F0} m");
         }
         return destination;
@@ -196,31 +217,42 @@ public sealed class CavalrySystem(BattleSimulation battle)
         double momentum=u.ChargeMomentum*Clamp(velocity.Normalized.Dot((target.Position-u.Position).Normalized)*(UpgradeSystem.Has(u,"controlled_charge")?UpgradeSystem.T("controlled_alignment"):1));
         u.ChargeLastMomentum=momentum;u.ChargeMomentum=0;
         double environmentalDefence=battle.Terrain.Environment.Defence(target,u.Position,true);
-        double ready=Readiness(u,target),angle=Math.Abs(Vec2.AngleDelta(target.Facing,Vec2.AngleTo(target.Position,u.Position)));
+        double ready=Readiness(u,target),angle=target.DefenceAngle(u.Position);
         double flank=angle<Math.PI/3?1:angle<2.3?1.5:1.9,resistance=environmentalDefence*(1-.85*ready)*(ready>.5?CommanderSystem.Defence(target,u):1);
         double exploit=SpecialistSystem.Exploit(u,target,ready>.5);
         double power=u.Strength*r.ChargeDamage*momentum*flank*resistance*exploit*u.Archetype.Impact*CommanderSystem.FrontalPenalty(u,target);
         if(target.Formation==Formation.Column)power*=.85;
-        int losses=Math.Max(0,(int)(power*(.8+(1.2-.8)*battle.Random.NextDouble())));
+        Span<double> impact = stackalloc double[4];
+        impact.Clear();
+        // Each rider rolls only against the first person in its file, including gunners.
+        double chance=Math.Clamp(2*power/u.Strength,0,.95);
+        int losses=battle.March(u.Id)!.StartChargeContact(battle.March(target.Id)!,battle.Tick,velocity,chance,impact);
         double boost=CommanderSystem.ChargeShock(u,target,momentum,ready>.5);
         double shock=r.ChargeShock*momentum*flank*resistance*exploit*boost*u.Archetype.Impact;
-        if(boost>1 && HistoricalCommanders.Has(u,"vorwarts"))u.Cohesion=Math.Max(0,u.Cohesion-2*momentum);
-        if(boost>1 && CommanderSystem.Has(u,"firebrand"))u.Cohesion=Math.Max(0,u.Cohesion-CommanderSystem.T("firebrand_disorder")*momentum);
+        if(boost>1 && HistoricalCommanders.Has(u,"vorwarts"))u.AdjustCohesion(-2*momentum);
+        if(boost>1 && CommanderSystem.Has(u,"firebrand"))u.AdjustCohesion(-CommanderSystem.T("firebrand_disorder")*momentum);
         if(exploit>1)SpecialistSystem.Activate(battle,u,"Exploit the Break: disrupted enemy charged");int before=target.Strength;
-        battle.Combat.Damage(target,losses,u,shock,"charge impact");
-        target.Cohesion=Math.Max(0,target.Cohesion-r.ChargeCohesionDamage*momentum*resistance);
+        if (impact[0]+impact[1]+impact[2]+impact[3]==0 && target.FacingCompany(u.Position) is { } face)
+            impact[face.Index] = 1;
+        battle.Combat.Damage(target,losses,u,shock,"charge impact",companyWeights:impact);
+        target.AdjustCohesion(-r.ChargeCohesionDamage*momentum*resistance,impact);
         int inflicted=before-target.Strength;
         u.Charges++;battle.Metrics.ChargeImpacts++;battle.Metrics.ImpactCasualties+=inflicted;battle.Metrics.ImpactMomentum+=momentum;
         battle.Metrics.ImpactMoraleShock+=shock*target.Archetype.ShockResistance;
         bool success=momentum>.1 && (inflicted>=target.MaximumStrength*.05 || target.Morale<=r.RoutThreshold && ready<.5);
         if(success)battle.Metrics.ChargeSuccesses++;
         bool failed=ready>.5 && target.Active && target.Morale>r.RoutThreshold;
+        u.HitsToChargeSuccess=success || failed || momentum<=.1 ? 0 :
+            (int)Math.Ceiling(target.MaximumStrength*.05)-inflicted;
         if(failed)
         {
-            battle.Metrics.FailedCharges++;u.Cohesion=Math.Max(0,u.Cohesion-14*momentum*ready*(UpgradeSystem.Has(u,"controlled_charge")?UpgradeSystem.T("controlled_disorder"):1));u.Morale=Math.Max(0,u.Morale-6*momentum*ready);
+            battle.Metrics.FailedCharges++;u.AdjustCohesion(-14*momentum*ready*(UpgradeSystem.Has(u,"controlled_charge")?UpgradeSystem.T("controlled_disorder"):1));u.Morale=Math.Max(0,u.Morale-6*momentum*ready);
         }
         u.ChargeResult=failed?"prepared front":success && target.Effective?"breakthrough":"exposed formation";
-        Emit("charge_impact",u,target,$"Impact: {inflicted} losses, momentum {momentum:P0} ({u.ChargeResult})",inflicted);
+        bool closing=!failed && battle.March(u.Id)?.FinishingCharge(target.Id)==true;
+        Emit("charge_impact",u,target,closing
+            ? $"Charge connects, momentum {momentum:P0}. Riders still closing."
+            : $"Impact: {inflicted} losses, momentum {momentum:P0} ({u.ChargeResult})",inflicted);
         if(failed)Recoil(u,target);
         else if(success)Emit("breakthrough",u,target,"Formation disrupted by charge");
     }
@@ -235,14 +267,34 @@ public sealed class CavalrySystem(BattleSimulation battle)
         bool One(Regiment u,Regiment target)
         {
             if(u.Archetype.Category!=UnitCategory.Cavalry || !u.Effective)return false;
-            if(physicalContact)Impact(u,target);u.ChargeContactAt=battle.Time;
+            if (u.CavalryState==CavalryState.Melee && target.Effective &&
+                battle.March(u.Id) is { } riders && riders.FinishingCharge(target.Id) &&
+                battle.March(target.Id) is { } defenders)
+            {
+                Span<double> weights=stackalloc double[4];
+                weights.Clear();
+                int losses=riders.ResolveRiderHits(defenders,battle.Tick,weights);
+                if (losses>0)
+                {
+                    battle.Combat.Damage(target,losses,u,0,"charge impact",companyWeights:weights);
+                    battle.Metrics.ImpactCasualties+=losses;
+                    if (u.HitsToChargeSuccess>0 && (u.HitsToChargeSuccess-=losses)<=0)
+                    {
+                        battle.Metrics.ChargeSuccesses++;
+                        u.ChargeResult="breakthrough";
+                        Emit("breakthrough",u,target,"Formation disrupted by charge");
+                    }
+                }
+            }
+            if(!physicalContact && u.CavalryState==CavalryState.Charging)return false;
+            if(physicalContact)Impact(u,target);
+            u.ChargeContactAt=battle.Time;
             if(CanPursue(u,target))
             {
                 // Physical contact identifies the fugitive even if a narrow
                 // ridge concealed its centre before this movement phase.
                 u.CavalryTargetId=target.Id;u.PursuitId=target.Id;
                 EnterPursuit(u,target);
-                pursuitNext.TryAdd(target.Id,battle.Tick+IntervalTicks);
                 return true;
             }
             if(u.CavalryState is not (CavalryState.Recoil or CavalryState.Reforming))
@@ -250,53 +302,36 @@ public sealed class CavalrySystem(BattleSimulation battle)
             return false;
         }
     }
-    private int IntervalTicks=>Math.Max(1,(int)Math.Round(battle.Rules.PursuitInterval/Rules.Dt));
+    internal static double PursuitPower(Regiment u) => (.3+.7*u.Cohesion/100)*
+        Math.Min(UpgradeSystem.Has(u,"relentless_pursuit")?1.8:1.45,u.Archetype.Pursuit*CommanderSystem.Pursuit(u))*
+        Math.Max(.15,1-.8*u.ForestCover)/(1+u.GroundSlope*5);
+
+    private readonly Dictionary<(int,int),FlexibleMarch.ExchangeFront> pursuits=new();
+    private readonly List<FlexibleMarch.ExchangeFront> activePursuits=new();
     public void Pursuits(IReadOnlyList<Regiment> units)
     {
-        groups.Clear();var r=battle.Rules;
+        activePursuits.Clear();
         foreach(var u in units)
         {
             if(u.Archetype.Category!=UnitCategory.Cavalry || u.CavalryState!=CavalryState.Pursuit || u.CombatState==CombatState.Melee)continue;
             var target=battle.Unit(u.CavalryTargetId??-1);
-            if(target is null || !CanPursue(u,target) || Gap(u,target)>CommanderSystem.PursuitGap(u,r.PursuitContactGap))continue;
+            if(target is null || !CanPursue(u,target) || Gap(u,target)>CommanderSystem.PursuitGap(u,battle.Rules.PursuitContactGap))continue;
             u.CombatState=CombatState.Pursuit;u.TargetId=target.Id;u.ChargeContactAt=battle.Time;target.CombatState=CombatState.Pursuit;
             battle.Metrics.PursuitSeconds+=Rules.Dt;
-            if(!groups.TryGetValue(target.Id,out var followers))groups[target.Id]=followers=new();followers.Add(u);
-        }
-        foreach(var (targetId,followers) in groups)
-        {
-            var target=battle.Unit(targetId)!;pursuitNext.TryAdd(targetId,battle.Tick+IntervalTicks);
-            if(battle.Tick<pursuitNext[targetId])continue;
-            pursuitNext[targetId]=battle.Tick+IntervalTicks;battle.Metrics.PursuitPulses++;
-            var weights=new double[followers.Count];double total=0;
-            for(int i=0;i<followers.Count;i++)
+            if (battle.March(u.Id) is { } riders && battle.March(target.Id) is { } fleeing)
             {
-                var u=followers[i];weights[i]=u.Strength*(.3+.7*u.Cohesion/100)*Math.Min(UpgradeSystem.Has(u,"relentless_pursuit")?1.8:1.45,u.Archetype.Pursuit*CommanderSystem.Pursuit(u))*
-                    Math.Max(.15,1-.8*u.ForestCover)/(1+u.GroundSlope*5);total+=weights[i];
-            }
-            int casualties=Math.Min(Math.Min(target.Strength,(int)(target.MaximumStrength*r.PursuitMaxFraction)),
-                Math.Max(0,(int)(total*r.PursuitDamage/Math.Sqrt(followers.Count)*(.85+(1.15-.85)*battle.Random.NextDouble()))));
-            int remaining=casualties;
-            for(int i=0;i<followers.Count;i++)
-            {
-                int losses=i==followers.Count-1?remaining:Math.Min(remaining,(int)(casualties*weights[i]/Math.Max(.001,total)));remaining-=losses;
-                int before=target.Strength;battle.Combat.Damage(target,losses,followers[i],.8*weights[i]/Math.Max(.001,total),"cavalry pursuit");
-                battle.Metrics.PursuitCasualties+=before-target.Strength;
-            }
-            target.Cohesion=Math.Max(0,target.Cohesion-2);
-            Emit("pursuit_casualties",followers[0],target,$"Pursuit inflicted {casualties} losses",casualties);
-            if(target.Active)
-            {
-                double resistance=target.Strength*r.PursuitResistance*r.RoutingMeleeFactor*(.3+target.Cohesion/100);
-                double rolled=resistance*(.65+(1.35-.65)*battle.Random.NextDouble());
-                int losses=(int)rolled+(battle.Random.NextDouble()<rolled-(int)rolled?1:0);
-                var victim=followers[(battle.Tick/IntervalTicks)%followers.Count];int before=victim.Strength;
-                battle.Combat.Damage(victim,losses,target,r.RoutingMeleeFactor*.5,"pursuit resistance");battle.Metrics.PursuitLosses+=before-victim.Strength;
+                var key=(u.Id,target.Id);
+                if (!pursuits.TryGetValue(key,out var front))
+                    pursuits.Add(key,front=new(riders,fleeing,pursuit:true));
+                activePursuits.Add(front);
+                continue;
             }
         }
-        // One timer per initial regiment, bounded by army size. Preserve a due
-        // pulse across a temporary gap just as Python does.
-        foreach(var key in pursuitNext.Keys.Where(id=>battle.Unit(id)?.Active!=true).ToArray())pursuitNext.Remove(key);
+        FlexibleMarch.ExchangeFront.ResolveAll(battle,activePursuits);
+        if (pursuits.Count!=activePursuits.Count)
+            foreach (var pair in pursuits)
+                if (!activePursuits.Contains(pair.Value)) pursuits.Remove(pair.Key);
+
     }
     public void Cleanup()
     {

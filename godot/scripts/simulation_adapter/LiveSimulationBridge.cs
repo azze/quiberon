@@ -109,6 +109,7 @@ public partial class LiveSimulationBridge : RefCounted
     public GDictionary GetConfigurationSeeds(string json)
     {try{var c=BattleConfiguration.Parse(json);return new(){["battle"]=c.Seed.ToString(System.Globalization.CultureInfo.InvariantCulture),["commander"]=c.CommanderSeed.ToString(System.Globalization.CultureInfo.InvariantCulture),["terrain"]=c.TerrainSeed.ToString(System.Globalization.CultureInfo.InvariantCulture)};}catch(ArgumentException){return new(){["battle"]="17",["commander"]="1729",["terrain"]="17"};}}
     public bool IsDeployment()=>Deployment;
+    public int GetPlayerArmy()=>definition.PlayerArmy;
     public bool IsCustom()=>custom is not null;
     public bool StartDeployedBattle()
     {
@@ -130,7 +131,7 @@ public partial class LiveSimulationBridge : RefCounted
         }
         catch(ArgumentException e) { SetupError=e.Message;return false; }
     }
-    private bool HiddenDuringDeployment(int army) => Deployment && army != 0 &&
+    private bool HiddenDuringDeployment(int army) => Deployment && army != GetPlayerArmy() &&
         (campaignMode || battle.Ai.Armies.ContainsKey(army));
     private Rect2 CampaignZone()
     {
@@ -138,7 +139,14 @@ public partial class LiveSimulationBridge : RefCounted
             return new(Position(area.Min),Position(area.Max-area.Min));
         return definition.Mission?.PlayerZone=="east"?new(800,20,(float)battle.Rules.Width-820,(float)battle.Rules.Height-40):new(20,20,530,(float)battle.Rules.Height-40);
     }
-    public GArray GetDeploymentZones()=>campaignMode?new(){CampaignZone()}:new();
+    public GArray GetDeploymentZones()
+    {
+        if (campaignMode) return new() { CampaignZone() };
+        if (custom is null) return new();
+        int army = GetPlayerArmy();
+        return new() { new Rect2((float)custom.ZoneLeft(army), 20,
+            (float)(custom.ZoneRight(army)-custom.ZoneLeft(army)), (float)custom.Height-40) };
+    }
     private string CampaignPlacementError(int id,Vector2 position,double facing,string formation)
     {
         if(!Deployment || battle.Unit(id)is not {Army:0,Active:true} unit || id>=800 || !Enum.TryParse<Formation>(formation,true,out var f))return "Only your persistent active regiments can be deployed; scenario allies have fixed starting positions.";
@@ -157,7 +165,7 @@ public partial class LiveSimulationBridge : RefCounted
             definition=definition with{Units=definition.Units.Select(d=>d.Id==id?d with{Position=pos,Facing=facing,Formation=shape}:d).ToArray()};Initialize(definition);return true;
         }
         if(!Deployment || custom is null || battle.Unit(id) is not { } unit ||
-            HiddenDuringDeployment(unit.Army) || !Enum.TryParse<Formation>(formation,true,out var f))return false;
+            unit.Army!=GetPlayerArmy() || !Enum.TryParse<Formation>(formation,true,out var f))return false;
         try {var next=custom.EditPlacement(id,new(position.X,position.Y),facing,f);Initialize(next.Scenario(),planArmyDeployment:false);custom=next;SetupError="";return true;}
         catch(ArgumentException e){SetupError=e.Message;return false;}
     }
@@ -233,7 +241,7 @@ public partial class LiveSimulationBridge : RefCounted
     public string GetArmyStrategy(int army)=>battle.Ai.Armies.TryGetValue(army,out var strategy)?strategy:"manual";
     public bool IssueAutonomy(int id,bool enabled)
     {
-        if(Deployment && custom is not null && battle.Unit(id)is {Army:0,Effective:true} u) {
+        if(Deployment && custom is not null && battle.Unit(id)is {Effective:true} u && u.Army==GetPlayerArmy()) {
             if(!battle.AssignSetupAutonomy(id,enabled))return false;
             definition=definition with {Units=definition.Units.Select(d=>d with{Autonomy=battle.Unit(d.Id)!.Autonomy}).ToArray(),AiArmies=battle.Ai.Armies.Keys.ToArray(),AiStrategies=new(battle.Ai.Armies)};
             custom=custom with{Placements=definition.Units,AiArmies=definition.AiArmies,AiStrategies=[definition.AiStrategies.GetValueOrDefault(0,"balanced"),definition.AiStrategies.GetValueOrDefault(1,"balanced")]};clock.RefreshState();RefreshFrames();return true;
@@ -313,10 +321,33 @@ public partial class LiveSimulationBridge : RefCounted
                 ["congestion"] = u.Congestion, ["congestion_speed"] = u.CongestionSpeed,
                 ["terrain_speed"] = u.TerrainSpeed, ["forest_cover"] = u.ForestCover, ["slope"] = u.GroundSlope
             };
-            row["full_strength_models"] = definition.FlexibleCustomMovement;
+            if (u.Pace is { } pace)
+            {
+                row["base_speed"] = pace.BaseSpeed;
+                row["adjusted_cap"] = pace.AdjustedCap;
+                row["formation_factor"] = pace.FormationFactor;
+                row["fatigue_factor"] = pace.FatigueFactor;
+                row["woodland_factor"] = pace.WoodlandFactor;
+                row["friendly_contact"] = pace.FriendlyContact;
+            }
+            row["full_strength_models"] = u.MarchSoldiers != null;
             row["status_flags"]=(int)u.Status;
+            if (u.Companies is { } companies)
+            {
+                var parts = new GArray();
+                foreach (var c in companies)
+                    parts.Add(new GDictionary {
+                        ["strength"]=c.Strength, ["cohesion"]=c.Cohesion, ["position"]=Position(c.Position), ["facing"]=c.Facing,
+                        ["crossing"]=c.CrossingId ?? "", ["on_crossing"]=c.OnCrossing, ["closed_face"]=c.ClosedFace,
+                        ["centre"]=Position(c.Centre), ["width"]=c.Width, ["depth"]=c.Depth,
+                        ["march_line_ready"]=c.MarchLineReady, ["aiming"]=c.Aiming, ["formed"]=c.Formed, ["reload_left"]=c.ReloadLeft, ["target"]=c.TargetId ?? -1, ["shots"]=c.LastShots, ["melee_target"]=c.MeleeTargetId ?? -1
+                    });
+                row["companies"]=parts;
+                row["square_intact"]=battle.Unit(u.Id)!.SquareIntact;
+            }
             if (u.MarchSoldiers is { } soldiers)
             {
+                row["local_melee"] = battle.UsesFlexibleMarch(u.Id);
                 row["march_positions"] = soldiers.Select(s => Position(s.Position)).ToArray();
                 row["march_facings"] = soldiers.Select(s => (float)s.Facing).ToArray();
                 row["march_identities"] = soldiers.Select(s => s.Identity).ToArray();
@@ -349,6 +380,7 @@ public partial class LiveSimulationBridge : RefCounted
             row["safe_time"]=d?.SafeTime??0;row["state_reason"]=d?.Reason??"";
             row["cavalry_state"]=d?.InfantryCharging==true?"bayonet charge":d?.CavalryEnabled==true?Text(d.CavalryState):"not ported";
             row["advance_in_formation"]=u.AdvanceInFormation;
+            row["advance_by_fire"]=u.AdvanceByFire;
             row["cavalry_gait"] = d?.Gait is { } gait ? Text(gait) : "";
             row["charge_reach"] = d?.ChargeReach ?? 0;
             row["infantry_charging"]=d?.InfantryCharging??false;
@@ -378,14 +410,17 @@ public partial class LiveSimulationBridge : RefCounted
     {
         var result=new GArray();
         foreach(var e in battle.Events)
-            if(e.Time+Math.Max(3,e.Duration)>=clock.Previous.Time && (battle.Unit(e.UnitId) is not { } eventUnit || battle.VisibleToArmy(eventUnit)))
+            if(e.Time+Math.Max(3,e.Duration)>=clock.Previous.Time && (battle.Unit(e.UnitId) is not { } eventUnit || battle.VisibleToArmy(eventUnit,GetPlayerArmy())))
                 result.Add(new GDictionary { ["sequence"]=e.Sequence,["time"]=e.Time,["tick"]=e.Tick,["kind"]=e.Kind,
                     ["unit_id"]=e.UnitId,["target_id"]=e.TargetId??-1,["position"]=Position(e.Position),
                     ["facing"]=e.Facing,["width"]=e.Width,["duration"]=e.Duration,["losses"]=e.Losses,["message"]=e.Message });
         return result;
     }
-    public GDictionary GetMetrics() => new() { ["ai_decisions"]=battle.Metrics.AiDecisions,["ai_milliseconds"]=battle.Metrics.AiMilliseconds,["ai_target_evaluations"]=battle.Metrics.AiTargetEvaluations,["target_changes"]=battle.Metrics.AiTargetChanges,["formation_changes"]=battle.Metrics.AiFormationChanges,["artillery_shots"]=battle.Metrics.ArtilleryShots,["projectile_collision_checks"]=battle.Metrics.ProjectileCollisionChecks,["projectile_hits"]=battle.Metrics.ProjectileHits,["projectile_bounces"]=battle.Metrics.ProjectileBounces,["projectile_tree_hits"]=battle.Metrics.ProjectileTreeHits,["peak_projectiles"]=battle.Metrics.PeakProjectiles,["friendly_fire"]=battle.Metrics.FriendlyFireHits,["active_projectiles"]=battle.Artillery.Projectiles.Count,["volleys"]=battle.Metrics.Volleys,["casualties"]=battle.Metrics.Casualties,
-        ["melee_pulses"]=battle.Metrics.MeleePulses,["visibility_queries"]=battle.Metrics.VisibilityQueries,
+    public GDictionary GetMetrics() => new() { ["movement"]="model", ["melee_mode"]=battle.Rules.InfantryMelee.ToString().ToLowerInvariant(), ["ai_decisions"]=battle.Metrics.AiDecisions,["ai_milliseconds"]=battle.Metrics.AiMilliseconds,["ai_target_evaluations"]=battle.Metrics.AiTargetEvaluations,["target_changes"]=battle.Metrics.AiTargetChanges,["formation_changes"]=battle.Metrics.AiFormationChanges,["artillery_shots"]=battle.Metrics.ArtilleryShots,["projectile_collision_checks"]=battle.Metrics.ProjectileCollisionChecks,["projectile_hits"]=battle.Metrics.ProjectileHits,["projectile_bounces"]=battle.Metrics.ProjectileBounces,["projectile_tree_hits"]=battle.Metrics.ProjectileTreeHits,["peak_projectiles"]=battle.Metrics.PeakProjectiles,["friendly_fire"]=battle.Metrics.FriendlyFireHits,["active_projectiles"]=battle.Artillery.Projectiles.Count,["volleys"]=battle.Metrics.Volleys,["casualties"]=battle.Metrics.Casualties,
+        ["visibility_queries"]=battle.Metrics.VisibilityQueries,
+        ["melee_exchanges"]=battle.Metrics.MeleeExchanges,["exchange_losses"]=battle.Metrics.ExchangeLosses,
+        ["melee_secondary"]=battle.Metrics.SecondaryAttacks,["melee_third"]=battle.Metrics.ThirdAttacks,
+        ["melee_fighter_ticks"]=battle.Metrics.MeleeFighterTicks,
         ["visibility_calculations"]=battle.Metrics.VisibilityCalculations,["visibility_samples"]=battle.Metrics.VisibilitySamples,
         ["firing_blocker_checks"]=battle.Metrics.FiringBlockerChecks,["random_draws"]=battle.Random.Draws,
         ["routs"]=battle.Metrics.Routs,["rallies"]=battle.Metrics.Rallies,["cascade_shocks"]=battle.Metrics.CascadeShocks,["escapes"]=battle.Metrics.Escapes,
@@ -493,7 +528,7 @@ public partial class LiveSimulationBridge : RefCounted
     public GDictionary GetEnvironmentMetrics()
     {var occupants=new GDictionary();foreach(var pair in battle.Navigation.Occupants)occupants[pair.Key]=pair.Value;return new(){["geometry_queries"]=battle.Terrain.Environment.GeometryQueries,["route_plans"]=battle.Navigation.Plans,["occupants"]=occupants};}
     public bool IssueMoveVia(int id,Vector2 point,double facing,bool oriented,string via)=>MoveOrder(id,point,oriented?facing:null,via==""?null:via);
-    private Regiment? Controlled(int id) => !Deployment && battle.Result is null && battle.Unit(id) is { Army: 0, Effective: true } unit ? unit : null;
+    private Regiment? Controlled(int id) => !Deployment && battle.Result is null && battle.Unit(id) is { Effective: true } unit && unit.Army==GetPlayerArmy() ? unit : null;
     private bool CanAttack(Regiment u)=>u.CombatCapable || u.Archetype.MeleeOnly || battle.Rules.CavalryEnabled && u.Archetype.Category==UnitCategory.Cavalry;
     public Vector2 GetMoveDestination(int id,Vector2 destination)
     {
@@ -504,8 +539,15 @@ public partial class LiveSimulationBridge : RefCounted
     }
     public bool IssueMove(int id, Vector2 destination)=>MoveOrder(id,destination,null);
     public bool IssueMoveOriented(int id,Vector2 destination,double facing)=>double.IsFinite(facing) && MoveOrder(id,destination,facing);
-    public Vector2[] GetFlexibleMarchSlots(int id, Vector2 point, double facing) =>
-        battle.PreviewFlexibleMarch(id, new(point.X, point.Y), facing)?.Slots.Select(Position).ToArray() ?? [];
+    public GDictionary GetFlexibleMarchPreview(int id, Vector2 point, double facing)
+    {
+        var preview = battle.PreviewFlexibleMarch(id, new(point.X, point.Y), facing);
+        return new()
+        {
+            ["position"] = preview == null ? point : Position(preview.Position),
+            ["slots"] = preview?.Slots.Select(Position).ToArray() ?? Array.Empty<Vector2>()
+        };
+    }
     private bool MoveOrder(int id,Vector2 destination,double? facing,string? via=null)
     {
         if(Controlled(id)is null || !float.IsFinite(destination.X) || !float.IsFinite(destination.Y))return false;
@@ -518,7 +560,7 @@ public partial class LiveSimulationBridge : RefCounted
             SetupError = "Destination has no room to reform.";
             return false;
         }
-        battle.Issue(new(id,new(OrderKind.Move,point,march?.Facing ?? facing,ViaCrossing:via)));
+        battle.Issue(new(id,new(OrderKind.Move,march?.Position ?? point,march?.Facing ?? facing,ViaCrossing:via)));
         if (march is not null)
         {
             queuedMarch[id] = (battle.Tick, march);
@@ -538,7 +580,7 @@ public partial class LiveSimulationBridge : RefCounted
     {
         if(campaignMode)return CampaignPlacementError(id,position,facing,formation);
         if(!Deployment || custom is null || battle.Unit(id) is not { } unit ||
-            HiddenDuringDeployment(unit.Army) || !Enum.TryParse<Formation>(formation,true,out var f))return "Deployment is unavailable.";
+            unit.Army!=GetPlayerArmy() || !Enum.TryParse<Formation>(formation,true,out var f))return "Deployment is unavailable.";
         try{_ = custom.EditPlacement(id,new(position.X,position.Y),facing,f);return "";}catch(ArgumentException e){return e.Message;}
     }
     public bool IssueFireControl(int id,bool hold)
@@ -586,6 +628,13 @@ public partial class LiveSimulationBridge : RefCounted
         if (Controlled(id) is not { NonCombatant: false } unit ||
             unit.Archetype.Category is not (UnitCategory.Infantry or UnitCategory.Cavalry)) return false;
         battle.Issue(new(id, AdvanceInFormation: enabled));
+        return true;
+    }
+    public bool IssueAdvanceByFire(int id, bool enabled)
+    {
+        if (!battle.Rules.CombatEnabled || Controlled(id) is not { Companies: not null, Formation: Formation.Line, TransitionLeft: 0, CombatCapable: true, Archetype.Category: UnitCategory.Infantry })
+            return false;
+        battle.Issue(new(id, AdvanceByFire: enabled));
         return true;
     }
     public bool IssueAdvance(int id)

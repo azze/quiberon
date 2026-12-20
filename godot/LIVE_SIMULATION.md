@@ -20,6 +20,30 @@ The standalone library references only .NET. No Node, Godot vector, scene tree, 
 
 `SimulationClock` accumulates real seconds × speed, executing exact **0.1 s** ticks. The live driver measures monotonic `Time.get_ticks_usec()` intervals, avoiding Godot's capped/scaled/smoothed process delta under load. It retains excess time after its default **16-tick-per-frame** budget. It never discards ticks or uses a variable simulation step. Debt above one tick appears in the status line. Command queues apply at the next tick; pause does not accumulate additional time. Single stepping displays the completed tick. Normal rendering interpolates the latest two completed states, introducing up to one tick of visual latency. Camera motion always uses real frame delta.
 
+## Movement inspector
+
+Select a live regiment and look under **Movement**. A charge order starts
+with an approach. **Charging** appears during the actual rush. **Advancing
+in formation** indicates a direct march with ranks maintained. **Crossing
+obstacle** indicates files on a bridge or ford. **Waiting for passage**
+requires a denied step and an almost stationary regiment. A blocked plan,
+reforming and reforming to fire have separate labels.
+
+For flexible movement, **Speed** measures the motion of the formation centre.
+**Base cap** includes unit, formation and gait or charge speed. **Adjusted**
+includes the ground multiplier, fatigue and any keep-ranks or fire-march
+penalty. Woodland is included in terrain. Actual speed can differ during
+acceleration, individual detours, fighting, crossings or local company
+movement. Caps appear while the movement controller is taking steps.
+
+**In friendly traffic** counts the percentage of moving models (guns for
+batteries) within the local interaction distance of a different friendly
+regiment. Both sides count a contact once per model, even if a soldier
+has several neighbours. The normal march label changes to **Moving through
+friendly troops** during contact. A charge or crossing takes precedence.
+This percentage measures proximity. The congestion badge still reflects
+formation overlap and relative motion, which also affect cohesion.
+
 ## Regiment status badges
 
 The unit markers in both live views show status badges derived from C# snapshots.
@@ -32,16 +56,15 @@ These badges report existing conditions without modifying their effects.
 
 ## Ported mechanics
 
-- Commands precede shared intents, previous-velocity congestion, stable settling, bounded avoidance, terrain steering, movement, post-move congestion loss, idle recovery and enemy SAT correction. Regiment iteration is sorted by ID, matching Python `Battle` construction.
-- Line/column/skirmish dimensions and speed/turn coefficients match Python. Cavalry and artillery keep their original 40×18 / 28×18 m footprints. Line's 0.75 speed coefficient also applies to them, as in Python.
-- Arrival is within 1 m. Right-click issues a move, and right-drag adds a rate-limited final facing. Completed Move orders retain their preferred destination.
-- Formation changes take 7 s and cost 6 cohesion; movement pauses during the transition. Cavalry/artillery currently support their existing line formation only. The skirmisher supports column/loose.
+- Orders, AI and combat intent feed congestion and settling before each march plans. All active units keep their models during formation changes, combat, routing and rallying. Mission arrivals join before the first movement step.
+- Soldiers follow shared paths, company routes or local detours. Artillery moves gun anchors with attached crew. Each convoy wagon follows its authored waypoints through the same navigation checks.
+- Right-click issues a move. Right-drag adds a final facing. Completed Move orders retain their preferred destination if the regiment yields to a nearby alternate post.
+- Formation changes take time and cost cohesion. Available formations depend on the regiment profile.
 - A conventional battery has 3 s limber and 8 s setup delays. Individual profiles can use other timings. Live combat uses the [physical artillery system](ARTILLERY_SPECIALISTS.md).
 - Friendly OBB overlap remains passable. Congestion uses exact clipped area, the worst pair rather than stacking sums, measured velocity directions and relative speed. Stationary overlap alone does not continuously damage cohesion.
 - Substantial persistent overlap triggers gradual settling after a delay. Explicit Hold priority, rest time and stable ID ties decide who stays. At most 24 nearby endpoint/route candidates are tried. Preferred orders remain intact; alternative goals stay reserved with retry/timeout hysteresis. No teleporting or global packing solver is introduced.
-- Avoidance tries one conservative bounded detour per destination; moving allies are crossed. Timeout/congestion cancels the detour and preserves soft passage.
-- Spatial queries use conservative 100 m cells and original deterministic candidate order; oriented footprints cache pose-derived geometry. Small battles retain direct pair iteration. Mutable enemy correction preserves its original three-pass pair traversal.
-- Analytic compact/Gaussian elevation, gradients, smooth forests, five-point footprint movement sampling, slope/formation/category costs and bounded cavalry/artillery terrain detours are ported. Static forest coefficients for the selected archetypes remain data, not combat abilities. `--live-terrain` uses these actual rules, not visual-only hills.
+- Shared model pushes resolve after steering. Enemy footprints constrain ordinary marches. Crossing files, withdrawing units and gunners use local clearance. Terrain, water and buildings remain hard constraints.
+- Formation rectangles still serve deployment, placement previews, congestion and target selection. Every sustained melee strike checks the current model pair. See [combat](COMBAT.md).
 
 ## Flexible infantry movement trial
 
@@ -94,8 +117,20 @@ publishes soldier poses at 0.1 s intervals. Godot interpolates them and
 draws one figure per soldier in a single MultiMesh.
 
 This trial covers building detours on dry ground. It does not simulate
-combat, bridges, fords, or traffic between regiments. Ordinary battles use
-regiment movement and representative figures.
+combat, bridges, fords, or traffic between regiments.
+
+### Nearby formation placement in live battles
+
+In Custom Battle and campaign play, the move ghost and order use the same
+formation check. If the requested footprint fails, the engine tests 16
+directions every 2 m up to 32 m away, keeping arrival facing. The near
+side is tested first at each distance. Water cannot be skipped by the
+adjustment. A click in deep water still fails. Soldiers must walk a valid
+route to the selected slots. A failed route or a stalled firing reform can
+trigger one alternate plan, starting 4 m from the failed goal. Explicit
+crossing routes keep their constraint. Deployment, Hold, about-turns and
+the isolated farmhouse trial keep exact placement. See
+[combat](COMBAT.md#firing-positions-near-obstacles) for firing orders.
 
 | Test | Reformed at | Soldiers who yielded |
 | --- | ---: | ---: |
@@ -116,7 +151,6 @@ See the [validation recipe](../docs/wiki/validation.md#flexible-infantry-movemen
 Select **Movement lab — Shared battlefield (26 regiments)** in the live
 scenario menu. The two friendly columns already have orders to cross
 each other's routes. The eastbound column also passes a farmhouse.
-The same menu has a **standard movement** control.
 
 ```bash
 bash tools/godot.sh -- --combat-scenario=flexible-shared-battle --paused --focus-id=0 --camera-span=850
@@ -149,6 +183,11 @@ over a stationary one. The lower regiment ID breaks ties. Soldiers in the
 yielding regiment open intervals within 1.45 m of passing files and return
 to their slots afterward. Total push per soldier is capped at the smaller of
 0.10 m and 30% of base infantry stride. Brief body overlap is possible.
+Once the seven-tick yielding period expires, a stationary soldier returning
+from traffic keeps at least 25% of each successful step toward the original
+slot. Neighbours in the same regiment can otherwise cancel the entire
+step indefinitely. New traffic restores normal yielding. The recovery
+rule ends on arrival, a new march plan or entry into close fighting.
 
 Buildings, the map edge and enemies still constrain a step. An obstructed
 soldier tries a tangent, angled steps at 30° and 60° in either direction, and
@@ -158,11 +197,9 @@ push-out and obstacle checks continue. Soldiers delayed at a building can
 recalculate an individual corner path. An inaccessible or permanently occupied
 destination can still prevent exact reformation.
 
-The full soldier simulation is opt-in for up to four dry-ground infantry
-regiments. Other friendlies contribute a footprint to route cost and have
-no individual yielding soldiers. Casualties, routing, close enemy contact
-and combat orders hand the trial regiment back to the standard battle
-systems. The existing single-regiment drill remains available.
+The old participant lists in the laboratory files only validate the drill setup.
+All active supporting regiments use live models. The isolated one-regiment
+farmhouse drills exercise local movement without a shared traffic grid.
 
 The live menu also offers **Open crossing**, **Head-on pass**, **Off-axis
 head-on pass** and **Farm approach crossing**. Shared-trial units display
@@ -174,12 +211,9 @@ all 240 soldiers by default at soldier-detail zoom. The optional
 
 Select **Skirmish — Flexible infantry (12 regiments)** in the Live (C#)
 scenario menu. Each side has a holding line, a marching infantry reserve,
-flank infantry, skirmishers, cavalry and artillery. The four line and
-reserve regiments use individual movement, up to 960 soldiers at once.
-The two reserves have orders to pass through their own lines and form up
-near the centre. The eight supporting regiments use tactical AI. Player
-orders can redirect the march. The same setup is available as **Skirmish —
-Standard infantry (12 regiments)** for comparison.
+flank infantry, skirmishers, cavalry and artillery. Every regiment uses model movement. The two
+reserves have orders to pass through their own lines and form up near the centre.
+The eight supporting regiments use tactical AI. Player orders can redirect the march.
 
 Start just before the reserves reach the lines with
 
@@ -187,10 +221,8 @@ Start just before the reserves reach the lines with
 bash tools/godot.sh -- --combat-scenario=flexible-skirmish --live-warmup-ticks=805 --focus-id=0 --camera-span=640
 ```
 
-The standard combat handoff applies in this scenario. Once a participating
-regiment takes casualties, routs, meets enemies at close range or receives
-an order outside trial movement, it resumes standard movement. See the
-[headless and rendered comparison](../PERFORMANCE.md#flexible-infantry-skirmish).
+See the [original comparison](../PERFORMANCE.md#flexible-infantry-skirmish)
+and the [cleanup measurements](../docs/wiki/movement-combat-cleanup.md).
 
 ## Tuning
 
@@ -208,7 +240,6 @@ and [terrain movement](Simulation/Terrain/TerrainMap.cs).
 | Overtaking coefficient / stationary disruption fraction | 0.35 / 0.35 |
 | Persistent overlap threshold / delay | 25% of both footprints / 2 s |
 | Settling radius / gap / retry / timeout | 110 m / 4 m / 5 s / 60 s |
-| Maximum avoidance extra distance / ratio | 100 m / 1.5× |
 | Rest / moving cohesion recovery | 0.65 / 0.10 points per second |
 | Terrain speed bounds | 0.20–1.12× |
 
@@ -216,11 +247,13 @@ Numerical data follows Python. Commander modifiers, Prussian Drill and acquired 
 
 ## Validation and limitations
 
-Eleven shared inputs test straight motion, turning, formation changes, opposing friendly crossing, cavalry overtaking, stationary separation, destination conflict, dense movement, bounds, artillery relocation and woodland traversal. C# xUnit tests compare sampled position, facing, formation, cohesion, movement state, orders, alternate destinations, fatigue and movement modifiers against Python, at **1e-5 absolute tolerance**. Repeated C# runs compare exact serialized snapshots. The Python harness calls the current movement functions and is independently checked against the original sandbox `Battle.step()` for eight cases. See [fixture documentation](../migration_tools/movement_fixtures/README.md).
+Eleven shared inputs test straight motion, turning, formation changes, opposing friendly crossing, cavalry overtaking, stationary separation, destination conflict, dense movement, bounds, artillery relocation and woodland traversal. The native tests run each input twice and compare exact serialized snapshots. See [fixture documentation](../migration_tools/movement_fixtures/README.md).
 
 Movement reference scenarios consume no simulation RNG. M2 combat uses the specified SplitMix64-v1 stream, with a finite draw tape and Python counterpart for reference tests; Python's actual game still uses its original RNG. Math library/tie differences on other platforms still need comparison tests. Terrain sampling caches have bounded size; C# clears a full footprint cache rather than reproducing Python's LRU eviction, affecting only cache performance.
 
-The original bounded SAT correction prevents enemies marching through each other. Combat resolves infantry/cavalry contact first; pursuit instead matches the fleeing edge and uses a separate shared casualty interval. Shared compatible cavalry uses the original .02 pursuit congestion fraction and stable lateral lanes. Routing/rallying units cannot settle into stationary positions. M3 retains the Python correction participant list through the tick; spatial ordinals are rebuilt if casualties remove members before morale queries.
+Pursuit requires opponents in actual reach. Routing and rallying units cannot
+settle into stationary positions. Spatial indices refresh after casualties
+before morale and mission queries.
 
 The M1/M2 fixtures explicitly select their historical movement and combat rules.
 Current Live battles can enable artillery, bayonet charges, tactical AI and
@@ -228,3 +261,31 @@ commander abilities. Campaign saves persist roster data between encounters.
 [AI and commanders](AI_COMMANDERS.md) · [Native campaign](../docs/COMMONWEALTH_CAMPAIGN.md)
 
 Runtime costs remain in spatial-index reconstruction and short-lived query collections; this milestone preserves the algorithm rather than prematurely replacing it. Managed allocation/tick is measured separately from renderer/native allocations. GPU frame results are live Open Field samples, not comparable to mixed-terrain combat replays. Current results and next migration priorities are in [MIGRATION.md](../MIGRATION.md).
+
+## Adaptive lines
+
+Custom Battle and campaign armies use **Independent companies / squadrons**
+by default. Line infantry and grenadiers in Line form around buildings and fire in four
+groups with separate reloads. Their occupied spans govern congestion and
+contact. Individual companies can turn 16° beside obstacles and slow down
+in difficult terrain. Keep Formation matches the slowest company.
+Mounted units split into four squadrons with wider file spacing and
+deeper ranks. The order preview in both views measures the destination
+slots for each company or squadron. Column retains its common footprint.
+When dressing a Line on land, a soldier within 1.2 m of the last file
+waypoint can head straight to the assigned slot if that leg is clear
+and dry. Once other formations have passed, separation from neighbours
+can undo at most three quarters of the soldier's final step. Crossing
+lanes keep their own admission and clearance rules.
+Load **Company Farmhouse** for a demonstration. In **Company River Crossing**,
+Line and Column can use different crossings per company. The Line inspector
+shows each assigned crossing and the number of soldiers on it. Soldiers
+redirected on a bridge keep their files and head toward the requested bank.
+**Company Square** shows the four outward companies, their firing sectors
+and the perimeter state. The simulation checks the actual occupied files
+after movement and casualties. Column keeps its shared combat footprint.
+The Line and Square snapshots include the cohesion of each surviving
+company. The main cohesion reading weights these values by strength.
+Companies retain their values while the battalion is in Column.
+See the [company rules and test history](../docs/wiki/company-trial.md)
+for geometry, firing, limitations and test commands.

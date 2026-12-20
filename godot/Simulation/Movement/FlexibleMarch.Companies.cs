@@ -4,12 +4,21 @@ internal sealed partial class FlexibleMarch
 {
     private const int CompanyCount = 4;
     private bool Mounted => unit.Archetype.Category == UnitCategory.Cavalry;
+    // Width includes half a file on both edges. A 25-rider squadron
+    // needs 13 files while the standard 24-rider squadron needs 12.
+    private double LinePitch => unit.Companies == null ? (Mounted ? 18 : 23) :
+        Mounted ? (unit.MaximumStrength > 96 ? 19 : 18) : unit.MaximumStrength == 200 ? 19.2 : 23;
+    private double LineDepth => Mounted ? 2 * RankSpacing : 3;
     private double FileSpacing => Mounted ? 1.45 : Formations.InfantryFileSpacing;
     private double RankSpacing => Mounted ? 2.8 : Formations.InfantryRankSpacing;
     private int TravelFiles => Mounted ? 4 : 3;
     private double CompanyClearance => Mounted ? 3 : 1.35;
     private double CrossingLaneSpacing => Mounted ? 6.5 : 3.2;
-    private readonly record struct CompanyLane(Vec2 Approach, Vec2 Entry, Vec2 Exit, Vec2 Runout);
+    private readonly record struct CompanyLane(Vec2 Approach, Vec2 Entry, Vec2 Exit, Vec2 Runout,
+        CrossingGeometry Crossing, int Direction)
+    {
+        public Vec2 Forward => Crossing.Direction * Direction;
+    }
     private CompanyLane?[] companyLanes = [];
     private readonly bool[] companyMayEnter = new bool[CompanyCount];
 
@@ -18,8 +27,9 @@ internal sealed partial class FlexibleMarch
     private double CompanyHeading(int company, double heading) =>
         heading + (unit.Formation == Formation.Square ? company * Math.PI / 2 : 0);
 
-    private Vec2[] CompanySlots(Vec2 anchor, double heading)
+    private Vec2[] CompanySlots(Vec2 anchor, double heading, Formation? preview = null)
     {
+        var formation = preview ?? unit.Formation;
         int count = AgentCount(unit);
         var slots = new Vec2[count];
         for (int company = 0; company < CompanyCount; company++)
@@ -29,20 +39,20 @@ internal sealed partial class FlexibleMarch
                 ? Enumerable.Range(0, count).Where(i => CompanyOf(i, count) == id).ToArray()
                 : soldiers.Where(s => s.Company == id).Select(s => s.Id).ToArray();
             if (members.Length == 0) continue;
-            var forward = Vec2.Direction(CompanyHeading(company, heading));
+            var forward = Vec2.Direction(formation == Formation.Line ? heading : CompanyHeading(company,heading));
             var side = new Vec2(-forward.Y, forward.X);
-            int files = unit.Formation switch
+            int files = formation switch
             {
                 Formation.Column => TravelFiles,
-                Formation.Square => (members.Length + 2) / 3,
+                Formation.Square => unit.CompanySquare ? unit.SquareFiles : (members.Length + 2) / 3,
                 _ => (members.Length + 1) / 2
             };
             int ranks = (members.Length + files - 1) / files;
-            var centre = unit.Formation switch
+            var centre = formation switch
             {
                 Formation.Column => forward * ((1.5 - company) * (Mounted ? 20 : 18)),
-                Formation.Square => forward * 11,
-                _ => side * ((company - 1.5) * (Mounted ? 18 : 23))
+                Formation.Square => forward * (unit.CompanySquare ? unit.SquareOffset : 11),
+                _ => side * ((company - 1.5) * LinePitch)
             };
             for (int i = 0; i < members.Length; i++)
             {
@@ -51,6 +61,13 @@ internal sealed partial class FlexibleMarch
                 slots[members[i]] = centre + forward * ((ranks - 1) * .5 - rank) * RankSpacing
                     + side * (i % files - (inRank - 1) * .5) * FileSpacing;
             }
+        }
+        // A weakened flank must not move the remaining slots outside their
+        // certified line footprint when the formation is ordered again.
+        if (unit.Companies != null && formation is Formation.Line or Formation.Square)
+        {
+            for (int i = 0; i < count; i++) slots[i] += anchor;
+            return slots;
         }
         var mean = slots.Aggregate(Vec2.Zero, (sum, p) => sum + p) / count;
         for (int i = 0; i < count; i++) slots[i] += anchor - mean;
@@ -74,6 +91,15 @@ internal sealed partial class FlexibleMarch
             .Where(c => c.Permits(unit.Archetype.Category) && (RequiredCrossing is null || c.Definition.Id == RequiredCrossing))
             .OrderBy(c => (c.Rect.Position - unit.Position).Length + (c.Rect.Position - target).Length)
             .ThenBy(c => c.Definition.Id, StringComparer.Ordinal);
+        if (unit.Companies != null && unit.Formation != Formation.Square && terrain.Environment.Crossings.Count>0 &&
+            soldiers.Any(s => !DryStep(s.Position,slots[s.Id])) &&
+            PlanIndependentCrossings(companies,centres,graph,crossings,slots,paths) is { } routes)
+        {
+            StartCompanyMarch(target,slots,paths,routes);
+            unit.Navigation.Status = "Independent crossings: " + string.Join(", ",
+                routes.Where(r=>r.HasValue).Select(r=>r!.Value.Crossing.Definition.Id).Distinct());
+            return true;
+        }
         // Try the same crossing for the entire battalion if direct routes fail,
         // or if the order names a specific crossing.
         IEnumerable<CrossingGeometry?> options = crossings;
@@ -119,24 +145,29 @@ internal sealed partial class FlexibleMarch
                 if (!success) break;
             }
             if (!success) continue;
-            if (sharedSpace.Profile is { } profile) profile.CompanyPlans++;
-            foreach (var soldier in soldiers)
-            {
-                soldier.Path = paths[soldier.Id];
-                soldier.Rest = slots[soldier.Id];
-                soldier.Next = 0;
-            }
-            MarchDirection = (target - unit.Position).Normalized;
-            companyLanes = crossing is null ? [] : assigned;
+            StartCompanyMarch(target,slots,paths,crossing is null ? [] : assigned);
             crossingRoute = crossing;
             crossingDirection = direction;
-            phase = Phase.Flow;
-            inFormation = false;
             unit.Navigation.Status = crossing is null ? $"{(Mounted ? "Squadrons" : "Companies")} marching and reforming" : $"{(Mounted ? "Squadrons" : "Companies")} crossing {crossing.Definition.Id}";
             return true;
         }
         if (sharedSpace.Profile is { } metrics) metrics.CompanyFallbacks++;
         return false;
+    }
+
+    private void StartCompanyMarch(Vec2 target, Vec2[] slots, Vec2[][] paths, CompanyLane?[] assigned)
+    {
+        if (sharedSpace!.Profile is { } profile) profile.CompanyPlans++;
+        foreach (var soldier in soldiers)
+        {
+            soldier.Path = paths[soldier.Id];
+            soldier.Rest = slots[soldier.Id];
+            soldier.Next = 0;
+        }
+        MarchDirection = (target - unit.Position).Normalized;
+        companyLanes = assigned;
+        phase = Phase.Flow;
+        inFormation = false;
     }
 
     private static Vec2 Mean(IEnumerable<Vec2> points, int count) =>
@@ -172,20 +203,23 @@ internal sealed partial class FlexibleMarch
             var outlet = exit + offset;
             var approach = gate - forward * 9;
             var runout = outlet + forward * 12;
+            // Keep the full runout where possible, but let files turn
+            // earlier on dry ground at a built-up bridge exit.
+            if (unit.Companies != null && !graph.Clear(outlet,runout))
+                runout = outlet + forward * 2;
             // A lane needs a clear strip across the crossing and enough dry
             // space at either end for the files to enter and leave.
             if (graph.Clear(approach, runout) &&
                 terrain.Environment.FootpathWaterClear(approach, gate, unit.Archetype.Category, CompanyClearance, crossings: false) &&
                 terrain.Environment.FootpathWaterClear(outlet, runout, unit.Archetype.Category, CompanyClearance, crossings: false))
-                lanes.Add(new(approach, gate, outlet, runout));
+                lanes.Add(new(approach, gate, outlet, runout, crossing, direction));
         }
         return lanes.ToArray();
     }
 
     private void UpdateCompanyAdmission()
     {
-        if (companyLanes.Length == 0 || crossingRoute is not { } crossing) return;
-        var forward = crossing.Direction * crossingDirection;
+        if (companyLanes.Length == 0) return;
         Span<double> front = stackalloc double[CompanyCount];
         Span<double> rear = stackalloc double[CompanyCount];
         front.Fill(double.NegativeInfinity);
@@ -193,7 +227,7 @@ internal sealed partial class FlexibleMarch
         foreach (var soldier in soldiers)
         {
             if (companyLanes[soldier.Company] is not { } lane) continue;
-            double distance = (soldier.Position - lane.Entry).Dot(forward);
+            double distance = (soldier.Position - lane.Entry).Dot(lane.Forward);
             front[soldier.Company] = Math.Max(front[soldier.Company], distance);
             rear[soldier.Company] = Math.Min(rear[soldier.Company], distance);
         }
@@ -215,8 +249,8 @@ internal sealed partial class FlexibleMarch
     private bool AdmitCompanyStep(Soldier soldier, Vec2 to)
     {
         if (companyLanes.Length == 0 || companyMayEnter[soldier.Company] ||
-            companyLanes[soldier.Company] is not { } lane || crossingRoute is not { } crossing) return true;
-        var forward = crossing.Direction * crossingDirection;
+            companyLanes[soldier.Company] is not { } lane) return true;
+        var forward = lane.Forward;
         return (soldier.Position - lane.Entry).Dot(forward) >= -3 ||
             (to - lane.Entry).Dot(forward) < -3;
     }

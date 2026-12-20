@@ -12,6 +12,9 @@ public sealed class SpatialIndex
         for (int i = 0; i < units.Count; i++)
         {
             var p = units[i].Position; double r = units[i].Rect.Radius + padding + 1e-8;
+            if (units[i].CompanyFronts)
+                foreach (var c in units[i].Companies!)
+                    if (c.Strength > 0) r = Math.Max(r, (p-c.Rect.Position).Length + c.Rect.Radius + padding);
             foreach (var key in Cells(p.X - r, p.Y - r, p.X + r, p.Y + r))
             { if (!cells.TryGetValue(key, out var items)) cells[key] = items = new(); items.Add(i); }
         }

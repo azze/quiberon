@@ -5,6 +5,44 @@ using Xunit;
 public class BattleMapDocumentTests
 {
     [Fact]
+    public void EditedCrossingsKeepTheAssaultOnOneRiverAndFaceTheDefendingBank()
+    {
+        var original=CampaignContent.BuiltIn("vistula");
+        var terrain=original.Scenario.Terrain!;
+        var env=terrain.Environment!;
+        var bridge=env.Crossings!.Single(c=>c.Kind==CrossingKind.Bridge);
+        var ford=env.Crossings!.Single(c=>c.Kind==CrossingKind.Ford);
+        var moved=bridge with { Id="new-bridge",Position=bridge.Position+new Vec2(0,50),Facing=Math.PI };
+        var edited=terrain with { Environment=env with { Crossings=[
+            ford with { Id="near-ford",RiverId="tributary" },moved,
+            ford with { Id="far-ford",Position=ford.Position+new Vec2(0,80) }] } };
+        var mission=CampaignContent.WithMap(original,new(original.Scenario.Width,original.Scenario.Height,edited)).Scenario.Mission!;
+        var routes=mission.CrossingAssault!.Routes;
+        var main=routes.Single(r=>r.Crossing==moved.Id);
+        Assert.True(main.Assembly.X<moved.Position.X && main.Landing.X>moved.Position.X);
+        Assert.Equal(moved.Position.Y,main.Landing.Y,6);
+        Assert.Contains(routes,r=>r.Crossing=="far-ford");
+        var objective=mission.Objectives.Single(o=>o.Id==mission.CrossingAssault.ObjectiveId);
+        Assert.True((objective.Position-main.Landing).Length<objective.Radius);
+        Assert.All(mission.Directives!.Where(d=>d.Crossing!=null),d=>Assert.Contains(routes,r=>r.Crossing==d.Crossing));
+    }
+
+    [Fact]
+    public void PreparedVistulaSaveWithStaleOrdersLoadsWithoutRerolling()
+    {
+        var campaign=CampaignSession.New(31);
+        campaign.State.Stage=3;
+        var prepared=campaign.PrepareBattle();
+        campaign.State.Encounter=prepared with { Mission=CampaignContent.BuiltIn("vistula").Scenario.Mission };
+        var restored=CampaignSession.Deserialize(campaign.Serialize());
+        var saved=CampaignSession.Deserialize(restored.Serialize()).State.Encounter!;
+        Assert.Equal(prepared.Seed,saved.Seed);
+        Assert.Equal(prepared.Units.Select(u=>u.Position),saved.Units.Select(u=>u.Position));
+        Assert.Equal(prepared.Mission!.CrossingAssault!.Routes,saved.Mission!.CrossingAssault!.Routes);
+        saved.Create();
+    }
+
+    [Fact]
     public void StandaloneMapRoundTripsPastTheFormerBuildingAndPondCaps()
     {
         var buildings = Enumerable.Range(0, 40)

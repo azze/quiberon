@@ -125,7 +125,7 @@ public class FlexibleMarchTests
     {
         var scenario = Trial();
         var ordinary = (scenario with { FlexibleInfantryTrial = false }).Create();
-        Assert.Null(Assert.Single(ordinary.Snapshot().Units).MarchSoldiers);
+        Assert.NotNull(Assert.Single(ordinary.Snapshot().Units).MarchSoldiers);
         Assert.Throws<ArgumentException>(() => (scenario with { CombatEnabled = true }).Create());
     }
 

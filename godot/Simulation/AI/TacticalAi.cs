@@ -66,7 +66,7 @@ public sealed partial class TacticalAi(BattleSimulation battle)
         return false;
     }
     private static double ForestPower(Regiment u,double cover)=>Math.Max(.2,1-.45*cover*(u.Formation==Formation.Skirmish?.25:u.Formation==Formation.Column?.6:1))*(1+(u.Archetype.ForestMeleeDamage-1)*SpecialistSystem.WoodlandSkill(cover))*u.Archetype.MeleeDamage;
-    public double OpportunityScore(Regiment u,Regiment e)=>(e.Position-u.Position).Length*.12+e.Cohesion*.4-(Vulnerable(e)?80:0)-(Math.Abs(Vec2.AngleDelta(e.Facing,Vec2.AngleTo(e.Position,u.Position)))>1.5?20:0);
+    public double OpportunityScore(Regiment u,Regiment e)=>(e.Position-u.Position).Length*.12+e.Cohesion*.4-(Vulnerable(e)?80:0)-(e.DefenceAngle(u.Position)>1.5?20:0);
     public Regiment SelectOpportunity(Regiment u,Regiment[] enemies,Regiment nearest)
     {
         if(!CommanderSystem.Is(u,"opportunistic"))return nearest;
@@ -194,7 +194,7 @@ public sealed partial class TacticalAi(BattleSimulation battle)
     }
     private void RecordTarget(Regiment u,Regiment target){if(u.AiTarget!=target.Id){u.TargetChanges++;battle.Metrics.AiTargetChanges++;}u.AiTarget=target.Id;}
     private void ChooseFormation(Regiment u,Formation f)
-    {if(u.Navigation.Route.Count==0 && !u.PlayerFormationPinned && u.TransitionLeft<=0 && u.Formation!=f && u.Archetype.Formations.Contains(f) && battle.Time>=u.AiFormationUntil){battle.ChangeFormation(u,f);u.AiFormationUntil=battle.Time+20;}}
+    {if(!u.Navigation.InTransit && !u.PlayerFormationPinned && u.TransitionLeft<=0 && u.Formation!=f && u.Archetype.Formations.Contains(f) && battle.Time>=u.AiFormationUntil){battle.ChangeFormation(u,f);u.AiFormationUntil=battle.Time+20;}}
     private void Battery(Regiment u,Regiment target)
     {
         if(u.Order.Kind==OrderKind.Move && u.Order.Destination is { } d && battle.Time<u.AiPositionUntil && (u.Position-d).Length>15)return;

@@ -25,8 +25,11 @@ public class TerrainOutlineTests
             Assert.Equal(.8,map.ForestDensity(new(320,400)));
             Assert.Equal(0,map.ForestDensity(new(380,400)));
             Assert.Equal(1,map.Environment.Farm.MusketExposure(new(new(380,400),0,10,10)));
-            // A wide formation spans the two separated arms of the outline.
-            Assert.Equal(.98,map.Environment.Farm.MusketExposure(new(new(380,400),0,160,10)),8);
+            // Width runs across the facing. Facing east, only 20 of 160 m
+            // intersect the base. Facing north, each arm contributes 40 m.
+            var farm=map.Environment.Farm;
+            Assert.Equal(.995,farm.MusketExposure(new(new(380,400),0,160,10)),8);
+            Assert.Equal(.98,farm.MusketExposure(new(new(380,400),Math.PI/2,160,10)),8);
         }
     }
 

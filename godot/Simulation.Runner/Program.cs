@@ -6,6 +6,9 @@ using Quiberon.Simulation;
 
 try
 {
+    if(args.FirstOrDefault()=="--melee-trial")return MeleeTrial.Run(args);
+    if(args.FirstOrDefault()=="--fire-march-trial")return CompanyTrial.FireMarch();
+    if(args.FirstOrDefault()=="--company-trial")return CompanyTrial.Run(args);
     if(args.FirstOrDefault()=="--march-traffic-trial")return MarchTrafficTrial.Run(args);
     if(args.FirstOrDefault()=="--army-trial")return ArmyTrial.Run(args);
     if(args.Any(a=>a.StartsWith("--campaign",StringComparison.Ordinal)))return CampaignHeadless.Run(args);
@@ -60,6 +63,7 @@ try
     if(!benchmark && (snapshots.Count==0 || snapshots[^1].Tick!=battle.Tick))snapshots.Add(battle.Snapshot());
     if (tickProfilePath is not null)
         File.WriteAllText(tickProfilePath,JsonSerializer.Serialize(tickProfile,ScenarioJson.Options));
+    var mechanics=new { movement="model", melee=battle.Rules.InfantryMelee.ToString(), definition.BattalionCompanies, definition.IndependentCompanies };
     object report;
     if(reportPath is not null)File.WriteAllText(reportPath,JsonSerializer.Serialize(BattleReport.Capture(battle),ScenarioJson.Options)+"\n");
     if (benchmark)
@@ -67,13 +71,13 @@ try
         if (timings.Count == 0) throw new ArgumentException("Duration must exceed warmup for benchmark");
         timings.Sort(); double average = timings.Average();
         string fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(battle.Snapshot(), ScenarioJson.Options))));
-        report = new { name = definition.Name, language = "csharp", units = battle.Units.Count, definition.Seed, warmupTicks = warmup, measuredTicks = timings.Count, simulatedSeconds = timings.Count * Rules.Dt, meanMs = average, medianMs = timings[timings.Count / 2], p95Ms = timings[Math.Min(timings.Count - 1, (int)(timings.Count * .95))], p99Ms = timings[Math.Min(timings.Count - 1, (int)(timings.Count * .99))], maxMs = timings[^1], ticksPerSecond = timings.Count / measuredWall, measuredWallSeconds = measuredWall, totalWallSeconds = watch.Elapsed.TotalSeconds, allocatedBytesPerTick = allocations / (double)timings.Count, checksum = fingerprint,
+        report = new { name = definition.Name, mechanics, language = "csharp", units = battle.Units.Count, definition.Seed, warmupTicks = warmup, measuredTicks = timings.Count, simulatedSeconds = timings.Count * Rules.Dt, meanMs = average, medianMs = timings[timings.Count / 2], p95Ms = timings[Math.Min(timings.Count - 1, (int)(timings.Count * .95))], p99Ms = timings[Math.Min(timings.Count - 1, (int)(timings.Count * .99))], maxMs = timings[^1], ticksPerSecond = timings.Count / measuredWall, measuredWallSeconds = measuredWall, totalWallSeconds = watch.Elapsed.TotalSeconds, allocatedBytesPerTick = allocations / (double)timings.Count, checksum = fingerprint,
             environment=new{queries=battle.Terrain.Environment.GeometryQueries,routePlans=battle.Navigation.Plans,weather=battle.Terrain.Environment.Weather.Type,crossingOccupants=battle.Navigation.Occupants},
             combat = definition.CombatEnabled, metrics = battle.Metrics, randomDraws = battle.Random.Draws, result = battle.Result, finalTick = battle.Tick,
             finalStrengths=battle.Units.Select(u=>u.Strength).ToArray(),morale=definition.MoraleEnabled,cavalry=definition.CavalryEnabled,
             finalStates=battle.Units.Select(u=>new{id=u.Id,position=u.Position,strength=u.Strength,morale=u.Morale,cohesion=u.Cohesion,state=u.State.ToString().ToLowerInvariant(),withdrawn=u.Withdrawn}).ToArray() };
     }
-    else report = new { definition.Name, snapshots, battle.Result, events=battle.Events, metrics=battle.Metrics, randomDraws=battle.Random.Draws,timedOut=battle.Result is null && battle.Tick>=ticks,participation=battle.Units.Select(u=>new{id=u.Id,army=u.Army,category=u.Archetype.Category,commander=u.Commander,decisions=u.Decisions,targetChanges=u.TargetChanges,formationChanges=u.FormationChanges,shots=u.ShotsFired,inflicted=u.DamageInflicted,movingSeconds=u.MovingSeconds,firingSeconds=u.FiringSeconds}).ToArray() };
+    else report = new { definition.Name, mechanics, snapshots, battle.Result, events=battle.Events, metrics=battle.Metrics, randomDraws=battle.Random.Draws,timedOut=battle.Result is null && battle.Tick>=ticks,participation=battle.Units.Select(u=>new{id=u.Id,army=u.Army,category=u.Archetype.Category,commander=u.Commander,decisions=u.Decisions,targetChanges=u.TargetChanges,formationChanges=u.FormationChanges,shots=u.ShotsFired,inflicted=u.DamageInflicted,movingSeconds=u.MovingSeconds,firingSeconds=u.FiringSeconds}).ToArray() };
     string json = JsonSerializer.Serialize(report, ScenarioJson.Options);
     if (output.Length > 0) { Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!); File.WriteAllText(output, json + "\n"); }
     Console.WriteLine(json);

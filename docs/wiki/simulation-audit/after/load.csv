@@ -1,0 +1,17 @@
+units,mode,attacking,mean_ms,p95_ms,bytes_tick,pairs
+12,Exchanges,False,1.157,1.425,61264,0
+12,Grouped,False,0.732,1.036,61052,0
+12,Exchanges,True,2.589,3.182,61829,6
+12,Grouped,True,2.485,2.920,60357,6
+24,Exchanges,False,0.954,1.336,124472,0
+24,Grouped,False,0.931,1.182,124472,0
+24,Exchanges,True,5.000,5.869,126112,12
+24,Grouped,True,4.618,5.341,122252,12
+36,Exchanges,False,1.429,1.869,208304,0
+36,Grouped,False,1.446,1.816,208304,0
+36,Exchanges,True,7.617,8.810,220622,18
+36,Grouped,True,7.031,8.396,214590,18
+60,Exchanges,False,2.409,2.905,325904,0
+60,Grouped,False,2.319,2.880,325926,0
+60,Exchanges,True,12.372,14.373,342393,30
+60,Grouped,True,12.137,13.954,332779,30

@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "name": "Company square",
+  "width": 360,
+  "height": 470,
+  "seed": 17,
+  "symmetric": false,
+  "battalion_companies": true,
+  "independent_companies": true,
+  "blue": {"infantry": 1, "cavalry": 0, "artillery": 0},
+  "red": {"infantry": 3, "cavalry": 0, "artillery": 0},
+  "ai_armies": [],
+  "terrain": {"hills": [], "forests": []},
+  "placements": [
+    {
+      "id":0,"army":0,"name":"Blue • Hollow square",
+      "archetype_id":"infantry","formation":"square","position":[96,235],"facing":0,
+      "order":{"kind":"hold"}
+    },
+    {
+      "id":1,"army":1,"name":"Red • Centre",
+      "archetype_id":"infantry","formation":"line","position":[252,235],"facing":3.141592653589793,
+      "order":{"kind":"hold"}
+    },
+    {
+      "id":2,"army":1,"name":"Red • Southern wing",
+      "archetype_id":"infantry","formation":"line","position":[252,365],"facing":3.141592653589793,
+      "order":{"kind":"move","destination":[96,365],"facing":-1.5707963267948966}
+    },
+    {
+      "id":3,"army":1,"name":"Red • Northern wing",
+      "archetype_id":"infantry","formation":"line","position":[252,105],"facing":3.141592653589793,
+      "order":{"kind":"move","destination":[96,105],"facing":1.5707963267948966}
+    }
+  ]
+}

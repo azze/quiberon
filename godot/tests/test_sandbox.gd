@@ -17,11 +17,41 @@ func run() -> void:
     check(v.hud.setup_dialog.visible and v.hud.blocked(),"Setup blocks navigation and selection")
     check(not v.viewport.get_parent().visible,"Setup replaces the battlefield view")
     var setup=v.hud.setup_dialog
+    check(setup.battalion_companies.button_pressed and setup.independent_companies.button_pressed,"New custom battles default to independent companies and squadrons")
     check(setup.preset_choice.item_count>=12,"Python custom presets are bundled")
     check(setup.counts[0].has("prussian_line") and setup.counts[0].has("french_horse_artillery"),"All archetypes editable")
     var json: String=setup.recipe()
     check(setup.strategies[1].selected==1,"Loading a recipe retains the Red AI setting")
     check(json!="","Godot-produced numeric JSON validates: "+setup.message.text)
+    check(setup.melee_mode.visible and JSON.parse_string(json).melee_mode=="exchanges","Custom Battle defaults to individual exchanges")
+    setup.melee_mode.select(1)
+    var grouped_recipe: String=setup.recipe()
+    setup.populate(json)
+    setup.populate(grouped_recipe)
+    check(setup.melee_mode.selected==1,"Reload restores grouped exchanges")
+    setup.independent_companies.button_pressed=false
+    check(setup.melee_mode.visible,"Local melee works without independent companies")
+    setup.independent_companies.button_pressed=true
+    check(setup.melee_mode.visible and JSON.parse_string(setup.recipe()).melee_mode=="grouped","Re-enabling independent companies restores grouped exchanges")
+    setup.populate(json)
+    setup.player_side.select(1)
+    setup.player_side.item_selected.emit(1)
+    var red_recipe: String = setup.recipe()
+    var parsed: Dictionary = JSON.parse_string(red_recipe)
+    check(int(parsed.player_army)==1 and parsed.ai_armies.size()==1 and int(parsed.ai_armies[0])==0,
+        "Playing Red saves the selected side and switches the default opponent to Blue")
+    v.action("custom:"+red_recipe)
+    var red_id: int = v.playback.current.units.keys()[0]
+    check(v.playback.current.units.values().all(func(u):return u.info.army==1),
+        "Blue AI deployment is concealed when playing Red")
+    v.units.selected=red_id;v.refresh_ui()
+    check(v.hud.order_buttons.line.visible, "Red has formation controls during deployment")
+    check(v.playback.issue_autonomy(red_id,true) and not v.playback.issue_autonomy(0,true),
+        "Deployment autonomy follows the chosen side")
+    v.action("deploy:start")
+    check(v.playback.current.units[red_id].local_melee,"Red player uses local melee after deployment")
+    check(v.playback.backend.IssueMove(red_id,Vector2(760,300)) and
+        not v.playback.backend.IssueMove(0,Vector2(240,300)), "Movement orders are restricted to Red")
     v.action("custom:"+json)
     check(v.is_live and v.playback.backend.IsDeployment() and not v.playback.playing,"Custom armies open in deployment")
     check(v.playback.current.units.size()==6,"Only Blue is visible against the Red AI during deployment")
@@ -158,6 +188,7 @@ func run() -> void:
     if DisplayServer.get_name()!="headless" and "--test-capture" in OS.get_cmdline_user_args():
         await process_frame;await RenderingServer.frame_post_draw;root.get_texture().get_image().save_png("/tmp/rtt-sandbox-setup.png")
     setup.battalion_companies.button_pressed=true
+    setup.independent_companies.button_pressed=true
     var company_recipe: String=setup.recipe()
     check(not company_recipe.is_empty(),"Company trial recipe validates")
     v.action("custom:"+company_recipe)
@@ -170,6 +201,98 @@ func run() -> void:
         "Standard infantry exposes company trial formations")
     check(v.playback.current.units[battalion_id].march_positions.size()==240,
         "Company trial supplies 240 individual soldier poses")
+    check(v.playback.current.units[battalion_id].companies.size()==4,"Independent companies reach the live viewer")
+    var mixed={"version":1,"width":1000,"height":600,"symmetric":false,
+        "battalion_companies":true,"independent_companies":true,"terrain":{"hills":[],"forests":[]}}
+    mixed.blue={"infantry":0,"cavalry":1,"artillery":0,"specialists":{"royal_grenadiers":1}}
+    mixed.red=mixed.blue.duplicate(true)
+    mixed.placements=[]
+    mixed.ai_armies=[]
+    v.action("custom:"+JSON.stringify(mixed))
+    check(v.playback.current.units.size()==4,"Squadron recipe opened: "+str(v.hud.setup_dialog.message.text))
+    v.action("deploy:start")
+    v.playback.playing=false
+    var inspected:=0
+    for u in v.playback.following.units.values():
+        if u.info.army!=0:continue
+        v.units.selected=u.info.id
+        v.refresh_frame();v.refresh_ui()
+        var mounted: bool=u.info.category=="cavalry"
+        check(u.companies.size()==4 and u.companies[0].strength==(24 if mounted else 50),"Grenadiers and cavalry have independent fronts")
+        check(v.hud.order_buttons.fire_march.visible== (not mounted),"Only grenadiers get Advance by Fire")
+        if mounted:
+            check(v.hud.inspector.text.contains("Squadrons · riders") and not v.playback.backend.IssueAdvanceByFire(u.info.id,true),"Mounted inspector and fire order protection")
+        inspected+=1
+    check(inspected==2,"Inspect both trial unit types")
+    setup.populate(v.playback.backend.GetBattlePreset("company_farmhouse"))
+    var farm_recipe: String=setup.recipe()
+    check(setup.independent_companies.button_pressed and not farm_recipe.is_empty(),"Company farmhouse loads with trial enabled")
+    v.action("custom:"+farm_recipe)
+    v.action("deploy:start")
+    v.playback.playing=false
+    v.units.selected=0
+    v.refresh_frame();v.refresh_ui()
+    check(v.march_destination_preview.company_boxes.size()==4,"Four separate company destination outlines")
+    check(v.hud.inspector.text.contains("Companies"),"Company readiness in the inspector")
+    check(v.hud.order_buttons.fire_march.visible,"Advance by fire available in company line")
+    v.action("live:fire_march")
+    v.playback.single_step()
+    v.refresh_ui()
+    check(v.playback.following.units[0].advance_by_fire and v.hud.order_buttons.fire_march.button_pressed,"Advance by fire toggle")
+    v.action("live:formed_advance")
+    v.playback.single_step()
+    check(not v.playback.following.units[0].advance_by_fire and v.playback.following.units[0].advance_in_formation,"Keep ranks replaces advance by fire")
+    v.action("live:formed_advance")
+    v.playback.single_step()
+    v.action("2d");await process_frame
+    v.action("2d")
+    v.playback.warm_start(850)
+    v.refresh_frame();v.refresh_ui()
+    check(v.playback.current.units[0].companies.any(func(c):return c.shots>0),"Farmhouse companies fire in a live battle")
+    setup.populate(v.playback.backend.GetBattlePreset("company_river_crossing"))
+    var river_recipe: String=setup.recipe()
+    check(setup.independent_companies.button_pressed and not river_recipe.is_empty(),"Company river crossing loads with trial enabled")
+    v.action("custom:"+river_recipe)
+    v.action("deploy:start")
+    v.playback.playing=false
+    v.units.selected=0
+    v.playback.warm_start(740)
+    v.refresh_frame();v.refresh_ui()
+    for site in ["bridge","ford"]:
+        check(v.playback.current.units[0].companies.any(func(c):return c.crossing==site and c.on_crossing>0),
+            "Company using the "+site+" in a live battle")
+    check(v.hud.inspector.text.contains("crossing"),"Company crossing progress in the inspector")
+    var cohesion_values: Array=v.playback.current.units[0].companies.map(func(c):return c.cohesion)
+    check(cohesion_values.max()>cohesion_values.min() and v.hud.inspector.text.contains("men · cohesion"),
+        "Different crossing costs reach the live company inspector")
+    setup.populate(v.playback.backend.GetBattlePreset("squadron_rear_charges"))
+    var charges_recipe: String=setup.recipe()
+    check(not charges_recipe.is_empty(),"Squadron rear charges preset validates")
+    v.action("custom:"+charges_recipe)
+    v.action("deploy:start")
+    v.playback.playing=false
+    v.playback.warm_start(500)
+    v.refresh_frame()
+    var charge_metrics: Dictionary=v.playback.backend.GetMetrics()
+    check(charge_metrics.charge_impacts==3 and charge_metrics.impact_casualties>0,"All three preset charges reach impact")
+    check(charge_metrics.melee_exchanges>0,"Live custom cavalry fights through exchanges")
+    v.action("custom:"+grouped_recipe)
+    v.action("deploy:start")
+    check(v.playback.current.units[0].local_melee,"Saved comparison uses local melee")
+    setup.populate(v.playback.backend.GetBattlePreset("company_square"))
+    var square_recipe: String=setup.recipe()
+    check(not square_recipe.is_empty(),"Company Square preset validates")
+    v.action("custom:"+square_recipe)
+    v.action("deploy:start")
+    v.playback.playing=false
+    v.units.selected=0
+    v.refresh_frame();v.refresh_ui()
+    check(v.hud.inspector.text.contains("Square perimeter · Closed"),"Square perimeter in inspector")
+    v.playback.warm_start(650)
+    v.refresh_frame();v.refresh_ui()
+    check(v.playback.current.units[0].companies.filter(func(c):return c.shots>0).size()==3,"Three faces engage in Company Square")
+    v.action("2d");await process_frame
+    v.action("2d")
     v.action("scenario:combined-arms")
     v.playback.playing=false
     for unit in v.playback.current.units.values():

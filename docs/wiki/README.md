@@ -10,6 +10,10 @@ recordings and migration references.
 | --- | --- |
 | [Architecture and code map](architecture.md) | Identify the owner of a mechanic, trace an order or snapshot, or find the renderer and replay entry points |
 | [Gameplay and AI decisions](gameplay-and-ai.md) | Work on formations, morale, charges, artillery, visibility, objective assaults, or crossing stalls |
+| [Independent companies and squadrons](company-trial.md) | Play the farmhouse test and track the five development phases |
+| [Melee overhaul roadmap](melee-roadmap.md) | Review angled charge measurements and track company movement, soldier contact and casualty experiments |
+| [Movement and combat cleanup](movement-combat-cleanup.md) | Current movement, melee, canister, campaign outcomes and performance |
+| [Movement and combat audit](simulation-audit.md) | Check which controller and casualty rules a mode uses, reproduce edge cases and compare cleanup work against fixed-seed baselines |
 | [Campaign and content](campaign-and-content.md) | Edit a mission, unit, officer, terrain feature, or save-related flow |
 | [Build, test, and reproduce](validation.md) | Launch the game, choose regression tests, or run a controlled balance comparison |
 

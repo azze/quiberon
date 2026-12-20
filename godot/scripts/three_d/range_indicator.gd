@@ -12,15 +12,22 @@ func display(u: Object,pose: Dictionary,surface: Object) -> void:
     visible=radius>0
     if not visible:last_key=[];return
     var center: Vector2=pose.position;var angle: float=pose.facing
-    var key: Array=[center,angle,radius,surface]
+    var square: bool=u.formation=="square" and not u.companies.is_empty()
+    var faces:=0
+    if square:
+        for i in u.companies.size():
+            if u.companies[i].formed:faces|=1<<i
+    var key: Array=[center,angle,radius,surface,square,faces]
     if key==last_key:return
     last_key=key;builds+=1
     var lines:=ImmediateMesh.new();lines.surface_begin(Mesh.PRIMITIVE_LINES)
     for i in 128:
         var middle:=wrapf((i+.5)*TAU/128-angle,-PI,PI)
-        var color:=Color(.4,1,.65,.9) if absf(middle)<=.65 else Color(.4,.8,1,.4)
+        var covered:=absf(middle)<=.65
+        if square:covered=(faces & (1 << posmod(roundi(middle/(PI/2)),4)))!=0
+        var color:=Color(.4,1,.65,.9) if covered else Color(.4,.8,1,.4)
         segment(lines,center+Vector2.from_angle(i*TAU/128)*radius,center+Vector2.from_angle((i+1)*TAU/128)*radius,surface,color)
-    for turn in [-.65,.65]:segment(lines,center,center+Vector2.from_angle(angle+turn)*radius,surface,Color(.4,1,.65,.65))
+    for turn in ([-3*PI/4,-PI/4,PI/4,3*PI/4] if square else [-.65,.65]):segment(lines,center,center+Vector2.from_angle(angle+turn)*radius,surface,Color(.4,1,.65,.65))
     lines.surface_end();mesh=lines
 func segment(lines: ImmediateMesh,a: Vector2,b: Vector2,surface: Object,color: Color) -> void:
     var count:=maxi(1,ceili(a.distance_to(b)/8))
