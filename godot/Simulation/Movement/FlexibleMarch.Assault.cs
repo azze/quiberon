@@ -21,6 +21,7 @@ internal sealed partial class FlexibleMarch
 
     private void ReleaseAssault()
     {
+        reviewOpenings=0;
         runIn=null;
         if (assault == null && pursuitEnemy == null) return;
         assault=null;
@@ -71,8 +72,8 @@ internal sealed partial class FlexibleMarch
     {
         assaultEnemy = null;
         if (Mounted && unit.CavalryState==CavalryState.Pursuit && !HasCrossing &&
-            battle?.March(unit.CavalryTargetId ?? -1) is { } fleeing && !fleeing.HasCrossing &&
-            battle.Cavalry.CanPursue(unit,fleeing.unit))
+            battle?.March(unit.CavalryTargetId ?? -1) is { } fleeing &&
+            battle.Cavalry.CanPursue(unit,fleeing.unit) && !fleeing.EnteringCrossing())
         {
             if (pursuitEnemy!=fleeing) ReleaseAssault();
             pursuitEnemy=fleeing;
@@ -234,11 +235,15 @@ internal sealed partial class FlexibleMarch
     {
         enemy.IndexFront(tick);
         IndexFront(tick);
-        double radius=FollowingFugitives ? PursuitSearch : WideSearch;
+        if (Mounted)
+        {
+            AssignRiders(enemy,tick);
+            return;
+        }
+        const double radius=WideSearch;
         foreach (var s in soldiers)
         {
-            // Trailing riders can still be on a crossing after the lead
-            // squadron has reached dry ground and released its route.
+            // A trailing file can still be crossing after the lead company.
             if (terrain.Environment.Water.Count!=0 && !DryStep(s.Position,s.Position))
             {
                 s.MeleeOpponent=null;
@@ -329,9 +334,9 @@ internal sealed partial class FlexibleMarch
     private bool SteerPursuit(Soldier s,double stride)
     {
         if (pursuitEnemy is not { } enemy || s.MeleeOpponent is not { } target) return false;
-        var delta=target.SharedStart-s.Position;
+        var delta=target.SharedStart+s.RideOffset-s.Position;
         double distance=delta.Length;
-        double room=distance-GapTo(enemy)-.15;
+        double room=s.RideOffset==Vec2.Zero ? distance-GapTo(enemy)-.15 : distance;
         if (room<=0) return true;
         TurnSoldier(s,Math.Atan2(delta.Y,delta.X),.11);
         var direction=Vec2.Direction(s.Facing);
@@ -339,9 +344,9 @@ internal sealed partial class FlexibleMarch
         var step=direction*Math.Min(stride,room);
         if (TryAssaultStep(s,step,enemy)) return true;
         var side=new Vec2(-step.Y,step.X);
-        if (side.Dot(delta)<0) side*= -1;
-        if (!TryAssaultStep(s,step*.8+side*.6,enemy) && !TryAssaultStep(s,step*.8-side*.6,enemy))
-            s.MeleeOpponent=null;
+        if (side.Dot(s.Position-enemy.unit.Position)<0) side*= -1;
+        if (TryAssaultStep(s,step*.8+side*.6,enemy) || TryAssaultStep(s,step*.8-side*.6,enemy)) return true;
+        if (!TryAssaultStep(s,side,enemy)) TryAssaultStep(s,side*(-1),enemy);
         return true;
     }
 
@@ -370,6 +375,7 @@ internal sealed partial class FlexibleMarch
         s.AtMeleeFront=false;
         s.RecoverMeleeFacing=true;
         var goal=target?.SharedStart ?? s.AssaultGoal;
+        if (Mounted && target!=null) goal+=s.RideOffset;
         var delta=goal-s.Position;
         double distance=delta.Length;
         if (distance<.001) return true;
@@ -377,7 +383,7 @@ internal sealed partial class FlexibleMarch
         TurnSoldier(s,Math.Atan2(delta.Y,delta.X),Mounted ? .11 : .22);
         // Keep the exact original foot distances. Tiny changes at
         // contact can alter a later reservation and its seeded roll.
-        double stop=target==null ? 0 : Mounted || enemy.Mounted
+        double stop=target==null || s.RideOffset!=Vec2.Zero ? 0 : Mounted || enemy.Mounted
             ? reach-(s.Supporting ? .1 : .45)
             : s.Supporting ? 1.55 : 1.2;
         if (distance<=stop) return true;
@@ -385,7 +391,7 @@ internal sealed partial class FlexibleMarch
         {
             // An unengaged wing can trot to its section until it is in
             // local fighting distance. There is no second impact.
-            bool open=target==null && distance>CloseSearch && enemy.NearestFighter(s.Position,CloseSearch)==null;
+            bool open=distance>CloseSearch && enemy.NearestFighter(s.Position,CloseSearch)==null;
             stride=Math.Min(stride,open ? .55 : MountedMeleeStep);
         }
         double length=Math.Min(stride,distance-stop);
@@ -399,16 +405,20 @@ internal sealed partial class FlexibleMarch
             step=direction*length;
         }
         if (TryAssaultStep(s,step,enemy)) return true;
-        if (Mounted && distance<=reach) return true;
+        if (Mounted && target!=null && (target.SharedStart-s.Position).LengthSquared<=reach*reach) return true;
 
         // Bias detours towards the assigned section. A mounted file may
         // need a lateral step to clear the horse directly in front of it.
         // Every alternative spends at most the original step length.
         var side=new Vec2(-step.Y,step.X);
-        if (assigned && side.Dot(s.AssaultGoal-s.Position)<0) side*= -1;
+        if (Mounted && target!=null)
+        {
+            if (side.Dot(s.Position-enemy.unit.Position)<0) side*= -1;
+        }
+        else if (assigned && side.Dot(s.AssaultGoal-s.Position)<0) side*= -1;
         if (TryAssaultStep(s,step*.6+side*.8,enemy) || TryAssaultStep(s,step*.6-side*.8,enemy)) return true;
         if (Mounted && (TryAssaultStep(s,side,enemy) || TryAssaultStep(s,side*(-1),enemy))) return true;
-        if ((Mounted || target!=null) && distance>reach && battle!.Tick>=s.NextSearch)
+        if (!Mounted && target!=null && distance>reach && battle!.Tick>=s.NextSearch)
         {
             s.MeleeOpponent=null;
             s.NextSearch=battle.Tick+3+s.Identity%4;

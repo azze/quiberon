@@ -43,7 +43,7 @@ can fall together. A soldier struck several times in one tick dies once.
 All fronts roll before any removals, with credit for the first lethal hit
 in deterministic front order. Survivors retain their identities and positions.
 
-Base chance uses existing melee power per soldier × 1.53 × melee damage,
+Base chance uses existing melee power per soldier × 2.75 × melee damage,
 including company cohesion, terrain, morale and commander effects. Fatigue
 reduces chance by up to 30%. Cap at 40%, then multiply by 1.0, 0.7 or 0.4
 in reservation order. Survivors move up when a slot opens. The same weights
@@ -70,15 +70,16 @@ charge controller. The first engagement requires formation contact and a
 clear model pair within 6 m. Retain the local front to 8 m. Only a regiment
 committed to an Attack, Charge or Advance in Melee can send squadrons
 forward. Riders turn up to 0.11 radians per tick and walk up to 0.28 m
-per tick toward openings. Riders with no individual target more than 6 m
-from both an opponent and their assigned section may trot up to 0.55 m per tick. When attacking the
+per tick toward openings. Riders more than 6 m from both their approach
+point and the nearest opponent may trot up to 0.55 m per tick. When attacking the
 end of a line, centre squadrons choose sections first, leaving the wings
 room to come around them. Local steps check the start-of-tick positions,
 with 1.35 m between riders on the same side and 1.65 m or 2.2 m against
 enemy infantry or riders. These steering distances are soft when both sides
 move. A mounted Hold can counter an attack locally and return to its posts.
 When the direct step is blocked outside strike reach, a rider tries two
-diagonal steps, then two lateral steps, favouring the assigned section.
+diagonal steps, then two lateral steps, favouring the outside shoulder
+when approaching an individual opponent.
 Each attempt uses the same terrain and spacing checks. Only one step can
 succeed. Separation corrections respect the close combat walk limit.
 Columns continue to feed riders along their own axis.
@@ -106,6 +107,19 @@ loss of contact or cancelling the attack ends the run. No extra charge
 movement on a crossing. Later hits count towards the original charge's
 losses and success threshold. Gunners are eligible through their own positions.
 
+**[Mounted approaches](Simulation/Movement/FlexibleMarch.Mounted.cs).**
+Each tick, riders keep viable contacts and look for immediate openings
+within 3 m. Every 0.9 s the squadrons share a list of free positions
+sampled in eight directions around each opponent. Reserve riders look
+up to 36 m away, weighing distance, facing, congestion and their previous
+target. Selecting a position removes nearby alternatives from that list.
+An outside rider can swing up to 10 m wide to clear the front. During
+pursuit the search extends to 48 m and favours troops ahead along the
+retreat direction. The planner skips fugitives with two claims. Local
+combat can still put a third attacker in reach. Without a suitable opening
+the rider searches directly for a target within 18 m (24 m in pursuit).
+These distances only govern movement. A planned approach grants no hit.
+
 **Moving pursuit.** Riders and fleeing infantry or cavalry with live soldier
 positions use the same strike reservations, reach, obstacle checks, casualty
 identities and simultaneous resolution as local melee. A rider must still
@@ -124,7 +138,7 @@ over local steering. Gun anchors move equipment. Melee casualties come from the 
 
 **Infantry and cavalry assaults.** At first contact, attacking
 companies and squadrons continue towards separate occupied stretches.
-Within each assaulting unit, nearby files claim reachable enemies within
+Within each assaulting infantry unit, nearby files claim reachable enemies within
 6 m first. Remaining files search up to 18 m, periodically checking for
 closer openings. This never increases strike reach. Up to three fighters can approach one opponent.
 Assignments govern movement. Defenders can wrap within their local post limit.

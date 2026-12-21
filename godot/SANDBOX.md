@@ -23,6 +23,15 @@ The existing Python game and its campaign remain independent and operational.
 2. Choose battlefield dimensions, terrain preset, battle seed, terrain seed,
    officer seed, army objectives, and regiment limits (default 12 per archetype,
    48 total; configurable up to 64 and 256 respectively).
+   **Melee** beside **Play as** selects **Individual exchanges** (default)
+   or **Grouped exchanges** (shared two-second rolls on actual pairs).
+   Both use [per-rider charge impacts](COMBAT.md) and work with either
+   company layout. Recipes store `exchanges` or `grouped` in `melee_mode`.
+   Older `pulse` and missing values load as individual exchanges.
+   For a quick comparison load **Squadron Rear Charges**. Leave both sides
+   manual and start without editing the orders. Three cavalry lines charge
+   three stationary infantry lines from 158 m at 180°, 165° and 155°.
+   Reload the preset and change just **Melee** to repeat with the same seed.
 3. **Deploy armies** opens the battlefield at tick zero. The opposing AI's
    formations are hidden in both battlefield views until **Start battle**.
    Both sides can be arranged when Red is set to Manual. Select a regiment, right-click terrain
@@ -55,6 +64,26 @@ Python resaving will discard those two extensions. Loading is limited to 1 MB.
 Unknown archetypes/traits/upgrades, invalid numbers, duplicate identities,
 incompatible abilities, excessive counts and invalid deployments are rejected.
 Between-battle recipes are saved, not in-progress combat state.
+
+Use **Play as** in Custom Battle setup to command the Blue or Red army.
+Changing sides swaps the current AI strategy selections between the two armies.
+Recipes save the selected side, and older recipes default to Blue.
+
+## 1v1 Matchup Lab
+
+Open **1v1 Matchup Lab** from the main menu. Pick one full-strength regiment per
+side, choose its behaviour, then set the terrain, centre-to-centre distance, and
+number of runs. **Melee** orders a charge and holds ranged fire. **Stand ground**
+keeps the unit in place and fires when it can. **Skirmish** uses the existing
+infantry skirmish behaviour and adopts Loose where supported. Artillery uses
+Stand ground. Infantry needs a ranged weapon to skirmish.
+
+The lab runs the live simulation in the background without opening a battlefield.
+A batch keeps its terrain fixed and uses consecutive combat seeds starting at 17.
+Each run ends on a normal battle result or after 240 simulated seconds. The
+report includes wins, draws, timeouts, duration, losses from ranged fire and
+close combat, and the first time each side routed. Charge and pursuit losses
+count as close combat. The report text can be selected and copied.
 
 ## Generated battlefields
 
@@ -91,7 +120,12 @@ schema and require the Godot/C# simulation for their gameplay effects.
 automatically. Infantry approaches its
 specified enemy, aligns within 0.7 radians, and starts a bayonet rush within 55 m
 with at least 4 m of footprint clearance, cohesion 35+, and fatigue below 85.
-Speed cap is normal formation speed ×1.20, acceleration 0.8 m/s², and turning ×.85.
+The rush raises the formation speed cap by 20%. The simulation adjusts that
+cap for ground and fatigue, then adds at most 0.08 m/s to the previous
+measured speed per 0.1 s tick (0.8 m/s²). Terrain and fatigue apply once to
+the cap. Standard line infantry can reach about 2.52 m/s on open ground
+or 1.64 m/s in full-density woodland before fatigue. The [movement
+inspector](LIVE_SIMULATION.md#movement-inspector) shows both caps.
 The rush aborts after 30 seconds or a 1.4-radian loss of alignment. It cannot fire
 volleys while rushing.
 
@@ -243,14 +277,9 @@ The original 475 native tests and 672 Python tests still pass.
 
 ## Melee retention and 2D/3D views
 
-New melee still needs .75 m footprint contact; once established, it persists
-through gaps up to the 4 m oriented-rectangle margin. This avoids repeated
-enter/leave events during fleeing or minor separation without creating long-range
-melee. Existing two-second damage timers persist, and charge impact still requires
-physical contact. Routing/disengagement remain mobile; cavalry can switch to moving
-pursuit, and destruction/escape cleans up the engagement. This is a deliberate
-native improvement over Python's strict-contact reference; the legacy numerical
-reference tests use .75 m explicitly while seven new tests validate the buffer.
+Nearby units can enter [local melee](COMBAT.md) at 6 m of clear model
+contact and retain the front to 8 m. Actual strikes have shorter reach.
+Routing and disengagement remain mobile.
 
 **2D view** switches the current battlefield renderer; **3D view** switches back.
 The same battle/replay object, seed, clock, frame pair, selection, queued orders,
@@ -362,8 +391,7 @@ armies, and orders. Test crossings and spawn locations after changing them.
 
 ### Flexible regiment movement
 
-Custom battles use flexible movement for eligible infantry and cavalry
-regiments of up to 240 soldiers or riders. Each available artillery gun has
+Custom battles use model movement for every active regiment. Each available artillery gun has
 its own route. Batteries retain their limbering and deployment delays, and
 mounted regiments retain charge acceleration, momentum and pursuit speed
 limits. Riders and guns require more clearance than infantry. A move across a river selects a permitted bridge or ford
@@ -384,7 +412,7 @@ exit is obstructed, the first route request builds a shortest-path tree for
 that lane endpoint. Subsequent soldiers connect their own position or
 destination slot to a reachable corner and follow the cached path. The
 crossing's speed and cohesion settings still
-apply, and swept checks keep soldiers within the usable surface. Opposing flexible columns wait at narrow bridges under 24 m
+apply, and swept checks keep soldiers within the usable surface. Oncoming friendly columns wait at narrow bridges under 24 m
 wide when the span is occupied by traffic coming the other way.
 
 Eligible infantry use flexible paths as they close on an attack target.
@@ -394,7 +422,9 @@ the unit takes casualties while using flexible movement. Close contact and
 routing keep the same agents. Retreats use the morale system's escape
 heading and flexible terrain routes. If the heading leads to an unusable
 route, the regiment tries nearby headings along the bank or toward another
-field edge. The flexible route planner currently tries one crossing per order. Use separate move orders for a
+field edge. The flexible route planner normally uses one crossing per order.
+Independent companies can split a battalion across several sites
+on the same river. Use separate move orders for a
 route that spans multiple rivers or requires intermediate waypoints.
 
 In loose formation, infantry deploy in staggered ranks with individual forward
@@ -416,9 +446,9 @@ Both armies use flexible movement in the campaign and Custom Battle,
 including specialist infantry and artillery. Infantry and cavalry have one
 movement agent per surviving soldier or rider. Artillery has one agent per
 operational gun. The 240-soldier limit applies to the dedicated movement
-trials. Campaign convoy wagons follow their authored regiment-level route.
-Standalone scenarios can select the regiment-level controller for reference
-comparisons.
+trials. Campaign convoy wagons follow authored waypoints with the same model
+navigation. Turning off independent companies changes how units organize
+their files and fire. All layouts still use model movement and contact.
 
 ### Company movement for line infantry
 
@@ -440,9 +470,8 @@ Companies share routes and use three files during longer moves. Soldiers
 keep their company after redirects and casualties, and local steps still
 check terrain and contact. A tight approach can use the existing individual
 routing when a company route cannot be joined safely. The battalion remains
-the unit of command and combat. Square has an outward-facing soldier layout
-and its own movement profile. Combat still evaluates the battalion as a
-single unit.
+the unit of command. Square has four outward-facing companies. Column
+retains a shared combat footprint.
 
 The British riflemen, Austrian Girardoni Jägers, and Haudenosaunee woodland
 skirmishers are 60-soldier light infantry detachments. Their formation is Loose.
@@ -484,9 +513,56 @@ when the order specifies a different arrival facing. The current formation
 button stays highlighted during deployment and battle. When the footprint
 cannot fit along the route, the unit can
 use its normal obstacle or crossing paths and reform after the obstruction.
-Charge, pursuit and rout movement use their normal pace.
+Charge, pursuit and rout movement use their normal pace. Cavalry with
+**Keep Ranks** holds its facing on an ordinary ground move unless you set an
+arrival facing. On an attack order it turns towards the target while approaching
+at 65% pace. The rush uses full charge pace once the usual alignment, run-up,
+fatigue and terrain checks pass. The toggle stays selected for the next move.
 
 Infantry that halts to engage a target dresses its assigned ranks before
 firing, even if it is already facing the enemy. Troops using **Keep formation**
 can fire as soon as they halt if their ranks are still aligned. Troops that
 had to break formation for terrain still need to dress their ranks.
+
+### Advance by Fire (8)
+
+Keep **Company and squadron movement** and **Independent companies / squadrons** enabled.
+Select line infantry or grenadiers in Line during battle, press **8** or
+click **Advance by fire**, then right-click a destination. Press **8** again
+for ordinary marching or **N** to replace it with Keep Ranks. Changing
+formation clears the setting. The mode modifies movement to a point.
+The **V** advance order, targeted attacks, charges and routs keep their
+existing behaviour.
+
+On clear ground each company keeps its ranks at 45% of normal line pace.
+Moving companies reload at 65% of the stationary rate. A loaded, aligned
+company with at least 40 cohesion and a clear target stops for one second,
+fires and resumes its march. Losing the lane cancels the halt. Obstacle
+detours and crossing files must reform before firing. See company states
+in the inspector. Reload values are seconds of work at the stationary rate.
+
+## Independent companies and squadrons
+
+Cavalry uses four squadrons. In Line, select a regiment to inspect each
+squadron's riders, cohesion and contact. **N** keeps ranks on clear ground.
+Cavalry keeps its gait controls and cannot use Advance by Fire. The regiment
+still has one shared charge, pursuit, cooldown and morale state.
+
+Custom Battle and campaign armies use **Independent companies / squadrons**
+by default. Line infantry and grenadiers in Line form around buildings and fire in four
+groups with separate reloads. Against infantry, engaged companies close
+locally while other companies can still fire through safe lanes. Load
+**Company Farmhouse** for placement or **Company Wing Contact** for melee.
+Load **Company River Crossing** to see a battalion use a bridge and a ford
+at once. Select Blue to see how many soldiers in each company are crossing.
+Line and Column can use separate routes. In Line, companies that reach
+their slots can open fire as the remaining companies arrive.
+Load **Company Square** to defend against three directions. Select Blue
+to check perimeter closure and the four loads. **M** forms Square, **J**
+forms Column and **L** forms Line.
+In Line or Square the percentage beside each company's strength is its
+cohesion. Compare the four values during **Company Wing Contact**. A quiet
+company can recover while its neighbour is in melee. One shared morale
+value still governs whether the battalion holds or routs.
+See the [company rules and test history](../docs/wiki/company-trial.md)
+for geometry, firing, melee, limitations and test commands.

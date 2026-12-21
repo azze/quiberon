@@ -142,7 +142,6 @@ Reproduce the timing matrix with:
 python -m analysis.scaling --counts 18 24 36 60 --frames 0 --output benchmark-results/traffic-current.json
 python -m analysis.scaling --counts 18 24 36 60 --frames 0 --output benchmark-results/traffic-next.json --compare benchmark-results/traffic-current.json
 python -m analysis.scaling --counts 24 60 --terrains "Mixed Terrain" --frames 120 --paced --repeats 1 --output benchmark-results/traffic-graphics.json
-pytest -q tests/test_formation_traffic.py
 ```
 
 Traffic regression coverage includes velocity versus facing, overtaking, opposite-direction crossings, explicit common destinations, three stationary lines, no-space retries, dense/loose/flank/high-ground firing lanes, exclusion of active attacks and withdrawal, deterministic replays and a 36-regiment crowded firefight. The crowded firefight starts with 18 coincident same-army pairs: after 60 simulated seconds it has zero substantial friendly overlaps, 126 volleys and 502 casualties. Two Uhlans pursue slower routing cavalry in seeds 1, 7 and 31, making contact at 48.3 simulated seconds around x=541 m; their minimum aligned overlap multiplier after startup is 0.9901 and cohesion at contact is 91.5–95.8. This does not guarantee catching equal-speed enemies, escaping enemy encirclement, or optimal packing in a full battlefield.
@@ -180,7 +179,6 @@ The full suite passes **353 tests**, including the prior 327 plus charge acceler
 python -m analysis.scaling --counts 18 24 36 60 --output benchmark-results/cavalry-current.json
 python -m analysis.scaling --counts 18 24 36 60 --output benchmark-results/cavalry-next.json --compare benchmark-results/cavalry-current.json
 python -m analysis.cavalry_balance --runs 5 --output benchmark-results/cavalry-balance.json
-pytest -q tests/test_cavalry.py tests/test_routing_melee.py
 ```
 
 ## Fixed-scale maps and woodland/infantry update
@@ -296,7 +294,6 @@ A separate after-only workload gives **every** regiment three compatible acquire
 ```bash
 python -m analysis.scaling --counts 18 24 36 60 --terrains 'Mixed Terrain' --repeats 1 --output benchmark-results/campaign-after.json --compare benchmark-results/campaign-before.json
 python -m analysis.campaign_run --seed 17 --runs 3 --battles 2 --policy upgrade --output benchmark-results/campaign-balance.json
-pytest -q tests/test_campaign.py tests/test_campaign_ui.py tests/test_commander_upgrades.py
 ```
 
 Campaign balance samples are separate from these short timing windows. Final-template AI-controlled upgrade runs at seeds 17–19 all won battle 1 (174.9–235.2 simulated seconds) and lost battle 2 (234.2–464.5 s). A final recruitment-policy seed-17 run also won the opener (213.4 s) then lost battle 2 (347.8 s). No sample timed out. These are ordinary AI decisions/rewards, not optimal player tactics or a completed natural campaign; they show that the difficulty curve and reward value need further tuning. Reports retain casualties, regimental activity and existing battle statistics in `campaign-ai-upgrade-adjusted.json` and `campaign-ai-final.json`. The five-victory integration test uses explicitly controlled results to verify progression, persistence, recruitment, training, replenishment and terminal victory independently of balance.

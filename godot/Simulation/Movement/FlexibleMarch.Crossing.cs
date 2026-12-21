@@ -9,6 +9,17 @@ internal sealed partial class FlexibleMarch
     private CrossingGeometry? RouteFor(Soldier s) =>
         companyLanes.Length>0 ? companyLanes[s.Company]?.Crossing : crossingRoute;
 
+    // A rout plans all the way to the map edge. A distant bridge on that
+    // route should not send nearby pursuers back to their formation slots.
+    // Yield to crossing movement once the first file or gun reaches its lane.
+    private bool EnteringCrossing()
+    {
+        if (!HasCrossing) return false;
+        foreach (var s in soldiers)
+            if (RouteFor(s) is { } crossing && crossing.Rect.Contains(s.Position)) return true;
+        return false;
+    }
+
     internal bool OccupiesBridge(CrossingGeometry bridge) =>
         SweptBounds.Overlaps(new(bridge.Rect.Position.X - bridge.Rect.Radius, bridge.Rect.Position.Y - bridge.Rect.Radius,
             bridge.Rect.Position.X + bridge.Rect.Radius, bridge.Rect.Position.Y + bridge.Rect.Radius)) &&

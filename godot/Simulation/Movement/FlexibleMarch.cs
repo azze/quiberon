@@ -57,7 +57,7 @@ internal sealed partial class FlexibleMarch
         public int OpponentRegiment = -1, LastFightStep = -100, NextSearch;
         public bool AtMeleeFront, RecoverMeleeFacing;
         public Vec2 MeleeOrigin, MeleeAxis, AssaultGoal;
-        public Vec2 DefenceOffset;
+        public Vec2 DefenceOffset, RideOffset;
         public int DefenceSide;
         public int ExchangeTick = -1;
         public int LastFightContact = -100, FightStarted, CasualtyTick = -1;

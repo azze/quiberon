@@ -71,13 +71,38 @@ Blue/Red selectors. Historical signatures are fixed; acquired abilities remain t
 existing optional sandbox setup. Saves retain both types of assignment.
 
 Choose **Unit Testing Ground** from the main menu or **Unit test** in the
-battle viewer to try any unit against a single full-strength Scythemen
-regiment. The test starts paused with your unit selected. On resume,
-the Scythemen follow a standing charge order across clear, flat ground,
-starting 180 m away. **R** restarts the same matchup. **Unit test** lets you
-choose a different unit.
+battle viewer. Pick a unit for Blue and an opponent. Tests start paused on
+flat ground with Blue selected.
+
+- Pick a holding **Infantry line**, **Infantry square**, **Infantry column**
+  or **Cavalry line** to practise charges. Select Blue's unit, set the angle
+  and distance, then press **Start test**.
+  Blue faces Red. The angle rotates Red in place, from 0° head-on to ±90°
+  on the flanks and 180° from behind. Distance is 60–250 m between centres.
+  Both sides start with fire withheld. Red holds its position and fights back
+  in melee. Press **B** for infantry Charge or right-click Red to order
+  cavalry to attack. Riders charge automatically. Press **Space** to run. **R** resets the same test paused. Reopen **Unit
+  test** to change the angle.
+- **Charging Scythemen** sends a Scythemen regiment towards you from 180 m
+  away. **R** restarts the same matchup.
+
+Choosing infantry or cavalry reveals **Melee**.
+**Individual exchanges** is the default here and in [Custom Battle](SANDBOX.md#custom-battle-flow) and the campaign. Fighters strike on
+separate 1–3 second timers within 1.65 m for foot against foot,
+2.4 m for riders against infantry and 3 m between riders. Up to three attackers
+can engage a soldier at 100%, 70% and 40% effectiveness. Opening surprise
+fades over three seconds. Individual facing still matters after that.
+**Grouped exchanges** checks the same individual contacts with a shared
+two-second roll per company pairing. Both modes resolve cavalry impact per
+rider. Try **Standard Cavalry** at 165° and 100 m. In the 1v1 Matchup Lab use
+**Melee timing** to compare the modes. For a live scenario append
+`:grouped` to a test ID. The optional target suffix
+`:square`, `:column` or `:cavalry` comes before the mode. Omitting the
+target suffix keeps the original infantry line.
 
 ```bash
+bash tools/godot.sh -- --live --combat-scenario=line-test:infantry:90:60
+bash tools/godot.sh -- --live --combat-scenario=line-test:cavalry:0:100:square
 bash tools/godot.sh -- --live --combat-scenario=commonwealth-battle-coalition
 bash tools/dotnet.sh test godot/Simulation.Tests
 bash tools/godot.sh --headless --script tests/test_commonwealth.gd
@@ -205,6 +230,10 @@ Regiments use MultiMesh batches of low-poly bodies, heads, legs, headwear and mu
 - `Quiberon.csproj` / `Quiberon.sln`: small Godot adapter project and solution; ordinary headless projects remain separately buildable.
 
 ## C# tests, fixtures and headless execution
+
+Use the [validation guide](../docs/wiki/validation.md) for the current test
+suite. Python reference generation and comparison commands below are
+optional migration tools. Historical snapshots may differ from current gameplay.
 
 ```bash
 bash tools/dotnet.sh test godot/Simulation.Tests/Simulation.Tests.csproj -c Release

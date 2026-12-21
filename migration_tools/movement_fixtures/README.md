@@ -1,5 +1,9 @@
 # Movement-only reference schema, version 1
 
+> Historical migration material. The native regression suite no longer
+> compares results against these Python snapshots. The movement inputs
+> remain available for deterministic C# runs and benchmarks.
+
 These shared movement fixtures use metres, clockwise XY radians, a 0.1 s tick
 and stable integer IDs. Movement consumes no RNG. The fixtures use a subset of
 the [native regiment roster](../../simulation_data/regiment_archetypes.json).
@@ -32,4 +36,4 @@ bash tools/dotnet.sh test godot/Simulation.Tests/Simulation.Tests.csproj -c Rele
 .venv/bin/python -m migration_tools.benchmark_movement --repeats 3
 ```
 
-Do not regenerate expected output just to hide a mismatch. Investigate numerical or behavioural differences first. Comparisons require equal sampled times, exact discrete states/orders and at most **1e-5 absolute numeric error**. The reference tool calls unchanged Python movement/positioning/terrain functions; pytest verifies its phase runner against the original sandbox battle. C# tests also compare repeated runs exactly. No cross-language stochastic equivalence is promised.
+Do not regenerate expected output just to hide a mismatch. Investigate numerical or behavioural differences first. Comparisons require equal sampled times, exact discrete states/orders and at most **1e-5 absolute numeric error**. The reference tool calls unchanged Python movement/positioning/terrain functions. C# tests also compare repeated runs exactly. No cross-language stochastic equivalence is promised.

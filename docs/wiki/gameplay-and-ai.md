@@ -30,7 +30,9 @@ assignment parameters in scenario data.
 [Tactical assignment format](../../godot/TACTICAL_DECISIONS.md#coordinated-objective-assaults)
 
 The Vistula uses a separate battery assignment and an authored crossing plan.
-The battery now starts at its west-bank fire support post and sets up there.
+[Campaign terrain overrides](../../simulation_data/campaign/maps/README.md)
+rebind the assault routes and bridgehead to edited crossings. Fixed deployment
+posts stay at their authored coordinates. The battery starts at its west-bank fire support post and sets up there.
 Army deployment also stages the first infantry wave on the near bank and puts
 cavalry behind it. Other missions and Custom Battle can plan starting
 formations within their deployment areas. The planner works before combat
@@ -119,6 +121,17 @@ grenadiers use companies, cavalry uses squadrons, and light infantry uses a
 loose detachment. [Artillery gun teams](../../godot/ARTILLERY_SPECIALISTS.md#live-battery-models-and-round-shot)
 route independently and regroup in their battery slots. Infantry that halts to engage settles
 into its assigned formation before firing. **Keep formation** can shorten
-that wait when the unit reaches the halt with its ranks intact. Campaign convoy
-wagons use the regiment-level route follower. Standalone movement and combat labs can still
-select the older controller for reference scenarios.
+that wait when the unit reaches the halt with its ranks intact. For blocked
+moves, check [nearby placement](../../godot/LIVE_SIMULATION.md#nearby-formation-placement-in-live-battles).
+For a line firing between houses, check [firing positions and partial cover](../../godot/COMBAT.md#firing-positions-near-obstacles)
+and reproduce with `FiringPositionTests`. Campaign convoy
+wagons follow authored waypoints with the same shared navigation.
+[Movement and combat cleanup](movement-combat-cleanup.md) explains changes
+to model contact, settlement, grouped timing and canister spread.
+
+With [independent companies](company-trial.md) enabled by default in
+Custom Battle and the campaign, line infantry and grenadiers have local cohesion for fire, contact and bracing.
+Cavalry uses squadron fronts for contact and movement while gait, fatigue
+and charge decisions remain regimental. The AI sees
+the strength-weighted average for battalion decisions. Morale, routing
+and rallying still apply to the battalion as a whole.

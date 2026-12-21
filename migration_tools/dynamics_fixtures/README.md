@@ -1,5 +1,9 @@
 # Morale/cavalry oracle
 
+> Historical migration material. The native regression suite no longer
+> compares results against these Python snapshots. The movement inputs
+> remain available for deterministic C# runs and benchmarks.
+
 `calculations.json` contains 38 controlled current-Python probes.
 `traces.json` contains ten sampled actual Python `Battle.step()` runs: nine live
 demonstrations and a victory-grace case. The normal Python game is unchanged;
@@ -23,7 +27,6 @@ and the small physical-contact pursuit fix are documented in
 ```bash
 # Deliberately regenerate expectations from current Python:
 .venv/bin/python -m migration_tools.dynamics_reference --generate
-.venv/bin/pytest tests/test_dynamics_reference.py -q
 bash tools/dotnet.sh test godot/Simulation.Tests
 # Matched active dynamics workloads, separate from rendering:
 bash tools/dotnet.sh build godot/Simulation.Runner -c Release

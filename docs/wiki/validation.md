@@ -9,6 +9,13 @@ Godot 4.7.2 .NET release. The wrappers pick up the project-local tools under
 
 ## Common commands
 
+Use xUnit for gameplay regressions and the Godot scripts for live integration.
+Pytest covers recording export, viewer integration and the campaign comparison
+tools. The original Pygame gameplay tests and cross-language assertions have
+been retired. The eleven movement inputs still run twice in C# to check
+determinism. Fixed landmark tests use the bundled original terrain, while
+campaign launch checks exercise the current map overrides.
+
 ```bash
 bash tools/dotnet.sh build godot/Quiberon.csproj
 bash tools/godot.sh
@@ -17,6 +24,11 @@ bash tools/dotnet.sh test godot/Simulation.Tests
 bash tools/dotnet.sh test godot/Simulation.Tests --filter FullyQualifiedName~EnvironmentTests
 .venv/bin/python -m pytest -q
 ```
+
+For matched standard infantry runs, see the [company trial comparison](company-trial.md#paired-benchmark).
+The [runner](../../godot/Simulation.Runner/CompanyTrial.cs) accepts open ground
+or a campaign map, alternates the order of the two modes and can export
+matching open-ground recipes for the 3D viewer.
 
 For Godot tests that may write a campaign save, use a fresh user-data directory
 on Linux. Environment, campaign, and view-switch checks can be run independently.
@@ -37,10 +49,24 @@ bash tools/godot.sh --headless --script tests/test_view_switch.gd
 | Designer outlines, pen strokes, validation, and deployment | [Godot map designer checks](../../godot/tests/test_map_designer.gd) |
 | Projectile physics, explosive ammunition, and woodland | [ArtilleryTests](../../godot/Simulation.Tests/ArtilleryTests.cs), [Godot artillery checks](../../godot/tests/test_artillery.gd) |
 | Repeating rifle and magazine timing | [RepeatingRifleTests](../../godot/Simulation.Tests/RepeatingRifleTests.cs), [Godot combat checks](../../godot/tests/test_combat.gd) |
+| Batch 1v1 matchups | **1v1 Matchup Lab** on the main menu or `bash tools/godot.sh --headless --script tests/test_matchup.gd`. [Matchup setup and report](../../godot/SANDBOX.md#1v1-matchup-lab) |
 | Testing ground vs Scythemen | **Unit Testing Ground** on the main menu or `--combat-scenario scythemen-test:<archetype-id>` in the headless runner. [Live controls](../../godot/README.md), [Test ground regressions](../../godot/Simulation.Tests/ScythemenTestGroundTests.cs) |
+| Practise a charge against a silent line | **Unit Testing Ground → Infantry line · Hold fire** or `bash tools/godot.sh -- --live --combat-scenario=line-test:infantry:90:60`. The last two values rotate Red in degrees and set centre distance in metres. Press **B**, then **Space**. **R** resets. [Simulation checks](../../godot/Simulation.Tests/LineTestGroundTests.cs) and [viewer checks](../../godot/tests/test_combat.gd) |
+| Check tired cavalry on open ground | Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~SharedMarchTests`. With Keep Ranks on and off at 36 starting fatigue check both flanks and an oblique rear attack after a long approach. [Movement rules](../../godot/MORALE_CAVALRY.md) |
+| Compare rear charges | **Custom Battle → Squadron Rear Charges** → load, deploy, start. Compare the three **Melee** modes. Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~CustomMelee` or the Godot sandbox checks. |
+| Check defensive wings and pursuit | **Unit Testing Ground → Standard Cavalry → Infantry line · Hold fire**, 180°, 100 m, individual exchanges. Attack Red, watch the ends close and all four squadrons follow the rout. [MountedExchangeTests](../../godot/Simulation.Tests/MountedExchangeTests.cs) also isolate two fixed lines at 4 m and 10 m centre spacing. Only the closer ranks should suffer pursuit or resistance losses. |
+| Check wider melee searches | In the same setup, use 90° and 100 m with either attacking infantry or cavalry. Watch files outside the first 6 m find openings. Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~DistantAttackers` to check that they close to strike. |
+| Compare infantry casualties | Select **Melee** in either infantry practice setup. Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~InfantryExchangeTests`. The [melee runner and results](melee-roadmap.md#phase-3-measurements) cover individual and grouped timing. Pulse data is archival. |
+| Check cavalry, squares and columns | Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~MountedExchangeTests` and `bash tools/dotnet.sh run --project godot/Simulation.Runner -c Release -- --melee-trial formations 10`. Compare [matched headless samples](melee-roadmap.md#phase-4-measurements). |
+| Reproduce an oblique cavalry attack | **Standard Cavalry → Infantry line · Hold fire**, 165°, 100 m. Right-click Red. Run `bash tools/dotnet.sh run --project godot/Simulation.Runner -c Release -- --melee-trial rear 10` for [squadron participation and losses](melee-roadmap.md#oblique-cavalry-impact). |
+| Inspect local defensive movement | Run `bash tools/dotnet.sh run --project godot/Simulation.Runner -c Release -- --melee-trial defence` to sample [participation and waiting](melee-roadmap.md#local-defence) at six approach angles. |
 | Objective groups and local AI | [TacticalContextTests](../../godot/Simulation.Tests/TacticalContextTests.cs), [ArmyDirectorTests](../../godot/Simulation.Tests/ArmyDirectorTests.cs), [Godot AI checks](../../godot/tests/test_ai.gd) |
 | Progression, variant missions, and saves | [CampaignTests](../../godot/Simulation.Tests/CampaignTests.cs), [Godot campaign checks](../../godot/tests/test_campaign.gd) |
 | Camera, presentation, and replay | [Camera checks](../../godot/tests/test_camera_3d.gd), [3D viewer checks](../../godot/tests/test_viewer_3d.gd), [view-switch checks](../../godot/tests/test_view_switch.gd), [playback checks](../../godot/tests/test_playback.gd) |
+| [Grenadiers and cavalry squadrons](company-trial.md) | [IndependentSquadronTests](../../godot/Simulation.Tests/IndependentSquadronTests.cs) and the mixed-roster inspector checks in [test_sandbox.gd](../../godot/tests/test_sandbox.gd) |
+| [Independent company placement, fire, melee and crossings](company-trial.md) | [IndependentCompanyTests](../../godot/Simulation.Tests/IndependentCompanyTests.cs), [CompanyMeleeTests](../../godot/Simulation.Tests/CompanyMeleeTests.cs), [CompanyGeometryTests](../../godot/Simulation.Tests/CompanyGeometryTests.cs), [CompanyCrossingTests](../../godot/Simulation.Tests/CompanyCrossingTests.cs) and the [Godot sandbox checks](../../godot/tests/test_sandbox.gd) |
+| [Independent Square and compact Column](company-trial.md) | [CompanySquareTests](../../godot/Simulation.Tests/CompanySquareTests.cs) and the **Company Square** preset in the Godot sandbox checks |
+| [Local company cohesion and shared morale](company-trial.md) | [CompanyCohesionTests](../../godot/Simulation.Tests/CompanyCohesionTests.cs) and the **Company River Crossing** inspector check in the Godot sandbox |
 | Infantry contact casualties, rear-rank replacements, regrouping and 3D interpolation | [Godot sandbox checks](../../godot/tests/test_sandbox.gd), [BattalionCompanyTests](../../godot/Simulation.Tests/BattalionCompanyTests.cs) |
 
 Headless Godot verifies scene and input integration. Run a rendered Godot
@@ -77,7 +103,14 @@ a farm detour. They check bounded motion, building clearance, exact final
 slots and deterministic poses with reversed participant order. A holding
 line restores its slots after making room for the moving column. A four-way
 crossing exercises all 960 supported participants. The mixed battle also
-tests live combat and casualty handoff.
+tests continuity through combat and casualties. See [cleanup validation](movement-combat-cleanup.md) for mode migration, crew hits, gap and separation tests.
+
+The same suite checks infantry charge acceleration in open terrain, woodland,
+rain and with fatigue. For the [movement inspector](../../godot/LIVE_SIMULATION.md#movement-inspector)
+use **Unit Testing Ground** with standard infantry against a holding line
+at 0° and 90 m. Order a charge and watch **Marching** change to **Charging**
+inside 55 m. The headless Godot checks in `tests/test_combat.gd` cover that
+transition and `tests/test_flexible_march.gd` checks both sides of a friendly pass.
 
 To inspect the pass in Godot, select **Movement lab — March through a holding
 line** or **Head-on pass**. The [live guide](../../godot/LIVE_SIMULATION.md#shared-battlefield-trial)

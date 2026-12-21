@@ -72,10 +72,14 @@ Baseline: 102 xUnit tests pass; matching M2 performance is retained under
   tick, though defenders can resist. Rearming requires gap≥30 m, timed clearance,
   4 s reform and20 s cooldown. Repeated orders never clear this lock.
 - Pursuit requires a routing target, an attack-like order, cohesion ≥25 and
-  fatigue <85. A gap of 6 m normally starts pursuit. Each rider searches first within 6 m, then out to 24 m.
+  fatigue <85. A gap of 6 m normally starts pursuit. Riders check for local
+  openings within 3 m each tick. [Shared approach planning](COMBAT.md)
+  looks up to 48 m ahead every 0.9 s, with a 24 m direct search as fallback.
   Riders close at their own gait and terrain allowance without the nearest
-  squadron slowing the whole regiment. Crossing routes retain their speed
-  and lane constraints. Hold, a rally or losing contact cancels pending strikes.
+  squadron slowing the whole regiment. A crossing on the fugitives' escape
+  route leaves local pursuit active on dry ground until a file or gun enters
+  its assigned crossing. The riders' own crossing route still takes priority.
+  Hold, a rally or losing contact cancels pending strikes.
 - [Actual combat pairs](COMBAT.md) determine pursuit casualties in both
   directions. Base chance per rider is 12% times the existing cohesion,
   pursuit skill, commander, woodland and slope factors. Resistance starts at

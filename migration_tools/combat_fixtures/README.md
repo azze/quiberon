@@ -1,5 +1,9 @@
 # Milestone 2 combat oracle
 
+> Historical migration material. The native regression suite no longer
+> compares results against these Python snapshots. The movement inputs
+> remain available for deterministic C# runs and benchmarks.
+
 These are reference fixtures, not battle recordings or full Python save games.
 They call the current Python rules with neutral commanders, steady/frozen morale,
 ordinary musket infantry and a controlled random stream. Python game code and
@@ -26,12 +30,10 @@ Regenerate only when deliberately updating the oracle:
 
 ```bash
 .venv/bin/python -m migration_tools.combat_reference --generate
-.venv/bin/pytest tests/test_combat_reference.py -q
 bash tools/dotnet.sh test godot/Simulation.Tests
 ```
 
-Python tests verify the checked-in expectations still describe current Python.
-C# tests compare formulas/states at 1e-5 absolute tolerance and exact repeated
+The original migration tests compared formulas/states at 1e-5 absolute tolerance and exact repeated
 serialized output; all six current sampled traces have zero observed numeric
 difference on the tested host. Portable draw counts and final strengths also
 match the full benchmark workloads. These scoped tests intentionally exclude

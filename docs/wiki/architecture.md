@@ -4,6 +4,11 @@
 
 ## Native game and reference prototype
 
+[Movement and combat](movement-combat-cleanup.md) now use model marches
+across native modes. The campaign, lab and custom battle share the
+exchange resolver and per-gun canister rules.
+
+
 | Area | Authoritative entry point | Further detail |
 | --- | --- | --- |
 | Native launcher and scene selection | [Main menu scene](../../godot/scenes/main_menu.tscn) and [main menu script](../../godot/scripts/main_menu.gd) | [Godot launch guide](../../godot/README.md) |

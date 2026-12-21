@@ -33,7 +33,7 @@ On Windows, activate with `.venv\Scripts\activate` (cmd) or `.venv\Scripts\Activ
 python main.py --scenario movement
 python main.py --scenario standard --seed 7
 python main.py --spectator --seed 7
-pytest -q
+bash tools/dotnet.sh test godot/Simulation.Tests -c Release
 python -m analysis.batch_simulation --runs 10 --seed 1 --duration 900 --output results.json
 python -m analysis.batch_simulation --runs 3 --output results.csv
 ```
@@ -96,7 +96,6 @@ Seven editable specialist presets join the original five: **Prussian Drill**, **
 ```bash
 python main.py --preset "Woodland Encounter" --seed 17
 python main.py --preset "Mobile Artillery" --quick --spectator --seed 17
-pytest tests/test_archetypes.py tests/test_archetype_viewer.py -q
 python -m analysis.batch_simulation --preset "Prussian Drill" --spectator --runs 3 --duration 600 --output results-prussian.csv
 python -m analysis.matchups --runs 2 --duration 600 --output results-matchups.json
 python -m analysis.matchups --preset "Woodland Encounter" --preset "Open Ground" --runs 3 --seed 10 --duration 600 --output results-woods.json
@@ -125,7 +124,6 @@ Terrain features retain fixed metre-sized radii and heights; larger fields gain 
 python main.py --terrain "Mixed Terrain" --terrain-seed 17 --seed 42
 python main.py --terrain "Ridge Defence" --quick --seed 42
 python main.py --config battle_config.json --quick
-pytest tests/test_terrain.py -q
 ```
 
 **Regenerate map** creates a new terrain seed and regenerates automatic deployment. Central Hill and Ridge Defence have fixed geometry; regeneration changes their seed metadata but not their shape. Other presets use procedural variation. The first generated map uses the combat seed unless a terrain seed is supplied. Thereafter Save/Load, F5 restart and F6 rematch preserve its explicit feature geometry: F6 changes only combat randomness. Editing the combat seed in a loaded setup also preserves the map. Changing terrain preset, field size, or explicitly using CLI `--terrain`/`--terrain-seed` rebuilds terrain and automatic placement. Older version-1 JSON files without terrain load as Open Field.
@@ -240,7 +238,7 @@ All batteries now attempt to reach firing distance, even with infantry support. 
 
 Melee uses a small 0.75 m formation-contact tolerance so collision separation does not interrupt fighting. Organized engagements stop at the formation edge and fight on the existing two-second cadence; cavalry pursuit follows the fleeing edge instead. Ranged fire is suspended throughout melee, including ticks between damage resolutions. Artillery crews use seeded fractional casualty resolution and reduced morale shock: their weak melee coefficient can no longer be cancelled by a mandatory one-kill-per-round minimum. Routing and withdrawal still permit escape; cavalry remains vulnerable to prepared infantry, disorder and supporting fire.
 
-Routing troops inflict only 10% normal melee power **and morale shock**, with seeded fractional casualties instead of a guaranteed kill each exchange. Shaken/wavering troops use 70%/40%; rallying troops recover from 25% toward 60% as morale and cohesion recover. Broken troops cannot deliver cavalry charges or count as prepared infantry. Tune the melee state factors in `simulation/config.py`; `pytest -q tests/test_routing_melee.py tests/test_cavalry.py` exercises these restrictions and pursuit.
+Routing troops inflict only 10% normal melee power **and morale shock**, with seeded fractional casualties instead of a guaranteed kill each exchange. Shaken/wavering troops use 70%/40%; rallying troops recover from 25% toward 60% as morale and cohesion recover. Broken troops cannot deliver cavalry charges or count as prepared infantry. Tune the melee state factors in `simulation/config.py`.
 
 ## Cavalry charge and pursuit
 
@@ -257,7 +255,6 @@ python main.py --scenario charge --seed 17          # prepared frontal defence
 python main.py --scenario flank-charge --seed 17
 python main.py --scenario cavalry-pursuit --seed 17
 python -m analysis.cavalry_balance --runs 5 --output benchmark-results/cavalry-balance.json
-pytest -q tests/test_cavalry.py tests/test_routing_melee.py
 ```
 
 Balance runs use five seeds and side-swapped deployments by default; `--one-sided`, `--duration`, `--seed` and `--matchups` are available. Forest geometry is mirrored with the units. Existing setup presets and saved recipes need no changes. Tune `charge_*`, `pursuit_*` and `cavalry_melee_factor` in `simulation/config.py`, or archetype charge-speed/pursuit coefficients in `simulation/archetypes.py`. [DESIGN.md](DESIGN.md) explains the formulas and limitations; [PERFORMANCE.md](PERFORMANCE.md) records measured overhead.
@@ -273,7 +270,6 @@ High ground already helps through sight lines over lower terrain/friendly screen
 ```bash
 python main.py --scenario bayonets --seed 17
 python main.py --scenario woodland --seed 17
-pytest -q tests/test_terrain_units_update.py
 ```
 
 Tune `infantry_charge_*` and `skirmish_*` in `simulation/config.py`, and `forest_vision` / `forest_aim` in `simulation/archetypes.py`. New generated hills have smooth finite support for efficient spatial queries; old saved Gaussian hills keep their shape. Saved explicit maps retain their geometry: choose **Regenerate map** or change dimensions to use the new distribution. Dense Vast maps still have significant simulation costs; see [PERFORMANCE.md](PERFORMANCE.md).
@@ -374,7 +370,8 @@ Tune `congestion_*`, `settling_*`, `pursuit_lane_spacing` and `friendly_*` in `s
 - `viewer/interpolation.py`: read-only previous poses for smooth movement and projectile drawing.
 - `analysis/performance.py`: repeatable simulation/render benchmarks and state checksums.
 - `analysis/`: repeated headless battles, metrics, CSV/JSON and aggregates.
-- `tests/`: movement, geometry, simulation replay, combat, morale, artillery, victory and dummy-display input/rendering checks.
+- `godot/Simulation.Tests/` and `godot/tests/` cover the native simulation and Godot interface.
+- `tests/` covers recording export, Godot viewer integration and the campaign analysis tools.
 
 Simulation positions are metres and angles radians. At each 0.1 s tick, army AI plans, queued player commands apply, intended destinations and pre-move congestion are sampled, units turn/move, post-move congestion costs cohesion, contact and ranged combat resolve, projectiles advance, morale updates, enemy rectangles separate, and victory is checked. Regiments are processed by ID. Each battle owns its seeded RNG. The same seed, scenario, rules and tick-stamped commands reproduce results on the same Python/runtime; cross-version bitwise replay is not promised. `command_history` records accepted commands for inspection; file-based replay is deferred.
 
@@ -424,7 +421,6 @@ python main.py --preset "Disciplined versus Reckless"
 python main.py --preset "Defensive Stand" --quick
 python -m analysis.batch_simulation --preset "Morale Support" --runs 3 --duration 300 --output morale.json
 python -m analysis.commander_comparisons --runs 2 --seed 17 --duration 180 --output benchmark-results/commander-comparisons.json
-pytest -q tests/test_commanders.py tests/test_commander_ui.py
 ```
 
 The commander comparison tool fixes officer/map generation at seed 17, varies combat seeds, and mirrors each matchup to reduce positional bias. JSON includes per-regiment movement, firing, charge/pursuit, casualties, morale, cohesion, officer assignments and the bounded recent event log. These are initial experiments, not evidence of finished balance; see `PERFORMANCE.md` and `DESIGN.md` for limits.
@@ -439,11 +435,7 @@ Each gun now has independent aim error of **up to ±45 m per axis** instead of �
 
 Gun crews are weaker after contact: artillery melee damage and shock use a **0.10 multiplier** (previously 0.25), and incoming ordinary melee damage is multiplied by **1.25**. Cannonball damage and charge-impact formulas are unchanged. Flanking or reaching an unloaded battery remains preferable to charging directly into a loaded salvo.
 
-Tune capacities with `UnitArchetype.guns` in `simulation/archetypes.py`. Flight sensing/cadence, shot scatter and crew melee modifiers are in `simulation/config.py`. Focused checks:
-
-```bash
-pytest -q tests/test_routing_and_batteries.py tests/test_artillery_targeting.py tests/test_contact_strategies.py
-```
+Tune capacities with `UnitArchetype.guns` in `simulation/archetypes.py`. Flight sensing/cadence, shot scatter and crew melee modifiers are in `simulation/config.py`.
 
 ## Volley, woodland melee and trajectory tuning
 
@@ -480,7 +472,6 @@ Controlled tests use fresh regiments, no commanders, seeds 17–26, mirrored sid
 ```bash
 python -m analysis.woodland_balance --runs 10 --output benchmark-results/woodland-balance.json
 python -m analysis.woodland_balance --density .45 --runs 10 --output benchmark-results/woodland-light.json
-pytest -q tests/test_woodland_combat.py
 ```
 
 Combat settings live in `TerrainRules` in `simulation/terrain.py`; skirmisher multipliers live in `simulation/archetypes.py`. Forests still conceal units, slow movement and disrupt marching formations; stationary troops do not lose cohesion simply for occupying woods.
@@ -541,8 +532,6 @@ Examples: Prussian infantry + Drillmaster + Rolling Volley/Swift Reform; Uhlans 
 Campaign implementation: `campaign/state.py` owns immutable persistent records and transactions; `simulation/upgrades.py` owns eligibility, descriptions and numerical tuning; `viewer/campaign.py` wraps the existing deployment/battle/report flow. Version-1 JSON campaign saves contain the army, retired commanders, encounter recipe/terrain, progression, rules and fixed pending offers. Custom-battle JSON remains a separate format; older custom recipes default to full starting strength and no acquired abilities.
 
 ```bash
-pytest -q
-pytest -q tests/test_campaign.py tests/test_commander_upgrades.py tests/test_campaign_ui.py
 python -m analysis.campaign_run --seed 17 --runs 3 --policy recruit --output benchmark-results/campaign.json
 python -m analysis.campaign_run --seed 17 --battles 2 --duration 900 --policy upgrade
 ```

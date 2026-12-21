@@ -279,7 +279,60 @@ single impacts. All 35 continued into sustained exchanges, averaging
 zero follow-up strikes. These are isolated silent-battery tests.
 
 Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~MountedExchangeTests`
-for the angled battery and moving rear-charge regressions on flat ground.
+for the angled battery, moving rear charge, wrapping and split pursuit tests.
+
+### Reserve riders and split pursuits
+
+[Mounted steering](../../godot/Simulation/Movement/FlexibleMarch.Mounted.cs)
+shares free approach points across squadrons. [Combat rules](../../godot/COMBAT.md)
+cover the search distances, attack limits and higher sustained melee lethality.
+Impact and pursuit retain their own probabilities.
+
+[Matched trials](melee-openings.csv) compare `7949b0f` with both changes
+enabled. Use `line-test:<attacker>:<angle>:100` on flat ground with
+seeds 17–21. Front, flank and rear use 0°, 90° and 180°. National Cavalry
+attacks a silent infantry line (Foot) or a substituted artillery battery
+(Guns). Line uses an infantry charge against infantry. Horse uses standard
+cavalry on both sides. Sample from first impact or melee until defender
+rout or 40 s, then track pursuit until rally, battle end or 22 s.
+Attackers and pursuers are mean simultaneous outgoing attack reservations.
+Unique counts distinct attackers before rout. Exchange losses include
+both sides and exclude impact and pursuit. Side losses include impact.
+
+| Five-seed means | Before | After |
+| --- | ---: | ---: |
+| Frontal infantry exchange losses | 93.8 | 140.8 |
+| Distinct riders attacking infantry from the flank | 45 | 81 |
+| Cavalry losses on that flank | 5 | 20.6 |
+| Seconds to battery rout from the flank | 19.8 | 13.8 |
+| Pursuit kills after flank attack on guns | 11.6 | 17 |
+| Pursuit kills after rear attack on guns | 10.6 | 7.8 |
+
+Rear attacks broke the battery almost immediately, leaving fewer riders
+in contact during pursuit. The separate `PursuitSplitsBetweenStrandedAndEscapingGunTeams`
+test uses seed 17, forced rout 16 s after impact and fixed high rolls
+to keep crews alive. In the last 7 s, at least five riders attacked the
+escaping group and at least one attacked the pinned group simultaneously
+on 52 of 70 ticks, previously zero. This measures distribution independent
+of kills. It does not guarantee simultaneous contact on every map.
+
+### Pursuit near river crossings
+
+Routing units plan to the map edge. Previously a bridge anywhere along
+that route put riders back into marching formation even while the status
+said Pursuit. [Crossing checks](../../godot/Simulation/Movement/FlexibleMarch.Crossing.cs)
+now check the first file or gun entering its assigned crossing. The riders'
+own river route, dry step checks and physical strike reach still apply.
+
+Isolated Vistula check with campaign seed 1796, combat seed 17, AI and
+mission scripts disabled. Place National Cavalry at (398, 510) facing
+east and a silent battery at (498, 510). Keep a second enemy at (122, 110)
+to prevent early victory. Mean riders with an attack reserved during the
+first 12 s after rout rose from 9.8 to 24.4 in a rear attack (battery
+facing east) and from 19.7 to 33.5 in a flank attack (battery facing
++π/2). For a map-independent check, run
+`PursueGunnersOnDryGroundUntilTheyReachTheirPlannedBridge` in
+[MountedExchangeTests](../../godot/Simulation.Tests/MountedExchangeTests.cs).
 
 ## Oblique cavalry impact
 

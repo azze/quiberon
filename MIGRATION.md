@@ -6,6 +6,14 @@ with personalities/starting specializations, acquired commander abilities, infan
 bayonet charges, custom setup/deployment and native battle reports. The six-battle Commonwealth campaign now runs natively in C#. Existing Python presentation/results/campaign UI, tactical camera and
 recording replay are preserved. Earlier milestone sections below are historical records.
 
+## Native regression suite
+
+The original Python gameplay tests and xUnit comparisons with Python snapshots
+were retired after the native roster and gameplay diverged. The simulation tests
+retain movement repeatability, scenario and preset loading, and separate original
+terrain and current campaign map checks. Recording, playback and analysis
+tests remain in place. See the [validation guide](docs/wiki/validation.md).
+
 ## Army director and cavalry accompaniment
 
 The native AI now adds a five-second army plan, persistent regimental roles,
@@ -112,14 +120,12 @@ explicitly distinguish its nine profiles from additional native-only content.
 
 ## Melee stability and shared battlefield views
 
-Existing native melee engagements now use a 4 m footprint disengagement margin,
-while initial contact still uses .75 m. The stable engagement set and per-pair
-pulse timers are retained through small gaps. Broad-phase padding includes this
-margin; no new all-to-all search was added. Charge impacts remain contact-only;
-fleeing units and explicit disengagement are not halted, and cavalry can transition
-out of retained melee into moving pursuit. `MeleeDisengageDistance` is configurable
-in standalone rules/scenarios. The unchanged Python trace oracles select .75 m
-explicitly; seven new native tests cover the intended behavioral difference.
+All active native units use model movement, including reinforcements, routing
+units, gun teams and transports. Combat uses individual exchanges by default.
+Grouped timing retains contact checks. Legacy `pulse` recipes resolve to
+individual exchanges. Canister sweeps a separate cone per gun. See the
+[cleanup results](docs/wiki/movement-combat-cleanup.md) for rule changes,
+compatibility and repeatable comparisons with the pre-change baseline.
 
 The 2D HUD button no longer changes to a default-recording scene. Instead,
 `scripts/battlefield_2d.gd` reuses the original 2D terrain and regiment renderer in

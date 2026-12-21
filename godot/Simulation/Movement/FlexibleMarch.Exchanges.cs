@@ -123,7 +123,7 @@ internal sealed partial class FlexibleMarch
         private int nextMatch, nextGroup;
         private bool committed;
         private const int RefreshTicks = 4;
-        private const double PerFighter = 1.53;
+        private const double PerFighter = 2.75;
         private const double FullFront = 120;
 
         private static bool InMelee(Regiment u) => u.NonCombatant || u.Effective &&

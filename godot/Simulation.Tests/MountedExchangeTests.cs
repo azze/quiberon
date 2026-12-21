@@ -273,6 +273,7 @@ public class MountedExchangeTests
         while (b.Tick<330 && b.Result==null)
         {
             var before=riders.Snapshot().ToDictionary(s=>s.Identity);
+            var defenders=b.March(1)!.Snapshot();
             b.Step();
             var other=b.March(1)!;
             for (int i=0;i<riders.Count;i++)
@@ -281,7 +282,10 @@ public class MountedExchangeTests
                 {
                     var previous=before[riders.IdentityAt(i)];
                     if ((riders.PositionAt(i)-previous.Position).Length>.001) moving.Add(riders.CompanyAt(i));
-                    Assert.InRange((riders.PositionAt(i)-previous.Position).Length,0,.280001);
+                    // A planned opening may be across open ground. Every
+                    // horse must still walk once any enemy is within 6 m.
+                    bool local=defenders.Any(d=>(d.Position-previous.Position).LengthSquared<=36);
+                    Assert.InRange((riders.PositionAt(i)-previous.Position).Length,0,local ? .280001 : .550001);
                     Assert.InRange(Math.Abs(Vec2.AngleDelta(previous.Facing,riders.FacingAt(i))),0,.110001);
                 }
                 if (!riders.AttackingAt(i,b.Tick-1)) continue;
@@ -298,7 +302,9 @@ public class MountedExchangeTests
         Assert.True(moving.Count>0);
         Assert.Equal(1,b.Metrics.ChargeImpacts);
         Assert.True(b.Metrics.MeleeExchanges>0);
-        Assert.Equal(b.Metrics.Casualties,b.Metrics.ImpactCasualties+b.Metrics.ExchangeLosses);
+        // A faster rout can bring the first pursuit strikes into this window.
+        Assert.Equal(b.Metrics.Casualties,b.Metrics.ImpactCasualties+b.Metrics.ExchangeLosses+
+            b.Metrics.PursuitCasualties+b.Metrics.PursuitLosses);
         var repeat=Ground(scenario);
         Until(repeat,b.Tick);
         Assert.Equal(riders.Snapshot(),repeat.March(0)!.Snapshot());
@@ -527,6 +533,110 @@ public class MountedExchangeTests
             }
         }
         Assert.True(joined.Count>=5,$"{joined.Count} of {distant.Count} distant {type} joined the fight");
+    }
+
+    [Fact]
+    public void ReserveFilesWrapBothFacesOfAnInfantryLine()
+    {
+        var b=Ground("commonwealth_national_cavalry:90:100");
+        var riders=b.March(0)!;
+        var engaged=new HashSet<int>();
+        int bothSides=0;
+        while (b.Tick<180 && b.Metrics.ChargeImpacts==0) b.Step();
+        for (int tick=0;tick<400 && b.Result==null;tick++)
+        {
+            b.Step();
+            int left=0,right=0;
+            for (int i=0;i<riders.Count;i++)
+            {
+                if (!riders.AttackingAt(i,b.Tick-1)) continue;
+                engaged.Add(riders.IdentityAt(i));
+                var p=riders.PositionAt(i);
+                // Beyond the initial end of the line, on either side of it.
+                if (p.X<315) continue;
+                if (p.Y<199) left++;
+                if (p.Y>201) right++;
+            }
+            if (left>=6 && right>=6) bothSides++;
+        }
+        Assert.True(engaged.Count>=60,$"Only {engaged.Count} distinct riders joined");
+        Assert.True(bothSides>=50,$"Only {bothSides} ticks engaging both faces");
+        Assert.Equal(1,b.Metrics.ChargeImpacts);
+    }
+
+    [Fact]
+    public void PursueGunnersOnDryGroundUntilTheyReachTheirPlannedBridge()
+    {
+        var s=CombatScenarios.Get("line-test:commonwealth_national_cavalry:90:100");
+        var map=new EnvironmentDefinition(
+            Rivers:[new("river","River",[new(415,0),new(415,400)],42)],
+            Crossings:[new("bridge","river",new(415,200),0,65,16)]);
+        // Keep the gun teams alive long enough to reach the bridge.
+        var b=(s with {Seed=17,Terrain=new([],[],map),RandomDraws=Enumerable.Repeat(.99,50000).ToArray(),
+            Units=[s.Units[0],s.Units[1] with {Archetype="artillery"},
+                new() {Id=2,Army=1,Archetype="infantry",Position=new(90,90),
+                    Order=new(OrderKind.Hold),HoldFire=true}]}).Create();
+        var riders=b.March(0)!;
+        var guns=b.Unit(1)!;
+        b.Issue(new(0,new(OrderKind.Attack,TargetId:1)));
+        while (b.Tick<180 && b.Metrics.ChargeImpacts==0) b.Step();
+        Assert.Equal(1,b.Metrics.ChargeImpacts);
+        Until(b,b.Tick+10);
+        guns.Morale=0;
+        guns.State=MoraleState.Routing;
+
+        int engagedTicks=0;
+        for (int tick=0;tick<120;tick++)
+        {
+            b.Step();
+            Assert.NotNull(guns.Navigation.PlannedCrossing);
+            Assert.Empty(guns.Navigation.CrossingId);
+            Assert.True(riders.FollowingFugitives);
+            if (Enumerable.Range(0,riders.Count).Count(i=>riders.AttackingAt(i,b.Tick-1))>=15)
+                engagedTicks++;
+        }
+        Assert.True(engagedTicks>=60,$"Only {engagedTicks} ticks with riders in contact");
+
+        while (b.Tick<600 && guns.Navigation.CrossingId.Length==0 && b.Result==null) b.Step();
+        Assert.Equal("bridge",guns.Navigation.CrossingId);
+        Assert.False(riders.FollowingFugitives);
+        Assert.Equal(1,b.Metrics.ChargeImpacts);
+    }
+
+    [Fact]
+    public void PursuitSplitsBetweenStrandedAndEscapingGunTeams()
+    {
+        var s=CombatScenarios.Get("line-test:commonwealth_national_cavalry:90:100");
+        s.Units[1]=s.Units[1] with {Archetype="artillery"};
+        // Keep the battle running after the battery breaks. Suppress deaths
+        // so the same six teams can be followed throughout the pursuit.
+        var b=(s with {Seed=17,RandomDraws=Enumerable.Repeat(.99,50000).ToArray(),
+            Units=[..s.Units,new() {Id=2,Army=1,Archetype="infantry",Position=new(490,90),
+                Order=new(OrderKind.Hold),HoldFire=true}]}).Create();
+        var riders=b.March(0)!;
+        var guns=b.Unit(1)!;
+        b.Issue(new(0,new(OrderKind.Attack,TargetId:1)));
+        while (b.Tick<180 && b.Metrics.ChargeImpacts==0) b.Step();
+        Until(b,b.Tick+160);
+        guns.Morale=0;
+        guns.State=MoraleState.Routing;
+        int shared=0;
+        for (int tick=0;tick<220 && b.Result==null;tick++)
+        {
+            b.Step();
+            if (tick<150) continue;
+            int escaped=0,pinned=0;
+            for (int i=0;i<riders.Count;i++)
+            {
+                if (!riders.AttackingAt(i,b.Tick-1)) continue;
+                if (riders.PositionAt(i).X>365) escaped++;
+                if (riders.PositionAt(i).X<345) pinned++;
+            }
+            if (escaped>=5 && pinned>=1) shared++;
+        }
+        Assert.True(shared>=35,$"Only {shared} ticks covering both groups");
+        Assert.Equal(1,b.Metrics.ChargeImpacts);
+        Assert.Equal(0,b.Metrics.PursuitCasualties);
     }
 
     [Fact]
