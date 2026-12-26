@@ -82,17 +82,15 @@ func display(u: Object,point: Vector2,angle: float,allowed: bool,why: String,ren
     segment(lines,point,tip,surface);segment(lines,tip,tip-front*5+side*4,surface);segment(lines,tip,tip-front*5-side*4,surface)
     if not slots.is_empty():
         for p in slots:
-            var height: float=surface.height_at(p)+.4
-            lines.surface_add_vertex(World.ground(p-side*.32,height))
-            lines.surface_add_vertex(World.ground(p+side*.32,height))
-            lines.surface_add_vertex(World.ground(p-front*.32,height))
-            lines.surface_add_vertex(World.ground(p+front*.32,height))
+            segment(lines,p-side*.32,p+side*.32,surface)
+            segment(lines,p-front*.32,p+front*.32,surface)
     lines.surface_end();outline.mesh=lines
-    figure.visible=u.march_positions.is_empty() and renderer.mesh_cache.has(u.info.archetype)
+    var mesh_key: String=renderer.uniform_key(u)
+    figure.visible=u.march_positions.is_empty() and renderer.mesh_cache.has(mesh_key)
     if figure.visible:
         var capacity: int=mini(16,u.info.guns) if u.info.category=="artillery" and u.info.guns>0 else 16
-        if figure.multimesh==null or figure.multimesh.mesh!=renderer.mesh_cache[u.info.archetype]:
-            figure.multimesh=MultiMesh.new();figure.multimesh.transform_format=MultiMesh.TRANSFORM_3D;figure.multimesh.mesh=renderer.mesh_cache[u.info.archetype];figure.multimesh.instance_count=capacity
+        if figure.multimesh==null or figure.multimesh.mesh!=renderer.mesh_cache[mesh_key]:
+            figure.multimesh=MultiMesh.new();figure.multimesh.transform_format=MultiMesh.TRANSFORM_3D;figure.multimesh.mesh=renderer.mesh_cache[mesh_key];figure.multimesh.instance_count=capacity
         var representative_slots: Array=renderer.layout(u,capacity);var basis:=World.facing_basis(angle)
         for i in representative_slots.size():
             var p: Vector2=point+representative_slots[i].rotated(angle)

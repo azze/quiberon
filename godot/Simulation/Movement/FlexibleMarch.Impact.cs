@@ -4,13 +4,15 @@ internal sealed partial class FlexibleMarch
 {
     // One regiment charge, spread over the time its already moving files
     // take to arrive. Stable rider identities survive array compaction.
+    private const int RunInTicks=35;
     private sealed class ChargeRun(int target,int tick,Vec2 axis,double stride,double chance,int capacity)
     {
-        public readonly int Target=target, Until=tick+35;
+        public readonly int Target=target, Until=tick+RunInTicks;
         public readonly Vec2 Axis=axis;
         public readonly double Stride=stride, Chance=chance;
         // Zero means spent, -1 means check the final step this tick.
         public readonly double[] Remaining=new double[capacity];
+        public Soldier[]? Files;
         public int LastTick=tick;
     }
 
@@ -52,8 +54,23 @@ internal sealed partial class FlexibleMarch
         return ResolveRiderHits(enemy,tick,weights);
     }
 
-    // Before the ordinary walk/turn steering. Keep the second rank behind
-    // the first and give up the run on obstruction. No charge path replans.
+    // Resolve leaders first so a trailing horse can spend the space actually
+    // vacated this tick. Never reorder identities or combat rolls. Rebuild
+    // after a casualty, otherwise keep the original file order.
+    private Soldier[] MovementOrder()
+    {
+        if (runIn is not { } run || assaultEnemy==null) return soldiers;
+        if (run.Files?.Length==soldiers.Length) return run.Files;
+        run.Files=soldiers.ToArray();
+        Array.Sort(run.Files,(a,b)=>
+        {
+            int ahead=b.SharedStart.Dot(run.Axis).CompareTo(a.SharedStart.Dot(run.Axis));
+            return ahead!=0 ? ahead : a.Identity.CompareTo(b.Identity);
+        });
+        return run.Files;
+    }
+
+    // Before the ordinary walk/turn steering. No charge path replans.
     private bool FinishRun(Soldier horse,FlexibleMarch enemy)
     {
         var run=runIn!;
@@ -62,7 +79,7 @@ internal sealed partial class FlexibleMarch
         for (int attempt=0;attempt<3;attempt++,stride*=.5)
         {
             var step=run.Axis*stride;
-            if (ClosesGap(horse,horse.Position+step,2.1) || !TryAssaultStep(horse,step,enemy)) continue;
+            if (!TryAssaultStep(horse,step,enemy)) continue;
             left=left<=stride ? -1 : left-stride;
             TurnSoldier(horse,Math.Atan2(run.Axis.Y,run.Axis.X),.11);
             horse.RecoverMeleeFacing=true;
@@ -113,7 +130,11 @@ internal sealed partial class FlexibleMarch
             // Even a miss or a simultaneous hit on a fallen opponent spends
             // this horse's one chance. Never transfer it to someone behind.
             left=0;
-            if (victim.Id<0 || battle!.Random.NextDouble()>=run.Chance) continue;
+            if (victim.Id<0) continue;
+            double roll=battle!.Random.NextDouble();
+            horse.LastAttack=new(tick,"Charge impact",enemy.Id,victim.Identity,0,
+                run.Chance,roll,roll<run.Chance ? "Kill" : "Miss",false);
+            if (roll>=run.Chance) continue;
             weights[victim.Company]++;
             victim.Id=-1;
             killed++;

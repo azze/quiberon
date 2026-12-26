@@ -28,10 +28,10 @@ public class InfantryExchangeTests
     [InlineData(100,1,1)]
     public void SurpriseFadesButPhysicalRearAndFlankRemain(int ticks,double side,double rear)
     {
-        Assert.Equal(side,FlexibleMarch.Exposure(Math.PI/2,0,ticks),8);
-        Assert.Equal(rear,FlexibleMarch.Exposure(Math.PI,0,ticks),8);
-        Assert.Equal(1.6,FlexibleMarch.Exposure(0,Math.PI/2,ticks),8);
-        Assert.Equal(2.2,FlexibleMarch.Exposure(Math.PI,Math.PI,ticks),8);
+        Assert.Equal((1-side)/.3,DuelRules.Position(Math.PI/2,0,ticks),8);
+        Assert.Equal((1-rear)/.3,DuelRules.Position(Math.PI,0,ticks),8);
+        Assert.Equal(-2,DuelRules.Position(0,Math.PI/2,ticks),8);
+        Assert.Equal(-4,DuelRules.Position(Math.PI,Math.PI,ticks),8);
     }
 
     [Fact]
@@ -44,35 +44,37 @@ public class InfantryExchangeTests
         Assert.Equal(3,slots.Claim(new(-1,0),0));
         Assert.Equal(0,slots.Claim(new(0,-1),0));
         Assert.Equal(1,slots.Claim(new(0,-1),1));
-        Assert.Equal(1,FlexibleMarch.AttackWeight(1));
-        Assert.Equal(.7,FlexibleMarch.AttackWeight(2));
-        Assert.Equal(.4,FlexibleMarch.AttackWeight(3));
-        Assert.Equal(0,FlexibleMarch.AttackWeight(4));
     }
 
-    [Fact]
-    public void OneDefenderCanStrikeOnceAgainstThreeIndependentTimers()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(90)]
+    public void OneDefenderCanStrikeOnceAgainstThreeIndependentTimers(int fatigue)
     {
         var setup=Contact(.9,1.54);
         // Four blue front files can reach the same red soldier. Schedule the
-        // three admitted strikes at ticks 10, 12 and 14, and Red's at 16.
+        // three strikes at ticks 10, 12 and 14. Red shares one of those timers.
         var tape=setup.RandomDraws!;
         tape[0]=0; tape[1]=.1; tape[2]=.2; tape[3]=.3;
-        var b=(setup with {Units=[setup.Units[0],setup.Units[1] with {Strength=1}]}).Create();
+        var b=(setup with {Units=[setup.Units[0] with {Fatigue=fatigue},setup.Units[1] with {Strength=1}]}).Create();
+        int mutual=0,oneWay=0;
+        b.Metrics.ObserveStrike=(_,odds)=>{if (odds.Mutual) mutual++; else oneWay++;};
         Until(b,10);
         Assert.Equal(0,b.Metrics.MeleeExchanges);
         Assert.Equal(40,b.Metrics.MeleeFighterTicks);
         Until(b,11);
-        Assert.Equal(1,b.Metrics.MeleeExchanges);
+        Assert.InRange(b.Metrics.MeleeExchanges,1,2);
         Assert.Equal(0,b.Metrics.SecondaryAttacks);
         Until(b,13);
         Assert.Equal(1,b.Metrics.SecondaryAttacks);
         Assert.Equal(0,b.Metrics.ThirdAttacks);
         Until(b,15);
         Assert.Equal(1,b.Metrics.ThirdAttacks);
-        Assert.Equal(3,b.Metrics.MeleeExchanges);
+        Assert.Equal(4,b.Metrics.MeleeExchanges);
         Until(b,20);
         Assert.Equal(4,b.Metrics.MeleeExchanges);
+        Assert.Equal(2,mutual);
+        Assert.Equal(2,oneWay);
         Assert.Equal(0,b.Metrics.Casualties);
     }
 
@@ -83,28 +85,29 @@ public class InfantryExchangeTests
         var tape=setup.RandomDraws!;
         tape[0]=0; tape[1]=.1; tape[2]=.2; tape[3]=.3;
         // The first two miss and draw new delays. Only the third rolls zero.
-        tape[8]=0;
+        tape[7]=0;
         var b=(setup with {Units=[setup.Units[0],setup.Units[1] with {Strength=1}]}).Create();
         Until(b,14);
         Assert.Equal(0,b.Metrics.ExchangeLosses);
         Until(b,20);
         Assert.Equal(1,b.Metrics.ThirdAttacks);
-        Assert.Equal(3,b.Metrics.MeleeExchanges);
+        Assert.Equal(4,b.Metrics.MeleeExchanges);
         Assert.Equal(1,b.Unit(0)!.DamageInflicted);
         Assert.Equal(0,b.Unit(1)!.Strength);
     }
 
     [Fact]
-    public void SimultaneousHitsRemoveOneVictimAndAllowReturnStrike()
+    public void SimultaneousHitsRemoveOneVictimWithoutAFreeReturnKill()
     {
         var setup=Contact(0,1.54);
         var b=(setup with {Units=[setup.Units[0],setup.Units[1] with {Strength=1}]}).Create();
         Until(b,11);
         Assert.Equal(4,b.Metrics.MeleeExchanges);
-        Assert.Equal(2,b.Metrics.ExchangeLosses);
-        Assert.All(b.Units,u=>Assert.Equal(1,u.DamageInflicted));
+        Assert.Equal(1,b.Metrics.ExchangeLosses);
+        Assert.Equal(1,b.Unit(0)!.DamageInflicted);
+        Assert.Equal(0,b.Unit(1)!.DamageInflicted);
         Assert.Equal(0,b.Unit(1)!.Strength);
-        Assert.Equal(239,b.Unit(0)!.Strength);
+        Assert.Equal(240,b.Unit(0)!.Strength);
     }
 
     [Fact]

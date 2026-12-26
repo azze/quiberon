@@ -7,7 +7,8 @@ public static class CombatScenarios
     public static IEnumerable<(string Id,string Name)> Available=>definitions.Where(p=>!p.Key.StartsWith("benchmark-",StringComparison.Ordinal)).OrderBy(p=>p.Key,StringComparer.Ordinal).Select(p=>(p.Key,p.Value.Name));
     public const string ScythemenTestPrefix = "scythemen-test:";
     public const string LineTestPrefix = "line-test:";
-    public static ScenarioDefinition Get(string id)
+    public static ScenarioDefinition Get(string id) => Get(id,null);
+    public static ScenarioDefinition Get(string id,RegimentArchetype[]? templates)
     {
         // Preserve old launch IDs without offering identical comparison entries.
         if (id=="flexible-shared-battle-rigid") id="flexible-shared-battle";
@@ -18,14 +19,14 @@ public static class CombatScenarios
             var parts = id.Split(':');
             int fields = line ? 4 : 2;
             string opponent = "line";
-            if (line && parts.Length>fields && parts[fields] is "square" or "column" or "cavalry")
+            if (line && parts.Length>fields && parts[fields] is "square" or "column" or "cavalry" or "depleted")
             {
                 opponent = parts[fields];
                 fields++;
             }
             if (parts.Length != fields && parts.Length != fields+1)
                 throw new ArgumentException("Invalid unit test scenario.");
-            var tested = Archetypes.Get(parts[1]);
+            var tested = UnitTemplates.Resolve(parts[1],templates);
             var mode = parts.Length == fields ? InfantryMeleeMode.Exchanges : parts[^1] switch
             {
                 "pulse" => InfantryMeleeMode.Exchanges,
@@ -42,6 +43,7 @@ public static class CombatScenarios
                 trial = LineTest(tested, angle, distance, opponent);
             }
             else trial = ScythemenTest(tested);
+            if (UnitTemplates.Custom(tested.Id)) trial=trial with {Templates=[tested]};
             return tested.Category != UnitCategory.Artillery
                 ? trial with { InfantryMelee = mode, Name = $"{trial.Name} · {mode}" } : trial;
         }
@@ -66,6 +68,9 @@ public static class CombatScenarios
                     Position = new(300 - distance * .5, 200), Autonomy = AutonomyMode.Hold,
                     HoldFire = true, Order = new(OrderKind.Hold, Facing: 0) },
                 new() { Id = 1, Army = 1, Archetype = opponent == "cavalry" ? "cavalry" : "infantry", Name = $"Holding {opponent}",
+                    // Fewer files at the usual company centres leave three real gaps.
+                    Strength = opponent == "depleted" ? 144 : null,
+                    Cohesion = opponent == "depleted" ? 60 : 100,
                     Position = new(300 + distance * .5, 200), Formation = opponent switch
                     {
                         "square" => Formation.Square, "column" => Formation.Column, _ => Formation.Line

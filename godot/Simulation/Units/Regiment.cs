@@ -301,6 +301,10 @@ public sealed class Regiment
     internal double SquareOffset => (SquareFiles + 3) * Formations.InfantryFileSpacing / 2;
     internal bool CompanyLine => Companies != null && Formation == Formation.Line;
     internal bool CompanySquare => Companies != null && Formation == Formation.Square;
+    // A broad-phase envelope only. Keep the squadron membership and surviving files for reform.
+    internal bool DispersedRiders => Archetype.Category==UnitCategory.Cavalry &&
+        (CavalryState is CavalryState.Melee or CavalryState.Pursuit || CombatState==CombatState.Melee ||
+         State==MoraleState.Routing);
     internal bool CompanyFronts => Companies != null && Formation is Formation.Line or Formation.Square;
 
     public bool SquareIntact
@@ -319,7 +323,11 @@ public sealed class Regiment
     internal double DefenceAngle(Vec2 source) =>
         SquareIntact ? 0 : Math.Abs(Vec2.AngleDelta(Facing,Vec2.AngleTo(Position,source)));
     internal bool UsesCompanies { get; set; }
-    public FormationProfile Footprint(Formation formation) => !UsesCompanies ? Formations.Get(formation)
+    public FormationProfile Footprint(Formation formation) => Archetype.RifleDetachment && formation == Formation.Line
+        ? Formations.Get(formation) with { Width = Math.Max(24, Math.Ceiling(MaximumStrength / 2.0) * Formations.InfantryFileSpacing + 1), Depth = 8 }
+        : Archetype.RifleDetachment && formation == Formation.Column
+        ? Formations.Get(formation) with { Width = 6, Depth = Math.Ceiling(MaximumStrength / 3.0) * Formations.InfantryRankSpacing + 2 }
+        : !UsesCompanies ? Formations.Get(formation)
         : Archetype.Category == UnitCategory.Cavalry
             ? Formations.Get(formation) with { Width = formation == Formation.Column ? 8 : Companies != null && MaximumStrength > 96 ? 76 : 74, Depth = formation == Formation.Column ? 82 : 10 }
             : Formations.Battalion(formation);
@@ -332,6 +340,10 @@ public sealed class Regiment
     public bool Limbered { get; internal set; }
     public double LimberLeft { get; internal set; }
     public double SetupLeft { get; internal set; }
+    internal int LastExchangeTick = -2;
+    internal Vec2 LastExchangePoint;
+    internal double IsolationPressure;
+    internal int ReviewIsolation;
     public bool EnemyContact { get; internal set; }
     public double TerrainSpeed { get; internal set; } = 1;
     public double TerrainLoss { get; internal set; }

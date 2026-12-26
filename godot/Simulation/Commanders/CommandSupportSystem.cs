@@ -76,7 +76,7 @@ public static class HistoricalEffects
     public static double PursuitLoss(Regiment u)=>u.PursuitId is null?1:Has(u,"relentless_pursuit_signature")?.8:Has(u,"cossack_screen")?.9:1;
     public static double PursuitGap(Regiment u)=>Has(u,"relentless_pursuit_signature")?1.12:1;
     public static double Frontal(Regiment u,Regiment target)=>(Has(u,"relentless_pursuit_signature") || Has(u,"cossack_screen")) && target.State==MoraleState.Steady && CavalrySystem.Readiness(u,target)>.5?.9:1;
-    public static double Melee(Regiment u)=>Has(u,"revolutionary_fervour") && u.Archetype.Citizen && u.CommandOutnumbered?1.1:1;
+    public static int Melee(Regiment u)=>Has(u,"revolutionary_fervour") && u.Archetype.Citizen && u.CommandOutnumbered?1:0;
     public static double ChargeShock(Regiment u,double momentum,bool prepared)=>momentum>.25 && !prepared?(Has(u,"vorwarts")?1.15:Has(u,"vanguard_assault")?1.08:1):1;
     public static double Reform(Regiment u)=>Has(u,"cavalry_reserve")?.8:1;
     public static double Cooldown(Regiment u)=>Has(u,"cavalry_reserve")?.85:1;

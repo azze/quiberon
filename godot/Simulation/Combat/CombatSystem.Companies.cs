@@ -24,12 +24,29 @@ public sealed partial class CombatSystem
         return null;
     }
 
-    private CompanyLane? CompanyTarget(Regiment u, InfantryCompany c, Regiment? designated)
+    internal int FiringCompaniesAt(Regiment u, Regiment target, Vec2 centre, double heading, double pitch)
     {
+        int count = 0;
+        var side = Vec2.Direction(heading + Math.PI/2);
+        foreach (var c in u.Companies!)
+        {
+            if (c.Strength==0 || c.MeleeTargetId!=null) continue;
+            var point = centre + side * ((c.Index-1.5)*pitch);
+            if (CompanyTarget(u,c,target,new(point,heading,pitch,c.Rect.Depth))!=null) count++;
+        }
+        return count;
+    }
+
+    private CompanyLane? CompanyTarget(Regiment u, InfantryCompany c, Regiment? designated,
+        OrientedRect? projected = null)
+    {
+        var origin = projected?.Position ?? c.Position;
+        double facing = projected?.Facing ?? c.Facing;
+        var rect = projected ?? c.Rect;
         CompanyLane? best = null;
         double score = double.PositiveInfinity;
         if (designated != null) Check(designated);
-        else foreach (var target in Nearby(c.Position,u.FiringRange+80)) Check(target);
+        else foreach (var target in Nearby(origin,u.FiringRange+80)) Check(target);
         return best;
 
         void Check(Regiment target)
@@ -48,17 +65,17 @@ public sealed partial class CombatSystem
             if (section?.MeleeTargetId != null || target.CombatState == CombatState.Melee &&
                 section == null) return;
             var end = section?.Position ?? target.Position;
-            double distance = (end-c.Position).Length;
-            if (distance > u.FiringRange || !battle.Terrain.Environment.InVisibility(c.Position,end)) return;
+            double distance = (end-origin).Length;
+            if (distance > u.FiringRange || !battle.Terrain.Environment.InVisibility(origin,end)) return;
             if (u.CompanySquare)
             {
                 // Partition bearings at the corners, so adjacent faces never
                 // claim the same point. Actual range and sight use the face.
-                double bearing = Vec2.AngleDelta(c.Facing,Vec2.AngleTo(u.Position,end));
-                if (bearing < -Math.PI/4 || bearing >= Math.PI/4 || (end-c.Position).Dot(c.Rect.Forward)<=0) return;
+                double bearing = Vec2.AngleDelta(facing,Vec2.AngleTo(u.Position,end));
+                if (bearing < -Math.PI/4 || bearing >= Math.PI/4 || (end-origin).Dot(rect.Forward)<=0) return;
             }
-            else if (Math.Abs(Vec2.AngleDelta(c.Facing,Vec2.AngleTo(c.Position,end))) > battle.Rules.FiringHalfArc) return;
-            double cost = distance + Math.Abs((end-c.Position).Dot(c.Rect.Side))*.35;
+            else if (Math.Abs(Vec2.AngleDelta(facing,Vec2.AngleTo(origin,end))) > battle.Rules.FiringHalfArc) return;
+            double cost = distance + Math.Abs((end-origin).Dot(rect.Side))*.35;
             if (cost >= score) return;
             double opacity = 1;
             if (battle.Rules.SpecialistsEnabled && battle.Terrain.Forests.Count > 0)
@@ -67,11 +84,11 @@ public sealed partial class CombatSystem
             double transmission = 0, vegetation = 0;
             for (int file = -1; file <= 1; file++)
             {
-                var shift = c.Rect.Side * (file * (u.CompanySquare ? Math.Min(5,c.Rect.Width/3) : 7));
-                var from = c.Position + shift;
-                var to = end + shift * Math.Min(1, (section?.Rect ?? target.Rect).Extent(c.Rect.Side)/11.5);
+                var shift = rect.Side * (file * (u.CompanySquare ? Math.Min(5,rect.Width/3) : 7));
+                var from = origin + shift;
+                var to = end + shift * Math.Min(1, (section?.Rect ?? target.Rect).Extent(rect.Side)/11.5);
                 var sight = battle.Visibility.Query(from,to,opacity);
-                if (!sight.Visible || CompanyScreened(u,c,target,from,to)) continue;
+                if (!sight.Visible || CompanyScreened(u,c,target,from,to,projected.HasValue)) continue;
                 open++;
                 transmission += sight.Transmission;
                 vegetation += sight.Vegetation;
@@ -84,11 +101,13 @@ public sealed partial class CombatSystem
         }
     }
 
-    private bool CompanyScreened(Regiment shooter, InfantryCompany c, Regiment target, Vec2 from, Vec2 to)
+    private bool CompanyScreened(Regiment shooter, InfantryCompany c, Regiment target, Vec2 from, Vec2 to, bool projecting)
     {
         foreach (var other in Candidates(from,to))
         {
-            if (!other.Active || other == target) continue;
+            // A proposed straight line has vacated its previous footprint.
+            // Live fire still tests the actual positions of all sister companies.
+            if (!other.Active || other == target || projecting && other == shooter) continue;
             if (other.CompanyFronts)
             {
                 foreach (var part in other.Companies!)

@@ -8,7 +8,7 @@ internal sealed partial class FlexibleMarch
     // needs 13 files while the standard 24-rider squadron needs 12.
     private double LinePitch => unit.Companies == null ? (Mounted ? 18 : 23) :
         Mounted ? (unit.MaximumStrength > 96 ? 19 : 18) : unit.MaximumStrength == 200 ? 19.2 : 23;
-    private double LineDepth => Mounted ? 2 * RankSpacing : 3;
+    private double LineDepth => Mounted ? 2 * RankSpacing : posts!=null ? 6 : 3;
     private double FileSpacing => Mounted ? 1.45 : Formations.InfantryFileSpacing;
     private double RankSpacing => Mounted ? 2.8 : Formations.InfantryRankSpacing;
     private int TravelFiles => Mounted ? 4 : 3;
@@ -54,6 +54,11 @@ internal sealed partial class FlexibleMarch
                 Formation.Square => forward * (unit.CompanySquare ? unit.SquareOffset : 11),
                 _ => side * ((company - 1.5) * LinePitch)
             };
+            if (formation==Formation.Line && posts!=null)
+            {
+                DressLine(company,members,slots,centre,forward,side);
+                continue;
+            }
             for (int i = 0; i < members.Length; i++)
             {
                 int rank = i / files;

@@ -27,11 +27,12 @@ public class MoraleCavalryTests
     {var u=Unit();u.Morale=morale;u.State=initial;var b=Battle([u]);b.MoraleSystem.Update();Assert.Equal(expected,u.State);}
     [Theory]
     [InlineData(MoraleState.Steady,1)] [InlineData(MoraleState.Shaken,.7)] [InlineData(MoraleState.Wavering,.4)] [InlineData(MoraleState.Routing,.1)]
-    public void MoraleStatesScaleBothMeleeDamageAndShock(MoraleState state,double factor)
+    public void MoraleStatesAffectDuelSkillAndShock(MoraleState state,double factor)
     {
-        var a=Unit();var t=Unit(1,1,512,facing:Math.PI);var b=Battle([a,t]);var original=b.Combat.CalculateMelee(a,t);
-        a.State=state;var actual=b.Combat.CalculateMelee(a,t);
-        Assert.Equal(original.Power*factor,actual.Power,9);Assert.Equal(original.Shock*factor,actual.Shock,9);
+        var a=Unit();var t=Unit(1,1,512,facing:Math.PI);var b=Battle([a,t]);
+        a.State=state;var actual=DuelRules.Profile(b,a,t,0);
+        Assert.Equal(factor,MoraleSystem.MeleeEffectiveness(a,b.Rules),9);
+        Assert.Equal(state switch {MoraleState.Shaken=>-1,MoraleState.Wavering=>-3,MoraleState.Routing=>-6,_=>0},actual.Morale);
     }
     [Fact] public void RallyingMeleeRecoveryIsGradualAndCannotFire()
     {

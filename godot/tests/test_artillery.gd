@@ -1,5 +1,6 @@
 extends SceneTree
 const Viewer=preload("res://scripts/three_d/viewer_3d.gd")
+const Fan=preload("res://scripts/canister_fan.gd")
 var checks:=0
 var failed:=false
 func check(value: bool,message: String) -> void:
@@ -56,9 +57,31 @@ func run() -> void:
         if v.playback.backend.GetMetrics().artillery_shots>0:break
     check(not v.playback.current.shots.is_empty() and v.playback.current.shots.values().all(func(p):return p.type=="canister"),
         "Manually selected canister reaches the renderer as physical projectiles")
+    v.refresh_frame()
+    check(v.effects.ball_count==0 and v.effects.pellet_count==Fan.COUNT*v.playback.current.shots.size(),
+        "Each canister front renders a fan instead of a cannonball")
+    for shot in v.playback.current.shots.values():
+        var empty := BattleFrame.new()
+        var halfway := Fan.distance(shot,empty,shot,.5)
+        check(is_equal_approx(halfway,.5*shot.position.distance_to(shot.muzzle)),
+            "The first visible canister tick interpolates from the muzzle")
+        check(is_equal_approx(Fan.distance(shot,v.playback.current,null,1),shot.canister_range),
+            "The final particle frame reaches the configured range")
+        var left := Fan.particle(shot,0,50)
+        var right := Fan.particle(shot,Fan.COUNT-1,50)
+        var width := Vector2(left.x-right.x,left.z-right.z).dot(shot.velocity.normalized().orthogonal())
+        check(absf(shot.half_angle-.12)<.00001 and absf(width)>9 and absf(width)<12.1,
+            "Pellets spread across the simulated cone at 50 m")
+        check(left==Fan.particle(shot,0,50),"Seeking the same front reproduces its particle pattern")
+    v.toggle_2d();v.refresh_frame()
+    await process_frame
+    check(v.flat_view.units_view.current.shots.size()==v.playback.current.shots.size(),
+        "2D view receives the same canister fronts")
+    v.toggle_2d()
     v.action("live:ammo_round_shot");v.action("live:step")
     check(v.hud.order_buttons.ammo_round_shot.current_formation and v.range_indicator.radius>95,"Round-shot selection restores full firing range")
     v.action("scenario:friendly-fire");v.playback.playing=false;v.playback.warm_start(600);v.refresh_frame()
+    check(v.effects.pellet_count==0,"Canister leaves no lingering particles after changing scenario")
     check(v.playback.backend.GetMetrics().friendly_fire>0,"Friendly fire is active in live mode")
     v.action("scenario:combined-arms");v.playback.playing=false;v.playback.warm_start(195);v.effects.debug_enabled=false;v.units.selected=5;v.refresh_frame();v.refresh_ui()
     v.rig.fit();check(v.rig!=null,"Existing tactical camera is preserved")

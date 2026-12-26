@@ -13,12 +13,14 @@ exchange resolver and per-gun canister rules.
 | --- | --- | --- |
 | Native launcher and scene selection | [Main menu scene](../../godot/scenes/main_menu.tscn) and [main menu script](../../godot/scripts/main_menu.gd) | [Godot launch guide](../../godot/README.md) |
 | Fixed-step C# battle | [BattleSimulation](../../godot/Simulation/Core/BattleSimulation.cs), [Rules](../../godot/Simulation/Core/Rules.cs), [SimulationRandom](../../godot/Simulation/Core/SimulationRandom.cs) | [Live simulation](../../godot/LIVE_SIMULATION.md) |
+| Sandbox unit templates | [Validation, library and resolution](../../godot/Simulation/Units/UnitTemplates.cs), [Godot bridge](../../godot/scripts/simulation_adapter/UnitDesignerBridge.cs), [designer](../../godot/scripts/unit_designer/unit_designer.gd) | [Editing and snapshot rules](../../godot/SANDBOX.md#unit-designer) |
 | Native scenario and custom battle setup | [ScenarioDefinition](../../godot/Simulation/Core/ScenarioDefinition.cs), [BattleConfiguration](../../godot/Simulation/Setup/BattleConfiguration.cs), [CombatScenarios](../../godot/Simulation/Core/CombatScenarios.cs) | [Sandbox](../../godot/SANDBOX.md) |
 | Live input and snapshot bridge | [LiveSimulationBridge](../../godot/scripts/simulation_adapter/LiveSimulationBridge.cs), [live source](../../godot/scripts/simulation_adapter/live_source.gd) | [Live simulation](../../godot/LIVE_SIMULATION.md) |
 | Battlefield view and input | [3D viewer](../../godot/scripts/three_d/viewer_3d.gd), [battle frame](../../godot/scripts/battle_frame.gd), [2D battlefield](../../godot/scripts/battlefield_2d.gd) | [3D viewer](../../godot/VIEWER_3D.md), [camera](../../godot/CAMERA.md) |
 | Campaign | [CampaignSession](../../godot/Simulation/Campaign/CampaignSession.cs), [MissionSystem](../../godot/Simulation/Campaign/MissionSystem.cs), [Godot campaign bridge](../../godot/scripts/simulation_adapter/CampaignBridge.cs) | [Campaign and content](campaign-and-content.md) |
 | Python game and tools | [main.py](../../main.py), [simulation](../../simulation), [viewer](../../viewer), [campaign](../../campaign) | [Python launch guide](../../README.md#install-and-launch) |
-| Recorded playback | [Python recorder](../../migration_tools/recording.py), [Godot recording source](../../godot/scripts/recording_source.gd) | [Recording format](../../migration_tools/FORMAT.md) |
+| Native custom battle replays | [Recorder and player](../../godot/Simulation/Replay/ReplaySession.cs), [Godot bridge](../../godot/scripts/simulation_adapter/LiveSimulationBridge.cs), [runner](../../godot/Simulation.Runner/ReplayRunner.cs) | [Watch and verify a battle](../../godot/NATIVE_REPLAYS.md) |
+| Python recorded playback | [Python recorder](../../migration_tools/recording.py), [Godot recording source](../../godot/scripts/recording_source.gd) | [Recording format](../../migration_tools/FORMAT.md) |
 
 ## Follow an order through the game
 

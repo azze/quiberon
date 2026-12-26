@@ -2,7 +2,7 @@ namespace Quiberon.Simulation;
 
 public sealed partial class ArtillerySystem
 {
-    internal const double CanisterHalfAngle = .12;
+    public const double CanisterHalfAngle = .12;
     private static readonly double ConeCosine = Math.Cos(CanisterHalfAngle);
 
     internal static double CanisterChance(double distance, double range, double power)

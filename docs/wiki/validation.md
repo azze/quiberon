@@ -25,6 +25,19 @@ bash tools/dotnet.sh test godot/Simulation.Tests --filter FullyQualifiedName~Env
 .venv/bin/python -m pytest -q
 ```
 
+For [native headless replays](../../godot/NATIVE_REPLAYS.md#try-it-headlessly),
+use the crossing riders fixture to record and verify a battle across processes.
+Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~ReplayTests`
+for per-tick comparison, file validation, repeated seeks and exact bookmark stops.
+The [Godot replay test](../../godot/tests/test_native_replay.gd) exports and
+reopens partial and finished custom battles. It checks the rolling last battle,
+timeline cancellation, 10× bookmark playback, unit focus and reconstructed frames.
+Run it with isolated user data so your own last battle stays intact.
+
+```bash
+XDG_DATA_HOME="$(mktemp -d)" bash tools/godot.sh --headless --script res://tests/test_native_replay.gd
+```
+
 For matched standard infantry runs, see the [company trial comparison](company-trial.md#paired-benchmark).
 The [runner](../../godot/Simulation.Runner/CompanyTrial.cs) accepts open ground
 or a campaign map, alternates the order of the two modes and can export
@@ -49,10 +62,16 @@ bash tools/godot.sh --headless --script tests/test_view_switch.gd
 | Designer outlines, pen strokes, validation, and deployment | [Godot map designer checks](../../godot/tests/test_map_designer.gd) |
 | Projectile physics, explosive ammunition, and woodland | [ArtilleryTests](../../godot/Simulation.Tests/ArtilleryTests.cs), [Godot artillery checks](../../godot/tests/test_artillery.gd) |
 | Repeating rifle and magazine timing | [RepeatingRifleTests](../../godot/Simulation.Tests/RepeatingRifleTests.cs), [Godot combat checks](../../godot/tests/test_combat.gd) |
+| [Unit Designer](../../godot/SANDBOX.md#unit-designer) | Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~UnitTemplateTests` for library, deployment, duel and replay tests. After building Godot, run `XDG_DATA_HOME="$(mktemp -d)" bash tools/godot.sh --headless --script res://tests/test_unit_designer.gd` on Linux. It writes templates and an export in the isolated user directory. |
 | Batch 1v1 matchups | **1v1 Matchup Lab** on the main menu or `bash tools/godot.sh --headless --script tests/test_matchup.gd`. [Matchup setup and report](../../godot/SANDBOX.md#1v1-matchup-lab) |
 | Testing ground vs Scythemen | **Unit Testing Ground** on the main menu or `--combat-scenario scythemen-test:<archetype-id>` in the headless runner. [Live controls](../../godot/README.md), [Test ground regressions](../../godot/Simulation.Tests/ScythemenTestGroundTests.cs) |
 | Practise a charge against a silent line | **Unit Testing Ground → Infantry line · Hold fire** or `bash tools/godot.sh -- --live --combat-scenario=line-test:infantry:90:60`. The last two values rotate Red in degrees and set centre distance in metres. Press **B**, then **Space**. **R** resets. [Simulation checks](../../godot/Simulation.Tests/LineTestGroundTests.cs) and [viewer checks](../../godot/tests/test_combat.gd) |
 | Check tired cavalry on open ground | Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~SharedMarchTests`. With Keep Ranks on and off at 36 starting fatigue check both flanks and an oblique rear attack after a long approach. [Movement rules](../../godot/MORALE_CAVALRY.md) |
+| Individual fighters | [F4 inspector](../../godot/README.md#inspecting-individual-fighters) in live 3D or a native replay. Pin a dot, step with **.**, compare the current opponent with the last attack, then rewind. Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~FighterInspectionTests` for identity, speed, attack rolls and replay reconstruction. |
+| Cavalry closing | Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~MountedClosingTests` for model contact, following files and withdrawing Jägers. See the [replay comparison](melee-roadmap.md#phase-2-results). |
+| Cavalry wings | Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~MountedWingTests` for both flanks, a moving battery, a barn, a reserve, pursuit and disengagement. Compare [rider paths](melee-roadmap.md#phase-3-results) and inspect **Rounding flank** in F4. |
+| Opposed duels | Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~DuelTests` and the [seeded duels and remnant trials](duels.md#reproduce). |
+| Mixed mounted melee | Select a regiment in a live 3D battle and press **F4**. Pause and press **.** to inspect exchanges tick by tick. Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~MountedCrowdTests` for [crossing charges, simultaneous routs and reform](../../godot/Simulation.Tests/MountedCrowdTests.cs). [Measurements](melee-roadmap.md#mixed-mounted-melee) |
 | Compare rear charges | **Custom Battle → Squadron Rear Charges** → load, deploy, start. Compare the three **Melee** modes. Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~CustomMelee` or the Godot sandbox checks. |
 | Check defensive wings and pursuit | **Unit Testing Ground → Standard Cavalry → Infantry line · Hold fire**, 180°, 100 m, individual exchanges. Attack Red, watch the ends close and all four squadrons follow the rout. [MountedExchangeTests](../../godot/Simulation.Tests/MountedExchangeTests.cs) also isolate two fixed lines at 4 m and 10 m centre spacing. Only the closer ranks should suffer pursuit or resistance losses. |
 | Check wider melee searches | In the same setup, use 90° and 100 m with either attacking infantry or cavalry. Watch files outside the first 6 m find openings. Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~DistantAttackers` to check that they close to strike. |
@@ -60,6 +79,8 @@ bash tools/godot.sh --headless --script tests/test_view_switch.gd
 | Check cavalry, squares and columns | Run `bash tools/dotnet.sh test godot/Simulation.Tests -c Release --filter FullyQualifiedName~MountedExchangeTests` and `bash tools/dotnet.sh run --project godot/Simulation.Runner -c Release -- --melee-trial formations 10`. Compare [matched headless samples](melee-roadmap.md#phase-4-measurements). |
 | Reproduce an oblique cavalry attack | **Standard Cavalry → Infantry line · Hold fire**, 165°, 100 m. Right-click Red. Run `bash tools/dotnet.sh run --project godot/Simulation.Runner -c Release -- --melee-trial rear 10` for [squadron participation and losses](melee-roadmap.md#oblique-cavalry-impact). |
 | Inspect local defensive movement | Run `bash tools/dotnet.sh run --project godot/Simulation.Runner -c Release -- --melee-trial defence` to sample [participation and waiting](melee-roadmap.md#local-defence) at six approach angles. |
+| Check [infantry pursuit](melee-roadmap.md#infantry-pursuit) | Run `bash tools/dotnet.sh run --project godot/Simulation.Runner -c Release -- --melee-trial foot-pursuit`. For a natural rout in Unit Testing Ground, use Standard Line Infantry vs Depleted infantry · Hold fire, 0° or 180°, 100 m. Charge with **B**, start with **Space** and recall with **H**. |
+| Check [physical breakthroughs](melee-roadmap.md#physical-breakthroughs) | **Unit Testing Ground → Standard Cavalry → Depleted infantry · Hold fire**, 180°, 100 m. Attack Red. Compare 0° and a full line. Run `bash tools/dotnet.sh run --project godot/Simulation.Runner -c Release -- --melee-trial breaches 5` for the CSV. Append `45` for a 45 s [far-side follow-up](melee-roadmap.md#fighting-after-a-breakthrough). Replace `breaches 5` with `breach-load` for simultaneous rear charges. |
 | Objective groups and local AI | [TacticalContextTests](../../godot/Simulation.Tests/TacticalContextTests.cs), [ArmyDirectorTests](../../godot/Simulation.Tests/ArmyDirectorTests.cs), [Godot AI checks](../../godot/tests/test_ai.gd) |
 | Progression, variant missions, and saves | [CampaignTests](../../godot/Simulation.Tests/CampaignTests.cs), [Godot campaign checks](../../godot/tests/test_campaign.gd) |
 | Camera, presentation, and replay | [Camera checks](../../godot/tests/test_camera_3d.gd), [3D viewer checks](../../godot/tests/test_viewer_3d.gd), [view-switch checks](../../godot/tests/test_view_switch.gd), [playback checks](../../godot/tests/test_playback.gd) |

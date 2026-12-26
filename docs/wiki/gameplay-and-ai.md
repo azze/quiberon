@@ -85,14 +85,17 @@ footprints, local admission and terrain penalties.
   guns, including allies.
   Exact Python artillery
   fixtures run with their historical reference rules. [Artillery validation](../../godot/ARTILLERY_SPECIALISTS.md)
-- Hanover rockets burst on first contact. The blast applies light casualties and
-  heavier morale shock to nearby formations on either side. Use the Hanover
+- Hanover rockets and Licorne shells fly through gaps between models.
+  [Blast damage](../../godot/Simulation/Artillery/Blast.cs) selects only living
+  models within 33 m for rockets and 18 m for shells, on either side. Rockets
+  favour morale shock over casualties. Use the Hanover
   live scenario to check spread and impact effects. [Rocket battery guide](../../godot/ARTILLERY_SPECIALISTS.md#hanover-mounted-rocket-battery)
 - The Russian Licorne uses a higher shell arc and compact blasts, and switches
   to canister at close range. The Licorne live scenario shows firing over a
   ridge, and headless tests compare it with a field gun. [Licorne guide](../../godot/ARTILLERY_SPECIALISTS.md#russian-licorne-battery)
 - Select round shot, canister, or automatic ammunition from the cannon
-  order bar. [Ammunition controls](../../godot/ARTILLERY_SPECIALISTS.md#ammunition-controls)
+  order bar. Each [canister spray](../../godot/ARTILLERY_SPECIALISTS.md#canister-spread)
+  shows one simulated cone per gun in both views. [Ammunition controls](../../godot/ARTILLERY_SPECIALISTS.md#ammunition-controls)
 - Austrian Girardoni Jägers keep a magazine and shot timer per rifle in C#.
   Target checks and rendering effects are shared by the detachment. The HUD
   shows the total rounds loaded and the number of rifles reloading.
@@ -124,7 +127,10 @@ into its assigned formation before firing. **Keep formation** can shorten
 that wait when the unit reaches the halt with its ranks intact. For blocked
 moves, check [nearby placement](../../godot/LIVE_SIMULATION.md#nearby-formation-placement-in-live-battles).
 For a line firing between houses, check [firing positions and partial cover](../../godot/COMBAT.md#firing-positions-near-obstacles)
-and reproduce with `FiringPositionTests`. Campaign convoy
+and reproduce with `FiringPositionTests`. [AttackHandoffTests](../../godot/Simulation.Tests/AttackHandoffTests.cs)
+covers the 95% company firing approach, a moving friendly screen, and
+[mounted pursuit recovery](../../godot/MORALE_CAVALRY.md). A rider can
+still strike a fugitive in reach while the regiment reforms. Campaign convoy
 wagons follow authored waypoints with the same shared navigation.
 [Movement and combat cleanup](movement-combat-cleanup.md) explains changes
 to model contact, settlement, grouped timing and canister spread.

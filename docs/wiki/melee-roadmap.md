@@ -4,7 +4,213 @@
 
 **Phases 1–4 have reached all native battle modes.** See the
 [rollout and test results](movement-combat-cleanup.md). Historical tables
-below preserve the retired comparison runs. Breakthroughs remain separate.
+below preserve the retired comparison runs. See [physical breakthroughs](#physical-breakthroughs) for the latest comparison.
+
+## Replay investigations · December 2026
+
+The fighter inspector, mounted closing, flank manoeuvre and
+[opposed duel changes](duels.md) are implemented. The following replay
+measurements describe the earlier rules. The source is a local custom battle
+ending at tick 4666, simulation build `f8e02476-a535-471e-823f-7bc8c4219787`,
+replay SHA-256 `3b4a90b88f11b0102dabed7b8a2ec793735df4a6fb3f5c5151f04e9944834048`.
+The rolling Last battle slot can be overwritten. Use a matching named copy
+with the [replay tools](../../godot/NATIVE_REPLAYS.md) for reproduction.
+
+### Replay investigation phase 1 · fighter inspector implemented
+
+- [x] [F4 in live 3D and native replays](../../godot/README.md#inspecting-individual-fighters)
+  identifies survivors by regiment and stable model ID. Hover or pin a dot.
+  F2 toggles numbers and F3 toggles all links. Check model speed, turning,
+  local obstruction, steering target and actual exchange partner separately.
+- [x] [Simulation inspection](../../godot/Simulation/Movement/FlexibleMarch.Inspection.cs)
+  retains the last resolved strike on each surviving fighter. Read its type,
+  opponent, rank, tick, modified probability, roll and outcome. The overlay
+  distinguishes pending exchanges from past attacks. Turning refines the
+  display only. The original replay activity codes remain unchanged.
+
+The original inputs reproduced all 99 state and random draw checks through
+frame 4666 with inspection active. For example, in frame 4006 Blue #9 rider
+57 attacked Red #23 crew member 1 as the second attacker. At step 4005
+the rider rolled 3.66% against a 1.40% chance and missed. The steering and
+combat proposals below remain separate from this diagnostic change.
+
+### 0:53 · Advance Guard Lancers closing on loose Jägers
+
+Select Blue #8 against Red #18. The first bookmark is at tick 573. An
+isolated instrumented simulation reproduced the recorded checks through
+tick 1200. Event ticks label the step being processed. Frame ticks count
+completed steps. Speeds below use individual model displacement over 0.1 s.
+
+- At event tick 565 the formation contact test triggered impact. The nearest
+  pair after the step was 5.19 m apart, beyond 2.4 m strike reach. The first
+  ordinary fighter appeared in frame 575. Terrain speed was 1 and fatigue 16.
+- [Charge contact](../../godot/Simulation/Movement/FlexibleMarch.Impact.cs)
+  assigned 55 of 73 riders straight runs. On the first attempt 33 lost their
+  run when all three stride lengths failed the 2.1 m same-unit clearance
+  check against start positions. Their mean speed fell from 11.69 to 3.53 m/s
+  in one tick. In total 41 runs ended on obstruction, 12 reached the end
+  without a victim and two rolled for impact. Neither roll killed.
+- [Assault steering](../../godot/Simulation/Movement/FlexibleMarch.Assault.cs)
+  caps ordinary closing at 5.5 m/s, or 2.8 m/s within 6 m of any enemy on
+  that front or the approach goal. Riders turn in place above about 46°.
+  Rider 2 spent frames 567–574 turning with a target about 20 m away.
+- Rider 73 stayed blocked for 58 consecutive steps (frames 623–680).
+  At 1:04 the nearest Jäger was 2.476 m away with all three attack slots
+  occupied. The assigned enemy was 21.45 m away. Friendly horses blocked
+  the forward, diagonal and lateral attempts. At 1:07.7 the Jägers were
+  moving again, faster than the close steering cap. Separate this episode
+  from the Cuirassiers joining at event tick 704.
+
+### Phase 2 results
+
+Implemented in the shared native simulation. [Mounted closing tests](../../godot/Simulation.Tests/MountedClosingTests.cs)
+cover first contact against six targets, rear files following leaders and
+a loose screen ordered to withdraw. See [the combat guide](../../godot/COMBAT.md)
+for distances, speeds and limits.
+
+- [x] Require actual strike reach for charge impact against every formation.
+- [x] Resolve leading files first and check relative movement for trailing riders.
+- [x] Carry forward individual momentum and shorten the arc as the turn tightens.
+- [x] Accelerate towards a moving opponent that opens a gap during melee.
+- [x] Penalize blocked approaches and try short detours around other horses.
+  The three-attacker limit and one initial impact opportunity per rider remain.
+
+The same initial state and inputs were run under both versions through
+frame 704, before the Cuirassiers joined. This is a new simulation of the
+encounter. Changes to movement and the order of rolls affect later outcomes.
+
+| Blue #8 vs Red #18, frames 560–704 | Phase 1 | Phase 2 |
+| --- | ---: | ---: |
+| Impact step / first completed frame within reach | 565 / 575 | 570 / 571 |
+| Closest pair after the impact step | 5.19 m | 1.92 m |
+| Mean rider speed one step after impact | 5.07 m/s | 9.99 m/s |
+| Blocked rider-steps | 877 | 265 |
+| Turning in place, rider-steps | 604 | 645 |
+| Longest uninterrupted block, any rider | 5.8 s | 1.7 s |
+| Longest block, rider 73 | 5.8 s | 0.5 s |
+| Distinct riders in exchanges | 53 | 63 |
+| Impact rolls / kills | 2 / 0 | 9 / 3 |
+
+At frame 640 rider 73 was closing at 2.8 m/s on Jäger 37 and by frame
+660 he was fighting. The local Phase 2 replay ends at frame 704 and
+has three bookmarks on #8. Earlier recordings still require their own builds.
+
+**Controlled comparisons.** Each row averages seeds 17, 23, 37, 42, 51
+and 62, from the first impact frame through 120 further steps. Start
+100 m apart on flat ground with fire held. A blocked rider-step counts
+one surviving rider marked Blocked on one completed step. Attackers count
+distinct riders in active exchanges. The last column counts all Red losses.
+
+| Attacker → defender | Blocked before → after | Attackers before → after | Red losses before → after |
+| --- | ---: | ---: | ---: |
+| Lancers → withdrawing Jägers | 290 → 116 | 55.3 → 66.3 | 22.0 → 24.8 |
+| Lancers → Jägers on Hold | 595 → 590 | 79.3 → 79.5 | 21.7 → 23.3 |
+| Standard cavalry → infantry flank | 1,973 → 973 | 53.0 → 55.3 | 5.8 → 6.8 |
+| National Cavalry → rocket battery flank | 1,505 → 1,028 | 44.3 → 45.3 | 5.3 → 4.8 |
+| Standard cavalry → infantry rear | 1,473 → 864 | 84.3 → 85.3 | 46.8 → 47.5 |
+| Standard cavalry → infantry square | 0 → 0 | 0 → 0 | 1.3 → 1.3 |
+| Standard cavalry → cavalry front | 2,275 → 975 | 52.8 → 54.3 | 28.5 → 27.8 |
+
+For both Jäger trials the lancers approached from behind. Only the moving
+test disabled morale to isolate closing from pursuit. Red received a Move
+order to (545, 200) five seconds after impact. The square repelled the
+attack before sustained exchanges. Riders still have to wait in dense
+fights, and some spend longer turning. In the infantry flank test the
+mean longest block fell from 10.1 to 6.0 seconds.
+
+### 2:23 · National Cavalry converging on the front of a rocket battery
+
+Blue #9 attacked Red #23. The 2:24.6 bookmark has Blue #5 selected, so
+select #9 after jumping. An isolated diagnostic run matched the recording's
+checks through tick 2000. Stop at frame 1648, just before Red Cuirassiers
+enter the same melee.
+
+![Recorded positions of the four squadrons and rocket crew before and after the wings turn inward](melee-rocket-wings.png)
+
+- At impact (event 1471), 100 riders spanned about 72 m across the charge
+  direction and 19 crew spanned 20 m. All 18 straight run opportunities
+  belonged to squadrons 2 and 3. In frame 1473 all 50 outer riders stopped
+  to turn, before friendly blocking became the dominant problem.
+- [Mounted targeting](../../godot/Simulation/Movement/FlexibleMarch.Mounted.cs)
+  sampled 67 approach points. Squadron 1 chose first. All 25 took openings,
+  but the extra approach offset placed their initial goals on the near side
+  of the battery. On this frontal approach the offset runs along the
+  battery's facing, back towards the attackers.
+- By squadron 4's turn, the nine remaining points all led to crew with
+  three claims. All 25 riders fell back to their squadron's assigned
+  frontage. Neither wing had a persistent route around its own flank.
+- At 2:36, six outer riders were attacking, two closing and 42 blocked.
+  All five movement attempts for each blocked rider failed against friendly
+  horses. Only six distinct wing riders attacked before the Cuirassiers arrived.
+
+### Phase 3 results
+
+[Wing steering](../../godot/Simulation/Movement/FlexibleMarch.Wings.cs)
+uses live model positions to find the edges of a charged formation. Clear
+outer files take staggered paths past their own flank. Both sides get first
+choice of reachable side and rear openings after local contacts. See the
+[combat rules](../../godot/COMBAT.md) for limits and cancellation conditions.
+
+![Positions and trails from the same charge before and after the change](melee-wing-comparison.png)
+
+Fresh simulations with the original deployment and input log agreed on
+the impact positions of all 100 riders and 24 crew at frame 1472. Earlier
+combat changes account for the difference from the original recording's 19
+survivors. The table covers squadrons 1 and 4 through frame 1648, counting
+only exchanges with Red #23 as attacks. Rear means beyond the last living
+crew member along the charge axis. A rider-tick is one rider for 0.1 s.
+
+| Blue #9 vs Red #23 | Phase 2 | Phase 3 |
+|---|---:|---:|
+| First exchange after impact, squadron 1 / 4 | 5.7 / 2.5 s | 4.9 / 3.3 s |
+| Distinct attackers, squadron 1 / 4 | 4 / 2 | 9 / 8 |
+| Riders reaching the rear | 0 | 50 |
+| Fighting rider-ticks, all / at rear | 499 / 0 | 1,126 / 420 |
+| Blocked rider-ticks | 2,256 | 1,001 |
+| Active outer riders / blocked at 2:36 | 3 / 17 | 8 / 10 |
+| Crew remaining at 2:44.8 | 14 | 17 |
+
+The longer approach delayed first contact on one side. More riders got
+involved, but the battery lost fewer men in this sample. Both runs had
+one charge. A fresh local Debug replay, `recordings/phase3-wings.qbr`,
+has four bookmarks on #9 and requires the matching simulation build.
+
+**Controlled trials.** National Cavalry charged a holding Hanover rocket
+battery from 100 m at 0°, with fire and morale disabled. The moving variant
+ordered the battery east to (548, 200) at tick 85. Means cover impact
+through 17.6 s later for seeds 17, 23, 37, 42, 51 and 62.
+
+| Battery | Both wings fought, runs | Distinct outer attackers | Blocked rider-ticks | Rear fighting rider-ticks |
+|---|---:|---:|---:|---:|
+| Holding | 6 → 6 | 20.3 → 19.7 | 1,672 → 1,245 | 451 → 584 |
+| Moving | 0 → 6 | 8.8 → 17.5 | 229 → 276 | 0 → 0 |
+
+The moving battery still draws the riders into side contacts. An experimental
+longer lead nearly doubled time to first contact without gaining rear
+exchanges, so the approach follows the battery's current position.
+[Regression tests](../../godot/Simulation.Tests/MountedWingTests.cs) also
+cover a blocked flank, a reserve intercepting one side, a late rout and a
+direct disengagement. The separate split-pursuit test breaks the battery
+early with a fixed eastward retreat so its two spatial bands remain meaningful.
+
+### 6:30 · National Cavalry against the last rocket crewman
+
+Blue #9 entered melee with Red #23 at tick 3915. Red #21's round shot 394
+killed two of its own side's three remaining crewmen and a Blue rider at
+tick 3994. Three riders then resolved 95 attacks against the survivor over
+67 seconds. Their individual kill chances ranged from 0.48% to 1.40%.
+With those chances, survival was about 37%. The shaken riders had low
+cohesion and 58 fatigue. Red's morale rose from 65.5 to 73.1 despite contact.
+Nearby support counted distant allies and #21's Inspirer aura outweighed
+melee pressure. Stationary crew cohesion recovered from 88.8 to 100.
+
+### Opposed duel roadmap · implemented
+
+1. Replace category and damage multipliers with one sustained melee skill per archetype. Keep impact and morale shock separate.
+2. Resolve mutual pairs on one clock and one roll. Keep independent extra attackers, up to three real threats per fighter.
+3. Include readiness, fatigue, fading surprise, position, commander traits and pursuit in the skill comparison. Show the same calculation in F4.
+4. Address stationary recovery and isolation in direct contact. Use local fighter counts for depleted troops across all categories.
+5. [Compare both builds](duels.md) across matched seeds, the lone crewman, dense contacts and three campaign stages. Follow up on elite infantry, losses during routs and Warsaw before further tuning.
 
 ## What should happen at an angle?
 
@@ -476,6 +682,151 @@ performance tests at army scale remain open.
 - [ ] Use active fronts only, reuse buffers and spatial grids, stagger decisions by stable ID, and batch survivor compaction. No per-soldier scene physics or long-range path searches. Initial target under 10% added p95 tick cost in dense fights and negligible idle cost. Reassess after profiling. Use one deterministic resolution mode per test build, never switch based on frame rate.
 - [ ] Extend [company](../../godot/Simulation.Tests/CompanyMeleeTests.cs), [retention](../../godot/Simulation.Tests/MeleeRetentionTests.cs) and [squadron](../../godot/Simulation.Tests/IndependentSquadronTests.cs) tests. Check repeated runs, independent fire, manual orders, battle reports, campaign carryover and 2D/3D agreement. Trial in Custom Battle before changing campaign defaults.
 
-### Later · Breakthroughs
+## Physical breakthroughs
 
-Keep a record of sustained gaps, local pressure, depth and cohesion. Once contact and casualties are stable, test when a real gap allows riders or infantry through, how a line closes behind them, and what happens to isolated groups. Until then an empty rectangle alone never authorizes a breakthrough.
+[Rules](../../godot/COMBAT.md) · [Regression tests](../../godot/Simulation.Tests/BreakthroughTests.cs) · [Matched trial data](melee-breaches.csv)
+
+In **Unit Testing Ground**, choose **Standard Cavalry** against
+**Depleted infantry · Hold fire**, 180°, 100 m. Order an attack and watch
+for **line pierced**. Compare a 0° approach, a full infantry line, and a
+bayonet charge with Standard Line Infantry. The depleted line has 144
+soldiers and 60 cohesion. Its four companies have fewer files at their
+normal centres, leaving real gaps.
+
+Run `--melee-trial breaches 5` on the Release runner. These initial observations, before the far-side follow-up,
+compare 7193e8a with the new movement under the same orders, seeds 17–21.
+The observer counts distinct attackers at least 2.5 m behind the original
+centre plane within the central 58 m, until either side breaks or 15 s
+after impact. This independent measure can include ordinary wrapping.
+The separate through counter requires completing a planned passage.
+Blank counters in the old CSV mean the mechanic did not exist.
+
+| Attacker against 144 | Mean behind, before → after | Mean attacking from behind, before → after | Mean defender losses, before → after |
+|---|---:|---:|---:|
+| Infantry, front | 0 → 17 | 0 → 1.4 | 36.4 → 37.6 |
+| Infantry, rear | 0 → 20.6 | 0 → 1.6 | 40.4 → 46.4 |
+| Cavalry, front | 0 → 0 | 0 → 0 | 7.4 → 7.4 |
+| Cavalry, rear | 2 → 15.4 | 1.8 → 9.6 | 38 → 37.6 |
+
+All 40 cases per build had one impact. No full-strength control saw a
+central passage. Depleted rear attacks averaged 13.2 completed rider
+passages. The defender routed in two of five such cases in each build.
+Infantry seldom struck while still 2.5 m behind. Check their return paths
+visually before changing strike reach or lethality.
+
+### Performance and campaign checks
+
+Local Release headless measurements with tiered compilation disabled,
+in milliseconds per simulation tick (mean / p95). The mounted test
+uses `--melee-trial breach-load`, 100 warmup and 120 timed ticks with
+one pair per 200 m. Average of two runs per build in opposite order.
+Infantry uses `--melee-trial benchmark`. Timings include differences in
+the ensuing fights and normal machine noise.
+
+| Regiments | Infantry before | Infantry after | Mounted before | Mounted after |
+|---:|---:|---:|---:|---:|
+| 12 | 2.927 / 3.244 | 2.912 / 3.303 | 1.732 / 2.082 | 1.752 / 2.171 |
+| 24 | 5.846 / 6.570 | 5.736 / 6.326 | 2.633 / 4.045 | 2.536 / 3.864 |
+| 36 | 8.646 / 9.511 | 8.480 / 9.359 | 3.898 / 5.994 | 3.663 / 5.599 |
+| 60 | 14.538 / 15.914 | 14.508 / 15.860 | 6.449 / 10.016 | 6.107 / 9.427 |
+
+At 60 regiments mounted allocations rose from 274,335 to 276,661 bytes
+per tick. Both new runs had 377 completed passages. Rendering frame time
+remains unmeasured.
+
+Seed 1796 isolated missions (including both branches and their Two Eagles
+variants) matched winners and army losses. Default persistent runs with
+seeds 1796–1798 all won the first two battles and lost at the Vistula
+in both builds. None of these AI encounters completed a passage. This
+checks compatibility, leaving frequency in ordinary play an open question.
+The planner exploits gaps within one target. It does not choose a second
+target behind the line or direct whole squadrons to exploit a breach.
+
+### Fighting after a breakthrough
+
+The first version let attackers fall back to their original company frontage
+or keep a target on the near side after clearing a gap. The follow-up shares
+the mounted approach planner with infantry who have crossed, reserves posts
+along the far face, and keeps reachable duels. A fresh player order still
+ends the assignment. See [the steering rules](../../godot/COMBAT.md).
+
+Run `--melee-trial breaches 5 45` for the [longer comparison](melee-far-side.csv).
+Same seeds and geometry as above, up to 45 seconds after impact or until a
+rout. The extra columns track only attackers who completed a planned passage.
+Count each identity once for an exchange at least 1 m beyond the original
+centre plane (`engaged_far_side`) and once if it ever recrosses the plane
+(`returned`). Both can happen to one fighter. `far_side_fighter_ticks` sums
+their time in those exchanges in 0.1 s steps. The earlier 2.5 m observation
+can miss a foot soldier fighting just outside the second rank.
+
+| Against 144 soldiers | Mean completed passages | Mean engaged on far side | Mean returned | Mean fighter-seconds on far side |
+|---|---:|---:|---:|---:|
+| Infantry, front | 17 → 16 | 15.4 → 15.8 | 1.6 → 0 | 187.5 → 227.5 |
+| Infantry, rear | 21 → 21.6 | 16.6 → 20.4 | 5 → 0 | 174.0 → 273.0 |
+| Cavalry, rear | 13.2 → 11 | 12 → 11 | 0 → 0 | 98.1 → 103.1 |
+
+All 55 riders who completed a planned passage engaged on the far side.
+Fewer riders cleared the exit, a trade-off to watch in dense fights. The
+first version already had zero mounted returns in these five runs.
+At 60 regiments one headless mounted load run measured 6.59 ms mean and
+10.17 ms p95, compared with 6.11 and 9.43 ms for the initial version.
+These are small samples. A fighter who only approaches the exit or circles
+the end of the line still uses ordinary steering.
+
+### Infantry pursuit
+
+When the target routed, infantry dropped their assault targets and
+resumed walking to formation slots. The [running fight](../../godot/COMBAT.md)
+now uses individual pursuit movement and retains existing melee exchanges
+within reach. A second issue appeared when fugitives ran into the occupied
+rectangle of a scattered pursuing company. For that pair, retreat checks
+now use the actual pursuers as obstacles.
+
+Reproduce with `--melee-trial foot-pursuit`. Standard infantry charge
+144 depleted defenders holding fire at 100 m. Set defender morale to zero
+6 s into the engagement, then let routing and combat proceed normally.
+Means below cover seeds 17–21. Distances project centre displacement onto
+the initial escape direction. Defender losses cover only the first five
+seconds after the rout. No defender losses occurred in that window before
+the change. The runner also records attacker ticks in reach and total
+impacts including the original charge.
+
+| Angle | Attacker at 1 s, before → after (m) | Attacker at 5 s, before → after (m) | Defenders at 5 s, after (m) | Mean defender losses after |
+|---|---:|---:|---:|---:|
+| 0° | 0.13 → 1.08 | 0.67 → 6.90 | 9.71 | 8.8 |
+| 45° | 1.63 → 1.67 | 8.47 → 9.26 | 10.76 | 2.8 |
+| 90° | 1.46 → 1.53 | 8.23 → 8.87 | 10.94 | 1.8 |
+| 180° | −0.09 → 1.15 | 1.16 → 7.95 | 9.86 | 14.2 |
+
+Six additional runs with natural morale loss at 0° and 180° (seeds 17–19)
+all started pursuit on the next tick and continued throughout the next
+10 seconds. Each had one charge impact. This small open-ground sample
+does not establish the balance of long pursuits in combined-arms battles.
+
+## Mixed mounted melee
+
+[MountedCrowdTests](../../godot/Simulation.Tests/MountedCrowdTests.cs) sends
+four 96-rider cavalry lines across one another on open terrain, with two
+regiments per side. Each attacks the diagonally opposite regiment. The
+[controller](../../godot/Simulation/Movement/FlexibleMarch.Mounted.cs)
+can assign riders to either engaged front. It retains squadron identities
+for regrouping. See the [movement rules](../../godot/COMBAT.md) and
+[live F4 inspector](../../godot/README.md).
+
+The headless comparison sampled surviving riders with an active outgoing
+exchange each tick from 20.0 through 39.9 seconds. Values are per regiment,
+averaged over all four regiments and 200 ticks. The final column counts
+resolved pursuit strikes in **both directions** across the battle when
+surviving pursuers switch to gallop at the first rout.
+
+| Seed | Previous active riders | Updated active riders | Updated pursuit strikes at gallop |
+| --- | ---: | ---: | ---: |
+| 17 | 26.87 | 47.31 | 45 |
+| 53 | 29.38 | 48.61 | 56 |
+| 99 | 29.87 | 49.73 | 53 |
+
+At default trot the previous version lost all attack assignments during
+the final simultaneous rout. Updated pursuers could start exchanges but
+the escaping horses pulled clear before the timed strikes landed in all
+three runs. This is a small cavalry-only test. Participation, successful
+kills and the results of a combined-arms battle measure different things.

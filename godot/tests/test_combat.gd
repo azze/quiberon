@@ -110,6 +110,16 @@ func run() -> void:
     picker.confirm_add()
     check(v.live_scenario=="line-test:infantry:-90:60" and v.units.selected==0 and not v.playback.playing,"Charge practice starts paused with Blue selected")
     check(v.playback.current.units[0].hold_fire and v.playback.current.units[1].hold_fire and not v.playback.issue_hold(1),"Both sides hold fire and only Blue accepts orders")
+    v.refresh_frame()
+    var line: Object=v.playback.current.units[0]
+    var uniform: Dictionary=v.units.visuals[0]
+    check(line.march_posts.size()==240 and line.march_posts.count(0)==208,"Company posts replace 32 ordinary infantry")
+    check(uniform.figures.multimesh.visible_instance_count==208,"Only ordinary soldiers use the base uniform")
+    var expected := {1:4,2:4,3:4,4:12,7:1,8:1,9:2,10:1,11:1,12:2}
+    for role in expected:
+        var staff: MultiMesh=uniform.staff[role].figures.multimesh
+        check(staff.visible_instance_count==expected[role],"Staff count for uniform %d" % role)
+        check(staff.mesh!=uniform.figures.multimesh.mesh,"Distinct sash for uniform %d" % role)
     v.action("live:charge");v.playback.single_step()
     check(v.playback.current.units[0].order=="charge" and v.playback.current.units[1].order=="hold","Charge button works from the paused start")
     v.refresh_ui()
@@ -144,9 +154,48 @@ func run() -> void:
     v.playback.warm_start(175)
     var rider=v.playback.current.units[0]
     check(rider.local_melee and rider.march_positions.size()==rider.strength and v.playback.backend.GetMetrics().melee_exchanges>0,"Mounted exchanges use live rider positions")
+    var debug_key:=InputEventKey.new()
+    debug_key.keycode=KEY_F4
+    debug_key.pressed=true
+    v._handle_key(debug_key)
+    await process_frame
+    check(v.markers.melee_debug and v.markers.melee_activity.has(1),"F4 shows actual combat exchanges for the selected regiment")
+    var inspector=v.markers.melee
+    check(inspector.details.size()==rider.strength,"One inspectable model per living rider")
+    var duels: Array=inspector.details.values().filter(func(row):return row.has("duel") and row.duel.mutual)
+    check(not duels.is_empty(),"F4 reports mutual duels")
+    if not duels.is_empty():
+        var info: Dictionary=duels[0].duel
+        var chance:=clampf(0.06+0.005*(info["self"][9]-info.enemy[9]),0.01,0.20)
+        check(is_equal_approx(chance,info.chance) and info.counter>0 and duels[0].seconds>0,"Duel strengths match the displayed chance and clock")
+    var attacker: int=inspector.latest
+    check(attacker>=0,"Overlay identifies the latest surviving attacker")
+    if attacker>=0:
+        var attack=inspector.details[attacker].last
+        check(attack.regiment==1 and attack.model>=0 and attack.tick<175 and attack.chance>0 and attack.roll>=0 and attack.roll<1,"Resolved attack reports a real opponent and roll")
+        # A headless viewport may never draw. Give the input handler one projected dot.
+        inspector.pixels={attacker: Vector2(400,200)}
+        v.select_at(Vector2(400,200))
+        check(inspector.pinned==attacker and v.units.selected==0,"Clicking a model pins its stable identity without changing selection")
+    debug_key.keycode=KEY_F2
+    v._handle_key(debug_key)
+    debug_key.keycode=KEY_F3
+    v._handle_key(debug_key)
+    check(not inspector.show_ids and inspector.show_links,"F2 and F3 switch inspector layers")
+    debug_key.keycode=KEY_F4
+    check(rider.dispersed_riders() and not v.march_destination_preview.visible,"Dispersed squadrons hide their march layout")
+    v._handle_key(debug_key)
+    check(not v.markers.melee_debug and v.markers.melee_activity.is_empty() and inspector.pinned==-1 and inspector.details.is_empty(),"F4 releases the activity overlay")
     var mounted_frame: Object=v.playback.current
     v.units.display(mounted_frame,mounted_frame,0,mounted_frame.time,100)
     check(rider.combat_state=="melee" and v.units.visuals[0].get("melee_poses",{}).is_empty() and v.units.visuals[1].get("melee_poses",{}).is_empty(),"Both squadrons display their live positions without synthetic offsets")
+    v.action("unit-test")
+    picker.opponent.select(5);picker.opponent.item_selected.emit(5)
+    picker.test_angle.value=180
+    picker.confirm_add()
+    check(v.live_scenario=="line-test:cavalry:180:100:depleted" and v.playback.current.units[1].strength==144 and v.playback.issue_attack(0,1),"Practice against a depleted line")
+    v.playback.warm_start(170)
+    check(v.playback.backend.GetMetrics().files_through>0 and v.playback.current.units[0].charge_result=="line pierced","Physical penetration reaches the live inspector")
     for option in [2,3]:
         v.action("unit-test")
         picker.opponent.select(option);picker.opponent.item_selected.emit(option)

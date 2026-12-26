@@ -22,6 +22,9 @@ public sealed record BattleReport(long Seed,string? Result,double Duration,doubl
         var armies=rows.GroupBy(r=>r.Army).OrderBy(g=>g.Key).Select(g=>new ArmyReport(g.Key,g.Sum(r=>r.Initial),g.Sum(r=>r.Remaining),g.Sum(r=>r.Lost),g.Where(r=>r.Effective).Sum(r=>r.Remaining),g.Count(r=>r.Status=="destroyed"),g.Count(r=>r.Status=="withdrawn"),g.Count(r=>r.Status=="routing"),g.Sum(r=>r.Salvos),g.Sum(r=>r.Charges),g.Sum(r=>r.Routs),g.Sum(r=>r.Rallies),g.Sum(r=>r.Inflicted))).ToArray();
         var groups=rows.GroupBy(r=>(r.Army,r.Archetype)).OrderBy(g=>g.Key.Army).ThenBy(g=>g.Key.Archetype).Select(g=>new ArchetypeReport(g.Key.Army,g.Key.Archetype,g.First().ArchetypeName,g.Count(),g.Sum(r=>r.Initial),g.Sum(r=>r.Remaining),g.Sum(r=>r.Lost),g.Sum(r=>r.Inflicted),g.Sum(r=>r.Salvos),g.Sum(r=>r.Charges),g.Sum(r=>r.Routs),g.Sum(r=>r.Rallies))).ToArray();
         var metrics=new Dictionary<string,double>{{"salvos",rows.Sum(r=>r.Salvos)},{"casualties",b.Metrics.Casualties},{"friendlyFire",b.Metrics.FriendlyFireHits},{"cascadeShocks",b.Metrics.CascadeShocks},{"routs",b.Metrics.Routs},{"rallies",b.Metrics.Rallies},{"artilleryShots",b.Metrics.ArtilleryShots},{"projectileBounces",b.Metrics.ProjectileBounces},{"projectileTreeHits",b.Metrics.ProjectileTreeHits},{"charges",b.Metrics.ChargeImpacts},{"pursuitCasualties",b.Metrics.PursuitCasualties}};
+        metrics["passageAttempts"]=b.Metrics.PassageAttempts;
+        metrics["filesThrough"]=b.Metrics.FilesThrough;
+        metrics["linesPierced"]=b.Metrics.LinesPierced;
         return new(b.Seed,b.Result?.Id,b.Time,b.Rules.Width,b.Rules.Height,Array.AsReadOnly(rows),Array.AsReadOnly(armies),Array.AsReadOnly(groups),new(metrics));
     }
 }

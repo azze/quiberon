@@ -160,7 +160,13 @@ public class CompanyMeleeTests
         var u=b.Unit(0)!;
         Assert.Equal(OrderKind.Hold,u.Order.Kind);
         Assert.InRange(u.Position.X,215,255);
-        Assert.True(Enumerable.Range(0,a.Count).Max(i=>Math.Abs((a.PositionAt(i)-u.Position).Dot(Vec2.Direction(u.Facing))))<1);
+        foreach (var s in a.Snapshot())
+        {
+            double depth=(s.Position-u.Position).Dot(Vec2.Direction(u.Facing));
+            if (s.Post is CompanyPost.Private or CompanyPost.CentreSergeant or CompanyPost.LeftSergeant or CompanyPost.FactionEnsign or CompanyPost.BattalionEnsign or CompanyPost.ColourSergeant)
+                Assert.InRange(depth,-1,1);
+            else Assert.InRange(depth,-3,-2);
+        }
         Assert.All(b.Unit(0)!.Companies!,c=>{Assert.Null(c.MeleeTargetId); Assert.True(c.Formed);});
     }
 
@@ -279,13 +285,17 @@ public class CompanyMeleeTests
         {
             var b=setup.Create();
             foreach(var u in b.Units) u.HoldFire=true;
-            for(int i=0;i<600 && b.Result==null;i++) b.Step();
-            Assert.InRange(b.Metrics.ChargeImpacts,0,1);
-            if (attacker=="infantry" && x==245 && y==300)
+            bool frontal=attacker=="infantry" && x==245 && y==300;
+            for(int i=0;i<600 && b.Result==null;i++)
             {
-                Assert.Equal(1,b.Metrics.ChargeImpacts);
-                Assert.InRange(Math.Abs(b.Unit(0)!.Facing),0,.2);
+                b.Step();
+                // Check the whole frontal assault. Once either line breaks,
+                // the troops must be free to turn to flee or pursue.
+                if (frontal && b.Unit(0)!.Effective && b.Unit(1)!.Effective)
+                    Assert.InRange(Math.Abs(b.Unit(0)!.Facing),0,.2);
             }
+            Assert.InRange(b.Metrics.ChargeImpacts,0,1);
+            if (frontal) Assert.Equal(1,b.Metrics.ChargeImpacts);
             Assert.All(b.Units,u=>Assert.True(u.MeleeLosses>0));
             return (b.Unit(0)!.Strength,b.Unit(1)!.Strength,b.Tick);
         }

@@ -91,7 +91,8 @@ func run() -> void:
     viewer.live_count=12;viewer.live_terrain=true;check(viewer.start_live(),"Terrain live scenario loads")
     check(viewer.surface.maximum>20 and viewer.forests.count>0,"Live terrain matches C# analytic hills and forests")
     viewer.units.selected=4;viewer.playback.playing=false;viewer.action("live:column");viewer.action("live:step")
-    check(viewer.playback.following.units[4].next_formation=="column","Skirmisher archetype supports formation commands")
+    var light=viewer.playback.following.units[4]
+    check(light.formation=="skirmish" and light.next_formation=="","Loose-only skirmishers reject column orders")
     viewer.action("mode:replay");viewer.seek(60)
     check(not viewer.is_live and viewer.playback.time==60 and viewer.playback.current.units.size()==12,"Return to replay restores seeking and Python recordings")
     check(viewer.hud.timeline.visible and not viewer.hud.live_orders.visible,"Replay controls restored")

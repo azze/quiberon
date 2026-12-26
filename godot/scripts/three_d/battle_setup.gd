@@ -7,6 +7,9 @@ const Picker=preload("res://scripts/three_d/unit_picker.gd")
 const Designer=preload("res://scripts/map_designer/terrain_designer.gd")
 var designer: Designer
 var unit_picker: Picker
+const TemplateData=preload("res://scripts/unit_designer/template_data.gd")
+var catalogue_source := ""
+var use_latest := CheckBox.new()
 var catalogue: Array=[]
 var add_buttons: Array=[]
 var totals: Array=[]
@@ -55,6 +58,12 @@ func _ready() -> void:
     page.add_child(navigation)
     make_button(navigation,"← Back",func():back_requested.emit())
     var heading:=label(navigation,"Custom Battle")
+    heading.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+    use_latest.text="Use current library"
+    use_latest.tooltip_text="Replace saved templates with matching library versions and reset deployment. Missing templates keep their saved values."
+    navigation.add_child(use_latest)
+    use_latest.toggled.connect(func(_value): refresh_library())
+    make_button(navigation,"Unit Designer",open_unit_designer)
     heading.add_theme_font_size_override("font_size",28)
     var scroll:=ScrollContainer.new()
     scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
@@ -149,21 +158,55 @@ func open_setup(native: Object,json: String="") -> void:
     if counts[0].size()==1:
         terrains=backend.GetTerrainPresets()
         for value in terrains:terrain_choice.add_item(value)
-        catalogue=backend.GetArchetypes()
-        for army in [0,1]:
-            for archetype in catalogue:
-                var input:=number(counts[army]._column,archetype.name,0,64,0);counts[army][archetype.id]=input
-                var caption: Label=input.get_parent().get_child(0);caption.custom_minimum_size.x=190;caption.size_flags_horizontal=Control.SIZE_EXPAND_FILL;caption.clip_text=true;caption.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;caption.tooltip_text=archetype.name
-                input.custom_minimum_size.x=85
-                make_button(input.get_parent(),"−",func():input.value=maxf(0,input.value-1))
-                input.value_changed.connect(func(_value):
-                    if syncing:return
-                    if army==0 and symmetric.button_pressed:sync_red(true)
-                    refresh_rosters())
         for id in backend.GetBattlePresets():preset_choice.add_item(id.replace("_"," ").capitalize());preset_choice.set_item_metadata(preset_choice.item_count-1,id)
     populate(backend.GetDefaultConfiguration() if json=="" else json)
     designer.hide()
     show()
+func open_unit_designer() -> void:
+    var editor=load("res://scripts/unit_designer/unit_designer.gd").new()
+    setup_page.hide()
+    editor.closed.connect(func():
+        editor.queue_free()
+        setup_page.show()
+        refresh_library())
+    add_child(editor)
+
+func refresh_library() -> void:
+    syncing=true
+    rebuild_catalogue()
+    syncing=false
+    sync_red(symmetric.button_pressed)
+    if use_latest.visible:
+        message.text="Matching templates updated. Deployment will reset." if use_latest.button_pressed else "This setup keeps its saved templates. Enable Use current library to update them."
+
+func rebuild_catalogue() -> void:
+    var previous := [{},{}]
+    for army in [0,1]:
+        for key in counts[army].keys():
+            if key=="_column":continue
+            var spin: SpinBox=counts[army][key]
+            previous[army][key]=spin.value
+            var container:=spin.get_parent()
+            counts[army]._column.remove_child(container)
+            container.queue_free()
+            counts[army].erase(key)
+    catalogue=backend.GetSetupArchetypes(catalogue_source,use_latest.button_pressed)
+    for army in [0,1]:
+        for archetype in catalogue:
+            var input:=number(counts[army]._column,archetype.name,0,64,previous[army].get(archetype.id,0));counts[army][archetype.id]=input
+            var caption: Label=input.get_parent().get_child(0);caption.custom_minimum_size.x=190;caption.size_flags_horizontal=Control.SIZE_EXPAND_FILL;caption.clip_text=true;caption.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;caption.tooltip_text=archetype.name
+            input.custom_minimum_size.x=85
+            make_button(input.get_parent(),"−",func():input.value=maxf(0,input.value-1))
+            input.value_changed.connect(func(_value):
+                if syncing:return
+                if army==0 and symmetric.button_pressed:sync_red(true)
+                refresh_rosters())
+
+    for army in [0,1]:
+        for key in previous[army]:
+            if previous[army][key]>0 and not counts[army].has(key):
+                message.text="Removed a deleted template from the roster."
+
 func count_value(army: Dictionary,key: String) -> int:
     return int(army.get(key,0)) if key in ["infantry","cavalry","artillery"] else int(army.get("specialists",{}).get(key,0))
 func update_melee_options(_enabled: bool = true) -> void:
@@ -173,6 +216,10 @@ func populate(json: String) -> void:
     var parsed=JSON.parse_string(json)
     if not parsed is Dictionary:message.text="Invalid configuration JSON.";return
     data=parsed;syncing=true
+    catalogue_source=json
+    use_latest.set_pressed_no_signal(false)
+    use_latest.visible=data.get("unit_templates")!=null and not data.unit_templates.is_empty()
+    rebuild_catalogue()
     battle_name.text=str(data.get("name","Custom battle"));width_input.value=data.get("width",1000);height_input.value=data.get("height",600)
     seed_input.text=str(int(data.get("seed",17))) if data.get("seed")!=null else "17"
     commander_seed.text=str(int(data.get("commander_seed",1729))) if data.get("commander_seed")!=null else "1729"
@@ -279,6 +326,11 @@ func recipe() -> String:
             if key in ["infantry","cavalry","artillery"]:composition[key]=amount
             elif amount>0:composition.specialists[key]=amount
         next["blue" if army==0 else "red"]=composition
+    changed=changed or use_latest.button_pressed
+    next.unit_templates=[]
+    for a in catalogue:
+        if a.template_json!="" and (next.blue.specialists.has(a.id) or next.red.specialists.has(a.id)):
+            next.unit_templates.append(TemplateData.normalize(JSON.parse_string(a.template_json).unit))
     var terrain_changed := terrain_needs_rebuild()
     next.battalion_companies=battalion_companies.button_pressed
     next.independent_companies=next.battalion_companies and independent_companies.button_pressed

@@ -112,7 +112,7 @@ public sealed partial class TacticalAi
         double facing=other.DefenceAngle(contact);
         double alignment=facing>Math.PI*.65?.45:1;
         double weapon=other.Archetype.Category==UnitCategory.Artillery?(other.Limbered?.15:1.3):1;
-        return other.Strength*other.Archetype.Melee*(.3+other.Cohesion/100)*morale*readiness*alignment*weapon*ForestPower(other,battle.Combat.ForestCover(other));
+        return other.Strength*other.Archetype.MeleeRating*(.3+other.Cohesion/100)*morale*readiness*alignment*weapon*ForestPower(other,battle.Combat.ForestCover(other));
     }
     public LocalSupport AssessSupport(Regiment u,Regiment target)
     {

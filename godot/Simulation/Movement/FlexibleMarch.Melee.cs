@@ -9,7 +9,9 @@ internal sealed partial class FlexibleMarch
     // infantry rank with a 2.8 m horse. Allow room to strike beside it.
     private static double Reach(bool a,bool b) => a && b ? 3 : a || b ? 2.4 : FightingReach;
     internal double StrikeReach(FlexibleMarch enemy) => Reach(Mounted,enemy.Mounted);
-    private double GapTo(FlexibleMarch enemy) => Mounted && enemy.Mounted ? 2.2 : Mounted || enemy.Mounted ? 1.65 : 1.05;
+    private double GapTo(FlexibleMarch enemy) => ModelGap(Mounted,enemy.Mounted);
+    private static double ModelGap(bool leftMounted,bool rightMounted) =>
+        leftMounted && rightMounted ? 2.2 : leftMounted || rightMounted ? 1.65 : 1.05;
     private const double MeleeCell = 3;
     private readonly Dictionary<(int, int), Soldier> meleeGrid = new();
     private int meleeGridTick = -1;
@@ -51,11 +53,27 @@ internal sealed partial class FlexibleMarch
 
     // A company envelope can include an empty street, a dispersed withdrawal
     // or a whole bridge approach. Reuse the model grid for those steps.
-    internal bool NeedsLocalClearance => HasCrossing || unit.Order.Kind is OrderKind.Disengage or OrderKind.Withdraw;
+    internal bool RegroupingRiders => Mounted && unit.CavalryState==CavalryState.Reforming;
+    internal bool MountedInCombat => Mounted && (unit.CavalryState==CavalryState.Charging ||
+        assaultEnemy!=null || FollowingFugitives || unit.DispersedRiders);
+    internal bool NeedsLocalClearance => MountedInCombat || HasCrossing || unit.Order.Kind is OrderKind.Disengage or OrderKind.Withdraw;
     internal void IndexMovementBlockers() => IndexFront(-2);
-    internal Vec2? BlockingTangent(Vec2 from, Vec2 to)
+    // A turn of a gun moves its trailing crew even when the anchor didn't
+    // step towards a horse. Ease overlaps out through the normal capped push.
+    internal Vec2 CrewClearance(Vec2 rider)
     {
-        if (NearestFighter(to,SoldierSpacing) is not { } other) return null;
+        double gap = ModelGap(true,false);
+        if (NearestFighter(rider,gap) is not { } crew) return Vec2.Zero;
+        var away = rider - crew.Position;
+        double distance = away.Length;
+        return distance < 1e-6 ? Vec2.Direction(crew.Facing + Math.PI) * gap :
+            away * ((gap-distance)/distance);
+    }
+
+    internal Vec2? BlockingTangent(Vec2 from, Vec2 to, bool mountedInCombat)
+    {
+        double spacing = mountedInCombat ? ModelGap(true,Mounted) : SoldierSpacing;
+        if (NearestFighter(to,spacing) is not { } other) return null;
         var normal=to-other.Position;
         if (normal.LengthSquared>(from-other.Position).LengthSquared) return null;
         return new Vec2(-normal.Y,normal.X).Normalized;
@@ -95,12 +113,17 @@ internal sealed partial class FlexibleMarch
         return nearest;
     }
 
+    internal bool WithinFrontBounds(FlexibleMarch enemy, double radius)
+    {
+        var b = enemy.NextStepBounds;
+        return NextStepBounds.Overlaps(new(b.MinX-radius,b.MinY-radius,b.MaxX+radius,b.MaxY+radius));
+    }
+
     // A broad rectangle can span an empty street. Only reachable soldiers
     // commit a company, and only the nearest files actually step forward.
     internal int ContactMask(FlexibleMarch enemy, int tick, double radius)
     {
-        var b = enemy.NextStepBounds;
-        if (!NextStepBounds.Overlaps(new(b.MinX-radius,b.MinY-radius,b.MaxX+radius,b.MaxY+radius))) return 0;
+        if (!WithinFrontBounds(enemy,radius)) return 0;
         enemy.IndexFront(tick);
         int mask = 0;
         foreach (var s in Fighters)
@@ -213,6 +236,11 @@ internal sealed partial class FlexibleMarch
             // Small seeded variation breaks ties along an evenly dressed line.
             exposed.Add((s, (opponent.Position - s.Position).Length + random.NextDouble() * .2));
         }
+        return RemoveExposed(requested,victims);
+    }
+
+    private int RemoveExposed(int requested, Span<double> victims)
+    {
         int count = Math.Min(exposed.Count, requested);
         if (count == 0) return 0;
         exposed.Sort((a,b) =>

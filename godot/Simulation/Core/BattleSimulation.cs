@@ -141,6 +141,10 @@ public sealed partial class BattleSimulation
     public BattleSimulation(IEnumerable<Regiment> units, Rules? rules = null, TerrainMap? terrain = null, long seed = 1, ISimulationRandom? random = null, bool deferMarches = false)
     {
         Rules = rules ?? new(); Terrain = terrain ?? new(); Seed = seed;
+        if (!double.IsFinite(Rules.DuelBaseChance+Rules.DuelChancePerPoint+Rules.DuelMinimumChance+Rules.DuelMaximumChance) ||
+            Rules.DuelChancePerPoint<0 || Rules.DuelMinimumChance<0 || Rules.DuelMaximumChance>.5 ||
+            Rules.DuelMinimumChance>Rules.DuelBaseChance || Rules.DuelBaseChance>Rules.DuelMaximumChance)
+            throw new ArgumentException("Duel chances require 0 <= minimum <= base <= maximum <= 0.5 and a nonnegative skill increment.");
         if(!double.IsFinite(Rules.MeleeDisengageDistance) || Rules.MeleeDisengageDistance<.75 || Rules.MeleeDisengageDistance>20)throw new ArgumentException("Melee disengagement distance must be .75–20 m");
         if(Rules.AiDecisionTicks<1)throw new ArgumentException("AI interval must be positive");
         if (!double.IsFinite(Rules.Width + Rules.Height) || Math.Min(Rules.Width, Rules.Height) < 100) throw new ArgumentException("Battlefield dimensions must be finite and at least 100 m");

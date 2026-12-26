@@ -47,17 +47,46 @@ public class BattalionCompanyTests
         Assert.Equal(4, companies.Length);
         Assert.All(companies, company =>
         {
-            Assert.Equal(2, company.Select(soldier => soldier.Position.X).Distinct().Count());
-            Assert.Equal(25, company.Select(soldier => soldier.Position.Y).Distinct().Count());
+            var rows = company.GroupBy(s => Math.Round(s.Position.X, 5)).OrderByDescending(g => g.Key);
+            Assert.Equal(new[] {23,22,5}, rows.Select(row => row.Count()));
         });
         Assert.Equal(4, companies.Select(company => company.Average(soldier => soldier.Position.Y)).Distinct().Count());
     }
 
     [Theory]
     [InlineData("revolutionary_rifles")]
-    [InlineData("haudenosaunee_skirmishers")]
     [InlineData("austrian_girardoni_jagers")]
-    public void LightInfantryHasSixtySoldiersAndOnlyLooseFormation(string archetype)
+    public void RifleDetachmentChangesDrillAsOneCompany(string archetype)
+    {
+        var scenario = Scenario(Formation.Skirmish);
+        var battle = (scenario with {Units=[scenario.Units[0] with {Archetype=archetype}]}).Create();
+        var unit = battle.Unit(0)!;
+        Assert.False(unit.UsesCompanies);
+        var initial = battle.March(0)!.Snapshot();
+        Assert.Equal(60,initial.Length);
+        Assert.Single(initial,s=>s.Post==CompanyPost.Bugler);
+        Assert.Equal(54,initial.Count(s=>s.Post==CompanyPost.Private));
+        foreach (var form in new[]{Formation.Line, Formation.Column, Formation.Skirmish})
+        {
+            battle.Issue(new(0,Formation:form));
+            for (int tick=0;tick<600;tick++) battle.Step();
+            Assert.Equal(form,unit.Formation);
+            var models=battle.March(0)!.Snapshot();
+            Assert.All(models,s=>Assert.Equal(initial[s.Identity].Post,s.Post));
+            var rows=models.GroupBy(s=>Math.Round(s.Position.X,4)).OrderByDescending(g=>g.Key).ToArray();
+            if (form==Formation.Line)
+            {
+                Assert.Equal(new[]{28,28,4},rows.Select(row=>row.Count()));
+                Assert.Contains(rows[2],s=>s.Post==CompanyPost.Bugler);
+                Assert.Equal(CompanyPost.LeftSergeant,rows[0].MinBy(s=>s.Position.Y).Post);
+            }
+            if (form==Formation.Column) Assert.Equal(Enumerable.Repeat(3,20),rows.Select(row=>row.Count()));
+        }
+    }
+
+    [InlineData("haudenosaunee_skirmishers")]
+    [Theory]
+    public void WarPartyHasSixtySoldiersAndOnlyLooseFormation(string archetype)
     {
         var scenario = Scenario(Formation.Column);
         var battle = (scenario with { Units = [scenario.Units[0] with { Archetype = archetype }] }).Create();
@@ -203,8 +232,11 @@ public class BattalionCompanyTests
             var firing = battle.Snapshot().Units[0];
             Assert.Null(firing.MarchDestination);
             var forward = Vec2.Direction(firing.Facing);
-            Assert.All(firing.MarchSoldiers!, soldier =>
-                Assert.InRange(Math.Abs((soldier.Position - firing.Position).Dot(forward)), .37, .39));
+            var depths = firing.MarchSoldiers!.GroupBy(s=>Math.Round((s.Position-firing.Position).Dot(forward),4))
+                .OrderBy(g=>g.Key).ToArray();
+            Assert.Equal(new[]{20,108,112},depths.Select(g=>g.Count()));
+            Assert.Equal(.76,depths[2].Key-depths[1].Key,4);
+            Assert.Equal(1.90,depths[1].Key-depths[0].Key,4);
             return elapsed;
         }
 
@@ -213,13 +245,18 @@ public class BattalionCompanyTests
     }
 
     [Theory]
-    [InlineData(Formation.Line, 2, 120)]
+    [InlineData(Formation.Line, 2, 112)]
     [InlineData(Formation.Column, 80, 3)]
     public void FullBattalionHasTheRequestedRanksAndFiles(Formation formation, int ranks, int files)
     {
         var battle = Scenario(formation).Create();
         var soldiers = battle.Snapshot().Units[0].MarchSoldiers!;
         Assert.Equal(240, soldiers.Length);
+        if (formation==Formation.Line)
+        {
+            soldiers=soldiers.Where(s=>s.Post is CompanyPost.Private or CompanyPost.LeftSergeant or CompanyPost.CentreSergeant or CompanyPost.FactionEnsign or CompanyPost.BattalionEnsign or CompanyPost.ColourSergeant).ToArray();
+            Assert.Equal(220,soldiers.Length);
+        }
         Assert.Equal(ranks, soldiers.Select(s => Math.Round(s.Position.X, 4)).Distinct().Count());
         Assert.Equal(files, soldiers.Select(s => Math.Round(s.Position.Y, 4)).Distinct().Count());
     }

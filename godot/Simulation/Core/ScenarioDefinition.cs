@@ -40,6 +40,9 @@ public sealed record TerrainDefinition
 }
 public sealed record ScenarioDefinition
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RegimentArchetype[]? Templates { get; init; }
+
     public string Name { get; init; } = "movement";
     public int Version { get; init; } = 1;
     public long Seed { get; init; } = 17;
@@ -79,7 +82,11 @@ public sealed record ScenarioDefinition
 
     internal static RegimentArchetype MovementArchetype(string id, bool companies)
     {
-        var archetype = Archetypes.Get(id);
+        return MovementProfile(Archetypes.Get(id),companies);
+    }
+    internal static RegimentArchetype MovementProfile(RegimentArchetype archetype,bool companies)
+    {
+        if (UnitTemplates.Custom(archetype.Id)) return archetype;
         return companies && IsCompanyInfantry(archetype)
             ? archetype with { Formations = [Formation.Line, Formation.Column, Formation.Square] }
             : companies && archetype.Category == UnitCategory.Cavalry
@@ -100,11 +107,12 @@ public sealed record ScenarioDefinition
     public BattleSimulation Create(bool measureAllocations=false, bool useAiDeployment=true, bool planArmyDeployment=true)
     {
         if (Version != 1 || !double.IsFinite(Duration) || Duration < 0 || Duration > 100000 || Commands.Any(c => c.Tick < 0)) throw new ArgumentException("Invalid simulation scenario");
+        UnitTemplates.CheckSet(Templates);
         var units = Units.Select(u =>
         {
-            var archetype = MovementArchetype(u.Archetype, BattalionCompanies);
+            var archetype = MovementProfile(UnitTemplates.Resolve(u.Archetype,Templates), BattalionCompanies);
             var formation = Archetypes.NormalizeLooseFormation(archetype, u.Formation);
-            if (u.NonCombatant) archetype = archetype with { Weapon = null, Melee = 0, Speed = 1.5, Guns = 0, Role = "transport" };
+            if (u.NonCombatant) archetype = archetype with { Weapon = null, MeleeSkill = 1, Speed = 1.5, Guns = 0, Role = "transport" };
             return new Regiment(u.Id, u.Army, u.Name, archetype, u.Position, u.Facing, formation, u.Commander)
             {
                 Companies = IndependentCompanies && BattalionCompanies && !u.NonCombatant &&

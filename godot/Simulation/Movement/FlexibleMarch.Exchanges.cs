@@ -4,17 +4,6 @@ internal sealed partial class FlexibleMarch
 {
     internal const int MaxAttackers = 3;
     internal bool AttackingAt(int index,int tick) => soldiers[index].ExchangeTick==tick;
-    internal static double AttackWeight(int rank) => rank switch { 1=>1, 2=>.7, 3=>.4, _=>0 };
-
-    // The opening surprise decays over three seconds. A real flank or rear
-    // attack remains dangerous at any time, without stacking both bonuses.
-    internal static double Exposure(double openingAngle, double currentAngle, int elapsedTicks)
-    {
-        double remaining = Math.Clamp(1 - elapsedTicks * Rules.Dt / 3, 0, 1);
-        double surprise = (CombatSystem.FlankFactor(openingAngle) - 1) * remaining;
-        return Math.Max(1 + surprise, CombatSystem.FlankFactor(currentAngle));
-    }
-
     // Shared by all enemy regiments. Claim in stable order each tick, keeping
     // at least the movement controller's friendly spacing between attackers.
     internal struct AttackSlots
@@ -88,6 +77,16 @@ internal sealed partial class FlexibleMarch
             s.OpeningFacing = unit.Companies?[s.Company].Facing ?? unit.Facing;
         }
         s.LastFightContact = tick;
+        unit.LastExchangePoint=s.Position;
+        unit.LastExchangeTick=tick;
+    }
+
+    internal int LocalFighters(Vec2 point)
+    {
+        int count=0;
+        foreach (var s in Fighters)
+            if ((s.Position-point).LengthSquared<=100) count++;
+        return count;
     }
 
     private int exchangeLosses;
@@ -123,7 +122,6 @@ internal sealed partial class FlexibleMarch
         private int nextMatch, nextGroup;
         private bool committed;
         private const int RefreshTicks = 4;
-        private const double PerFighter = 2.75;
         private const double FullFront = 120;
 
         private static bool InMelee(Regiment u) => u.NonCombatant || u.Effective &&
@@ -147,8 +145,10 @@ internal sealed partial class FlexibleMarch
         private void Retain(BattleSimulation battle)
         {
             int tick = battle.Tick;
-            // CavalrySystem validates pursuit orders and routing state before admission.
-            committed = (pursuit || InMelee(left.unit) && InMelee(right.unit)) &&
+            // Foot pursuit keeps its timers. Mounted pursuit has a separate
+            // contact front and casualty budget, using the same duel rules.
+            committed = (pursuit || InMelee(left.unit) && InMelee(right.unit) ||
+                left.PursuingOnFoot(right) || right.PursuingOnFoot(left)) &&
                 left.unit.ChargeImpactTick!=tick && right.unit.ChargeImpactTick!=tick;
             // A movement order interrupts only that side's outgoing attacks.
             // Its opponent keeps the original timer while the pair stays in reach.
@@ -178,10 +178,10 @@ internal sealed partial class FlexibleMarch
         {
             if (forward.Count+reverse.Count==0) return;
             bool grouped=battle.Rules.InfantryMelee!=InfantryMeleeMode.Exchanges;
-            if (grouped && battle.Tick<nextGroup) return;
-            if (grouped) nextGroup=battle.Tick+20;
-            forward.Resolve(battle,grouped);
-            reverse.Resolve(battle,grouped);
+            int due=grouped ? nextGroup : 0;
+            forward.Resolve(battle,reverse,true,due);
+            reverse.Resolve(battle,forward,false,due);
+            if (grouped && battle.Tick>=nextGroup) nextGroup=battle.Tick+20;
         }
 
         private void Apply(BattleSimulation battle)
@@ -200,7 +200,7 @@ internal sealed partial class FlexibleMarch
         // consumes that attack nor grants a free counter against each opponent.
         private sealed class Direction(FlexibleMarch side, FlexibleMarch enemy, Role role)
         {
-            private readonly record struct Strike(Soldier Attacker, Soldier Target, int Due, int Rank);
+            private readonly record struct Strike(Soldier Attacker, Soldier Target);
             private readonly List<Strike> strikes = new();
             private readonly double[] weights = new double[CompanyCount];
             private readonly List<Soldier> casualties = new();
@@ -208,14 +208,14 @@ internal sealed partial class FlexibleMarch
             private bool enabled;
             public int Count => strikes.Count;
 
-            private static int Next(BattleSimulation battle) =>
-                battle.Tick + 10 + (int)(battle.Random.NextDouble()*21);
-
             private int Reserve(Soldier a, Soldier b, int tick)
             {
                 int rank=b.Incoming.Claim(a.Position,tick,a.Spacing);
                 if (rank==0) return 0;
                 a.ExchangeTick=tick;
+                a.ExchangeRegiment=enemy.Id;
+                a.ExchangeIdentity=b.Identity;
+                a.ExchangeRank=rank;
                 if (side.DefendingAgainst(enemy))
                 {
                     a.MeleeOpponent=b;
@@ -228,6 +228,7 @@ internal sealed partial class FlexibleMarch
 
             public void Retain(int tick, bool committed)
             {
+                ready=0;
                 enabled=committed && (role!=Role.Melee || CanStrike(side.unit));
                 if (!enabled) { strikes.Clear(); return; }
                 int kept=0;
@@ -239,7 +240,7 @@ internal sealed partial class FlexibleMarch
                     if (a.ExchangeTick==tick || !side.IsSurvivor(a) || !enemy.IsSurvivor(b) ||
                         !side.InReach(a,b)) continue;
                     int rank=Reserve(a,b,tick);
-                    if (rank!=0) strikes[kept++]=strike with { Rank=rank };
+                    if (rank!=0) strikes[kept++]=strike;
                 }
                 strikes.RemoveRange(kept,strikes.Count-kept);
             }
@@ -256,77 +257,121 @@ internal sealed partial class FlexibleMarch
                     if (a.ExchangeTick==tick || side.RunningIn(a) || a.Position.X<bounds.MinX-extra || a.Position.X>bounds.MaxX+extra ||
                         a.Position.Y<bounds.MinY-extra || a.Position.Y>bounds.MaxY+extra) continue;
                     if (enemy.OpenTarget(a,tick) is not { } b) continue;
-                    int rank=Reserve(a,b,tick);
-                    int due=battle.Rules.InfantryMelee==InfantryMeleeMode.Exchanges ? Next(battle) : 0;
-                    strikes.Add(new(a,b,due,rank));
+                    if (Reserve(a,b,tick)==0) continue;
+                    a.ExchangeDue=-1;
+                    strikes.Add(new(a,b));
                 }
             }
 
-            public void Resolve(BattleSimulation battle, bool grouped)
+            // Profile values are shared by all files of a company fighting
+            // this enemy. They expire each tick, including after a rout.
+            private readonly DuelSkill[] profiles=new DuelSkill[CompanyCount];
+            private int ready;
+            private DuelSkill Skill(BattleSimulation battle,Soldier s,Soldier opponent)
             {
+                int bit=1<<s.Company;
+                if ((ready&bit)==0)
+                {
+                    profiles[s.Company]=DuelRules.Profile(battle,side.unit,enemy.unit,s.Company);
+                    ready|=bit;
+                }
+                double angle=Vec2.AngleTo(s.Position,opponent.Position);
+                double position=side.unit.SquareIntact ? 0 : DuelRules.Position(
+                    Math.Abs(Vec2.AngleDelta(s.OpeningFacing,angle)),
+                    Math.Abs(Vec2.AngleDelta(s.Facing,angle)),battle.Tick-s.FightStarted);
+                return profiles[s.Company] with {
+                    Position=position, Outnumbered=DuelRules.Outnumbered(s.Incoming.CountAt(battle.Tick))
+                };
+            }
+
+            public void Resolve(BattleSimulation battle,Direction other,bool first,int groupDue)
+            {
+                bool grouped=groupDue>0;
                 Span<double> rolls=stackalloc double[CompanyCount*CompanyCount];
                 if (grouped) rolls.Fill(-1);
                 int tick=battle.Tick;
-                var u=side.unit;
-                var target=enemy.unit;
-                double tired=1-.30*Math.Clamp(u.Fatigue/100,0,1);
-                double pursuitChance=role switch
+                foreach (var strike in strikes)
                 {
-                    Role.Pursuer=>battle.Rules.PursuitDamage*CavalrySystem.PursuitPower(u),
-                    Role.Fugitive=>battle.Rules.PursuitResistance*battle.Rules.RoutingMeleeFactor*(.3+u.Cohesion/100),
-                    _=>0
-                };
-                for (int i=0;i<strikes.Count;i++)
-                {
-                    var strike=strikes[i];
-                    if (!grouped && tick<strike.Due) continue;
                     var a=strike.Attacker;
                     var b=strike.Target;
-                    double weight=AttackWeight(strike.Rank);
-                    double chance,pressure;
-                    if (role==Role.Melee)
-                    {
-                        double bearing=Vec2.AngleTo(b.Position,a.Position);
-                        double flank=target.SquareIntact ? 1 : Exposure(
-                            Math.Abs(Vec2.AngleDelta(b.OpeningFacing,bearing)),
-                            Math.Abs(Vec2.AngleDelta(b.Facing,bearing)),tick-b.FightStarted);
-                        var hit=battle.Combat.MeleeWithExposure(u,target,1<<a.Company,flank);
-                        chance=weight*Math.Min(.40,hit.Power/u.Strength*PerFighter*u.Archetype.MeleeDamage*tired);
-                        pressure=weight*hit.Shock/FullFront;
-                        battle.Metrics.MeleeExchanges++;
-                        if (strike.Rank==2) battle.Metrics.SecondaryAttacks++;
-                        if (strike.Rank==3) battle.Metrics.ThirdAttacks++;
-                    }
-                    else
-                    {
-                        chance=weight*pursuitChance;
-                        pressure=weight*(role==Role.Pursuer ? .8 : battle.Rules.RoutingMeleeFactor*.5)/u.MaximumStrength;
-                        battle.Metrics.PursuitExchanges++;
-                    }
+                    bool mutual=b.ExchangeTick==tick && b.ExchangeRegiment==side.Id && b.ExchangeIdentity==a.Identity;
+                    // The forward pass owns reciprocal pairs. Every other
+                    // attacker keeps a separate, one-sided opportunity.
+                    if (mutual && !first) continue;
+                    if (grouped) a.ExchangeDue=groupDue;
+                    else if (a.ExchangeDue<0)
+                        a.ExchangeDue=mutual && b.ExchangeDue>=0 ? b.ExchangeDue : Next(battle);
+                    if (mutual) b.ExchangeDue=a.ExchangeDue;
+                    var odds=DuelRules.Compare(battle.Rules,Skill(battle,a,b),other.Skill(battle,b,a),mutual);
+                    a.ExchangeOdds=odds;
+                    if (mutual) b.ExchangeOdds=odds.Reverse();
+                    if (tick<a.ExchangeDue) continue;
+
                     double roll;
                     if (grouped)
                     {
                         int segment=a.Company*CompanyCount+b.Company;
                         roll=rolls[segment]<0 ? battle.Random.NextDouble() : rolls[segment];
-                        rolls[segment]=roll<chance ? roll-chance+1 : roll-chance;
+                        double remainder=roll-odds.Chance-odds.CounterChance;
+                        rolls[segment]=remainder<0 ? remainder+1 : remainder;
+                        a.ExchangeDue=tick+20;
                     }
                     else
                     {
                         roll=battle.Random.NextDouble();
-                        strikes[i]=strike with { Due=Next(battle) };
+                        a.ExchangeDue=Next(battle);
                     }
-                    // All strikes are simultaneous. Credit a fallen soldier
-                    // only once even if two different regiments hit them.
-                    bool killed=roll<chance && b.CasualtyTick!=tick &&
-                        (role!=Role.Pursuer || enemy.AllowPursuitLoss(tick));
-                    if (killed)
+
+                    // Disjoint intervals on ONE draw. If the victim has
+                    // already fallen there is no replacement or second roll.
+                    Record(battle,a,b,odds,roll,0,grouped);
+                    if (mutual)
                     {
-                        b.CasualtyTick=tick;
-                        casualties.Add(b);
+                        b.ExchangeDue=a.ExchangeDue;
+                        other.Record(battle,b,a,odds.Reverse(),roll,odds.Chance,grouped);
                     }
-                    shock+=pressure;
-                    weights[b.Company]+=pressure+(killed ? 1 : 0);
                 }
+            }
+
+            private static int Next(BattleSimulation battle) =>
+                battle.Tick+DuelRules.Interval(battle.Random.NextDouble());
+
+            private void Record(BattleSimulation battle,Soldier a,Soldier b,DuelOdds odds,
+                double roll,double start,bool grouped)
+            {
+                int tick=battle.Tick;
+                var u=side.unit;
+                battle.Metrics.ObserveStrike?.Invoke(u.Id,odds);
+                bool hit=roll>=start && roll<start+odds.Chance;
+                bool killed=hit && b.CasualtyTick!=tick && (role!=Role.Pursuer || enemy.AllowPursuitLoss(tick));
+                string kind=role switch { Role.Pursuer=>"Pursuit", Role.Fugitive=>"Resistance", _=>"Melee" };
+                string outcome=killed ? "Kill" : !hit ? "Miss" :
+                    b.CasualtyTick==tick ? "Already killed" : "Pursuit limit";
+                a.LastAttack=new(tick,kind,enemy.Id,b.Identity,a.ExchangeRank,odds.Chance,roll,outcome,grouped,odds,start);
+                if (killed)
+                {
+                    b.CasualtyTick=tick;
+                    casualties.Add(b);
+                }
+                double pressure;
+                if (role==Role.Melee)
+                {
+                    // Shock affects morale only, never the probability of a kill.
+                    double state=battle.Rules.MoraleEnabled ? MoraleSystem.MeleeEffectiveness(u,battle.Rules) : 1;
+                    double forest=battle.Rules.SpecialistsEnabled ?
+                        1+(u.Archetype.ForestMeleeShock-1)*SpecialistSystem.WoodlandSkill(u.ForestCover) : 1;
+                    pressure=u.Archetype.MeleeShock*state*forest*(1-.3*odds.Opponent.Position)/FullFront;
+                    battle.Metrics.MeleeExchanges++;
+                    if (a.ExchangeRank==2) battle.Metrics.SecondaryAttacks++;
+                    if (a.ExchangeRank==3) battle.Metrics.ThirdAttacks++;
+                }
+                else
+                {
+                    pressure=(role==Role.Pursuer ? .8 : battle.Rules.RoutingMeleeFactor*.5)/u.MaximumStrength;
+                    battle.Metrics.PursuitExchanges++;
+                }
+                shock+=pressure;
+                weights[b.Company]+=pressure+(killed ? 1 : 0);
             }
 
             public void Apply(BattleSimulation battle)

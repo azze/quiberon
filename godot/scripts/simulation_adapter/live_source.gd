@@ -1,5 +1,5 @@
 extends RefCounted
-## Live adapter implements the replay clock's frame-pair contract, without files.
+## Native simulation and read-only replays share the frame-pair contract.
 ## Native Godot collections are copied into presentation DTOs only at tick changes.
 const Frame=preload("res://scripts/battle_frame.gd")
 class LiveMetadata extends RefCounted:
@@ -40,7 +40,13 @@ var choices: Array=[]
 var rules: Dictionary={}
 var completion_rule: String=""
 var seed: int=17
-func attach(unit_count: int=8, terrain: bool=false, march: bool=false, scenario_id: String="movement",enable_dynamics: bool=true,battle_seed: int=17,custom_json: String="") -> bool:
+var replay_end: int=-1
+var bookmarks: Array=[]
+var seek_target: int=-1
+var pause_target: int=-1
+func replay_finished() -> bool:
+    return replay_end>=0 and (tick>=replay_end or source.error!="")
+func attach(unit_count: int=8, terrain: bool=false, march: bool=false, scenario_id: String="movement",enable_dynamics: bool=true,battle_seed: int=17,custom_json: String="", draft: String="") -> bool:
     if not ClassDB.class_exists("CSharpScript"):
         error="Live mode needs Godot 4.7.2 .NET. Launch with: bash tools/godot.sh";return false
     var assembly: String="res://.godot/mono/temp/bin/Debug/Quiberon.dll"
@@ -49,12 +55,16 @@ func attach(unit_count: int=8, terrain: bool=false, march: bool=false, scenario_
     var script: Script=load("res://scripts/simulation_adapter/LiveSimulationBridge.cs")
     if script==null or not script.can_instantiate():error="C# bridge unavailable; build godot/Quiberon.csproj.";return false
     backend=script.new();count=unit_count;with_terrain=terrain;scenario=scenario_id;dynamics=enable_dynamics;seed=battle_seed
-    if scenario=="campaign":
+    if scenario=="native-replay":
+        if not backend.InitializeReplay(custom_json):error=backend.SetupError;return false
+        replay_end=backend.ReplayEndTick()
+        bookmarks=backend.ReplayBookmarks()
+    elif scenario=="campaign":
         if not backend.InitializeCampaign():error="No prepared campaign encounter.";return false
     elif scenario=="custom":
         if not backend.InitializeCustom(custom_json):error=backend.SetupError;return false
     elif scenario=="movement":backend.InitializeScenario(count,with_terrain,seed)
-    elif not backend.InitializeCombatScenario(scenario,seed,dynamics):error="Unknown combat scenario: "+scenario;return false
+    elif not backend.InitializeCombatScenario(scenario,seed,dynamics,draft):error="Unknown combat scenario: "+scenario;return false
     synchronize()
     if march and not combat_enabled:backend.StartBenchmarkMarch()
     return true
@@ -64,13 +74,16 @@ func synchronize() -> void:
     combat_enabled=backend.IsCombatEnabled();result="";events.clear()
     morale_enabled=backend.IsMoraleEnabled();cavalry_enabled=backend.IsCavalryEnabled();rules=backend.GetRuleInfo();choices=backend.GetScenarioChoices()
     source=LiveMetadata.new();source.title="C# · "+backend.GetScenarioName()
+    if replay_end>=0:
+        source.times=[0.,replay_end*.1]
+        playing=false
     source.seed_text=str(seed)
     var data: Dictionary=backend.GetTerrainDefinition()
     source.terrain=Frame.TerrainData.new();source.terrain.size=data.size;source.terrain.hills=data.hills;source.terrain.forests=data.forests;source.terrain.environment=data.get("environment",{});source.terrain.canonical_grid=data.get("canonical_grid",{})
     infos.clear();formations.clear()
     for row in backend.GetRegimentDefinitions():
         var info:=Frame.RegimentInfo.new()
-        info.id=row.id;info.army=row.army;info.name=row.name;info.archetype=row.archetype;info.category=row.category
+        info.id=row.id;info.army=row.army;info.name=row.name;info.archetype=row.archetype;info.visual_profile=row.visual_profile;info.category=row.category
         info.commander=row.commander;info.maximum=row.maximum;info.symbol=row.symbol;info.faction=row.faction;info.guns=row.guns;info.accent=Color.WHITE
         info.charge_max_speed=row.charge_max_speed
         info.weapon_id=row.weapon_id;info.canister_range=row.canister_range;info.magazine_capacity=row.magazine_capacity
@@ -112,6 +125,7 @@ func frame(data: Dictionary) -> Frame:
         u.full_strength_models=row.get("full_strength_models",false)
         u.march_facings=row.get("march_facings",PackedFloat32Array())
         u.march_identities=row.get("march_identities",PackedInt32Array())
+        u.march_posts=row.get("march_posts",PackedByteArray())
         u.crew_positions=row.get("crew_positions",PackedVector2Array())
         u.crew_facings=row.get("crew_facings",PackedFloat32Array())
         u.crew_identities=row.get("crew_identities",PackedInt32Array())
@@ -130,6 +144,10 @@ func frame(data: Dictionary) -> Frame:
         result.units[u.info.id]=u
     for row in data.get("projectiles",[]):
         var p:=Frame.ShotState.new();p.id=row.id;p.position=row.position;p.velocity=row.velocity;p.height=row.height;p.ground=source.terrain.elevation(p.position);p.energy=row.energy;p.bounces=row.bounces;p.type=row.get("type","round_shot");result.shots[p.id]=p
+        if p.type=="canister":
+            p.muzzle=row.muzzle
+            p.half_angle=row.half_angle
+            p.canister_range=row.canister_range
     return result
 func refresh() -> void:
     tick=backend.GetTick();alpha=backend.GetAlpha();backlog=backend.GetBacklogSeconds();tick_ms=backend.GetTickMilliseconds()
@@ -141,19 +159,43 @@ func refresh() -> void:
             e.has_position=true;e.position=row.position;e.facing=row.facing;e.width=row.width;e.duration=row.duration
             e.unit_id=row.unit_id;e.target_id=row.target_id;e.losses=row.losses;events.append(e)
     result=backend.GetResult();completion_rule=backend.GetCompletionRule()
-    if result!="":playing=false;current=following;alpha=0
+    if replay_end>=0:source.error=backend.ReplayError
+    if result!="" or replay_finished():playing=false;current=following;alpha=0
     time=lerpf(current.time,following.time,alpha)
 func advance(delta: float) -> bool:
-    backend.Advance(maxf(0,delta),speed,playing);refresh();return true
+    backend.Advance(maxf(0,delta),speed,playing);refresh()
+    if pause_target>=0 and tick>=pause_target:
+        playing=false;pause_target=-1;current=following;alpha=0;time=current.time
+    return source.error==""
+
+func begin_seek(target: int,stop: int=-1) -> void:
+    playing=false
+    seek_target=clampi(target,0,replay_end)
+    pause_target=stop
+
+func pump_seek(cancel: bool=false) -> bool:
+    if cancel:
+        backend.CancelReplaySeek()
+        pause_target=-1
+    elif not backend.SeekReplay(seek_target,pause_target) and backend.IsSeeking():
+        return false
+    seek_target=-1
+    cached_tick=-1
+    refresh()
+    current=following;alpha=0;time=current.time
+    playing=pause_target>tick and not replay_finished()
+    if not playing:pause_target=-1
+    return true
 func single_step() -> void:
-    playing=false;backend.SingleStep();refresh()
+    playing=false;pause_target=-1;backend.SingleStep();refresh()
     # Debug stepping displays the completed tick, including discrete orders and
     # formations, rather than leaving the inspector one interpolation tick back.
     current=following;alpha=0;time=current.time
 func warm_start(ticks: int) -> void:
     backend.WarmStart(ticks);cached_tick=-1;refresh();current=following;alpha=0;time=current.time
 func restart() -> bool:
-    var was_playing: bool=playing or result!=""
+    seek_target=-1;pause_target=-1
+    var was_playing: bool=playing or result!="" or replay_finished()
     backend.ResetBattle();cached_tick=-1;refresh();playing=was_playing;return true
 func start_deployed_battle() -> bool:
     if not backend.StartDeployedBattle():return false

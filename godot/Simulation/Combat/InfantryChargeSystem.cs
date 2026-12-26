@@ -25,6 +25,10 @@ public sealed class InfantryChargeSystem(BattleSimulation battle)
         { Cancel(u); return destination; }
         if (u.InfantryChargeTargetId is not null && u.InfantryChargeTargetId != target.Id) Cancel(u);
         u.InfantryChargeTargetId = target.Id;
+        // A running fight is still contact, even if the two centres drift
+        // far enough apart to look like a fresh charge run.
+        if (!u.InfantryCharging && target.State==MoraleState.Routing && battle.Combat.IsEngaged(u,target))
+            return destination;
         if (!u.InfantryCharging && u.ChargeReady && u.ChargeCooldown <= 0 && destination is not null && (target.Position-u.Position).Length <= r.InfantryChargeRange &&
             CavalrySystem.Gap(u,target) >= r.InfantryChargeMinRun && Math.Abs(Vec2.AngleDelta(u.Facing,Vec2.AngleTo(u.Position,target.Position))) < .7)
         {
@@ -57,12 +61,12 @@ public sealed class InfantryChargeSystem(BattleSimulation battle)
         double density=u.Formation==Formation.Skirmish?.25:u.Formation==Formation.Column?.6:1,cover=battle.Combat.ForestCover(u);
         double terrain=Math.Max(.2,1-.45*cover*density);
         terrain/=1+Math.Max(0,battle.Terrain.Elevation(target.Position)-battle.Terrain.Elevation(u.Position))/Math.Max(10,(target.Position-u.Position).Length)*2;
-        double skill=SpecialistSystem.WoodlandSkill(cover),forestPower=u.SpecialistsEnabled?1+(u.Archetype.ForestMeleeDamage-1)*skill:1;
+        double skill=SpecialistSystem.WoodlandSkill(cover),forestPower=u.SpecialistsEnabled?1+(u.Archetype.ForestImpact-1)*skill:1;
         double forestShock=u.SpecialistsEnabled?1+(u.Archetype.ForestMeleeShock-1)*skill:1;
-        double power=u.Strength*r.InfantryChargeDamage*momentum*u.Archetype.Melee*MoraleSystem.MeleeEffectiveness(u,r)*flank*terrain*forestPower;
+        double power=u.Strength*r.InfantryChargeDamage*momentum*u.Archetype.Impact*MoraleSystem.MeleeEffectiveness(u,r)*flank*terrain*forestPower;
         if(u.Formation==Formation.Skirmish)power*=.65;
         double boost=CommanderSystem.ChargeShock(u,target,momentum,false),shock=r.InfantryChargeShock*momentum*flank*terrain*forestShock*boost;
-        int losses=battle.Combat.ScaleCasualties((int)(power*(.8+.4*battle.Random.NextDouble())),u.Archetype.MeleeDamage),before=target.Strength;
+        int losses=battle.Combat.ScaleCasualties((int)(power*(.8+.4*battle.Random.NextDouble())),u.Archetype.ImpactLossScale),before=target.Strength;
         Span<double> victims = stackalloc double[4];
         victims.Clear();
         if (localShare.HasValue)

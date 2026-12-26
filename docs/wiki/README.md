@@ -9,8 +9,10 @@ recordings and migration references.
 | Page | Start here when you need to |
 | --- | --- |
 | [Architecture and code map](architecture.md) | Identify the owner of a mechanic, trace an order or snapshot, or find the renderer and replay entry points |
+| [Native battle replays](../../godot/NATIVE_REPLAYS.md) | Open Last battle, bookmark a regiment, rewind, verify recordings headlessly and inspect riders at a chosen tick |
 | [Gameplay and AI decisions](gameplay-and-ai.md) | Work on formations, morale, charges, artillery, visibility, objective assaults, or crossing stalls |
 | [Independent companies and squadrons](company-trial.md) | Play the farmhouse test and track the five development phases |
+| [Opposed duels](duels.md) | Read the F4 odds, compare losses and reproduce the isolated gunner test |
 | [Melee overhaul roadmap](melee-roadmap.md) | Review angled charge measurements and track company movement, soldier contact and casualty experiments |
 | [Movement and combat cleanup](movement-combat-cleanup.md) | Current movement, melee, canister, campaign outcomes and performance |
 | [Movement and combat audit](simulation-audit.md) | Check which controller and casualty rules a mode uses, reproduce edge cases and compare cleanup work against fixed-seed baselines |

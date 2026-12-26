@@ -3,6 +3,7 @@ extends AcceptDialog
 signal action_requested(action: String)
 var report: Dictionary={}
 var campaign_button: Button
+var save_replay: Button
 var sandbox_buttons: Array[Button]=[]
 var summary: Label
 var table: Tree
@@ -41,6 +42,8 @@ func _ready() -> void:
     for spec in [["Restart","restart"],["New seed","rematch"],["Edit setup","setup"],["Main menu","menu"]]:
         var key: String=spec[1];button(actions,spec[0],func():hide();action_requested.emit(key))
     button(actions,"Export report",func():file.popup_centered_ratio(.8))
+    save_replay=Button.new();save_replay.text="Save replay";save_replay.visible=false;actions.add_child(save_replay)
+    save_replay.pressed.connect(func():action_requested.emit("save-replay"))
     campaign_button=Button.new();campaign_button.text="Continue campaign";actions.add_child(campaign_button);campaign_button.visible=false;campaign_button.pressed.connect(func():hide();action_requested.emit("campaign:continue"))
     file=FileDialog.new();file.access=FileDialog.ACCESS_FILESYSTEM;file.file_mode=FileDialog.FILE_MODE_SAVE_FILE;file.current_file="battle-report.json";file.filters=PackedStringArray(["*.json ; Battle report"]);add_child(file)
     file.file_selected.connect(func(path):
@@ -91,6 +94,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
     elif event.keycode in [KEY_F5,KEY_F6,KEY_F7]:
         hide();action_requested.emit({KEY_F5:"restart",KEY_F6:"rematch",KEY_F7:"setup"}[event.keycode]);get_viewport().set_input_as_handled()
 
-func set_campaign(active: bool,finished: bool) -> void:
+func set_campaign(active: bool,finished: bool,can_save: bool=false,read_only: bool=false) -> void:
     campaign_button.visible=active;campaign_button.disabled=not finished
-    for b in sandbox_buttons:b.visible=not active
+    save_replay.visible=can_save
+    for b in sandbox_buttons:b.visible=not active and not read_only

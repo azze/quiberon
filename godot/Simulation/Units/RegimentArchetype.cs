@@ -7,19 +7,21 @@ public sealed record RegimentArchetype(string Id, string Name, string Faction, s
     int Strength, double Speed, double TurnRate, IReadOnlyList<Formation> Formations, Formation DefaultFormation,
     double InitialMorale = 85, double ForestSlow = 1, double ForestLoss = 1, double SlopeLoss = 1,
     double Recovery = 1, double LimberSeconds = 0, double SetupSeconds = 0, int Guns = 0,
-    WeaponProfile? Weapon = null, double Discipline = 1, double Melee = 1,
+    WeaponProfile? Weapon = null, double Discipline = 1, int MeleeSkill = 10, int WoodlandMelee = 0,
     double ShockResistance = 1, double ChargeSpeed = 1, double Pursuit = 1,
-    double MeleeDamage = 1, double MeleeShock = 1, string Trait = "", string Ability = "",
+    double ImpactLossScale = 1, double MeleeShock = 1, string Trait = "", string Ability = "",
     double Concealment = 1, double ForestFire = 1, double ForestVision = 1, double ForestAim = 1,
-    double ForestAccuracy = 1, double ForestMeleeDamage = 1, double ForestMeleeShock = 1, double ProjectilePower = 1,
+    double ForestAccuracy = 1, double ForestImpact = 1, double ForestMeleeShock = 1, double ProjectilePower = 1,
     string Role = "", bool CampaignCore = false, string CampaignName = "", IReadOnlyList<string>? Tags = null,
     double ManoeuvreLoss = 1, double FormationTime = 1, double DefensiveResolve = 1,
-    double Impact = 1, double CanisterRange = 0, double? LooseVolleyParticipation = null)
+    double Impact = 1, double CanisterRange = 0, double? LooseVolleyParticipation = null, string? VisualProfile = null)
 {
+    internal double MeleeRating => MeleeSkill / 10.0;
     public bool MeleeOnly => Category == UnitCategory.Infantry && Weapon is null && Role == "assault";
     public bool Citizen => Tags?.Contains("citizen") == true;
     public bool Skirmisher => Role is "skirmisher" or "rifles";
-    internal bool LightDetachment => Skirmisher && Formations.Count == 1 && Formations[0] == Formation.Skirmish;
+    internal bool RifleDetachment => Skirmisher && Weapon?.Id is "rifle" or "girardoni";
+    internal bool LightDetachment => Skirmisher && Formations.Contains(Formation.Skirmish);
     public string DisplayName => CampaignName.Length > 0 ? CampaignName : Name;
 }
 
@@ -39,7 +41,7 @@ public static class Archetypes
     };
 
     internal static Formation? NormalizeLooseFormation(RegimentArchetype archetype, Formation? formation) =>
-        archetype.LightDetachment && (formation is Formation.Line or Formation.Column) ? Formation.Skirmish : formation;
+        archetype.LightDetachment && formation is Formation.Line or Formation.Column && !archetype.Formations.Contains(formation.Value) ? Formation.Skirmish : formation;
     private static Dictionary<string, RegimentArchetype> Load()
     {
         using var stream = typeof(Archetypes).Assembly.GetManifestResourceStream(ResourceName)

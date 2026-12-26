@@ -79,9 +79,20 @@ public sealed class CavalrySystem(BattleSimulation battle)
         double front=Clamp(1-target.DefenceAngle(attacker.Position)/(Math.PI/3));
         return front*Clamp(1-target.Speed/1.5)*Clamp(((target.FacingCompany(attacker.Position)?.Cohesion ?? target.Cohesion)-40)/50);
     }
-    public bool CanPursue(Regiment u,Regiment target)=>u.Effective && target.Active && target.State==MoraleState.Routing &&
+    private static bool PursuitOrder(Regiment u, Regiment target) =>
+        u.Effective && target.Active && target.State==MoraleState.Routing &&
         u.Order.Kind is OrderKind.Attack or OrderKind.Advance or OrderKind.Charge or OrderKind.Pursue &&
-        (target.Id==u.TargetId || target.Id==u.Order.TargetId) && u.Cohesion>=battle.Rules.PursuitMinCohesion && u.Fatigue<battle.Rules.PursuitMaxFatigue;
+        (target.Id==u.TargetId || target.Id==u.Order.TargetId);
+
+    public bool CanPursue(Regiment u,Regiment target)
+    {
+        if (!PursuitOrder(u,target)) return false;
+        // A single loss must not repeatedly switch a chase off and back on.
+        // The grace band belongs only to an established chase of this target.
+        double margin = u.CavalryState==CavalryState.Pursuit && u.CavalryTargetId==target.Id ? 5 : 0;
+        return u.Cohesion>=battle.Rules.PursuitMinCohesion-margin &&
+               u.Fatigue<battle.Rules.PursuitMaxFatigue+margin;
+    }
     public void Cancel(Regiment u,string reason="Order or target changed")
     {
         if(u.CavalryState==CavalryState.Charging)
@@ -124,6 +135,13 @@ public sealed class CavalrySystem(BattleSimulation battle)
         if(battle.Ai.LimitPursuit(u,target))return u.AiRetreatGoal;
         if(battle.Ai.Autonomous(u) && u.CavalryState==CavalryState.Melee && battle.Time-u.ChargeMeleeSince>CommanderSystem.Policy(u).DisengageSeconds && target.State!=MoraleState.Routing && (u.Cohesion<50 || target.Strength>u.Strength*CommanderSystem.Policy(u).Overmatch)){Recoil(u,target);return u.RecoilGoal;}
         double distance=(target.Position-u.Position).Length,clearance=Gap(u,target);
+        // An effective opponent still tying down this regiment takes precedence.
+        // Keep the pursuit order so it resumes when the last real front clears.
+        if (u.CavalryState==CavalryState.Melee && !target.Effective && battle.Combat.HasEffectiveFront(u))
+        {
+            u.PursuitId=null;
+            return null;
+        }
         if(CanPursue(u,target))
         {
             u.PursuitId=target.Id;
@@ -136,12 +154,27 @@ public sealed class CavalrySystem(BattleSimulation battle)
                 u.PursuitSpeedLimit=Math.Max(0,velocity.Dot(axis))+Math.Max(0,clearance-.25)/Rules.Dt;
                 return target.Position;
             }
-            if(u.CavalryState==CavalryState.Pursuit)
-            {Emit("pursuit_end",u,target,"Contact lost; closing distance");u.CavalryState=CavalryState.Approach;u.ChargeMomentum=0;}
+            if(u.CavalryState==CavalryState.Pursuit) ClosePursuitGap(u,target);
+        }
+        else if (target.State==MoraleState.Routing && u.CavalryState!=CavalryState.Recoil)
+        {
+            // Keep the order, but don't fall back to marching at the fugitives'
+            // moving centre. Dress here once, then wait for recovery.
+            if (u.CavalryState!=CavalryState.Reforming)
+            {
+                const string reason="Too disorganized or tired to pursue";
+                Cancel(u,reason);
+                u.StateReason=reason;
+                u.CavalryTargetId=target.Id;
+                u.CavalryState=CavalryState.Reforming;
+                u.CavalryRetreatUntil=battle.Time;
+                battle.March(u.Id)?.RegroupHere();
+            }
+            return null;
         }
         else if(u.CavalryState==CavalryState.Pursuit)
         {
-            Emit("pursuit_end",u,target,"Target rallied or cavalry too disorganized/tired");
+            Emit("pursuit_end",u,target,"Target rallied");
             u.CavalryState=u.Touching(target)?CavalryState.Melee:CavalryState.Approach;u.ChargeMomentum=0;u.PursuitId=null;
         }
         if(u.CavalryState==CavalryState.Recoil)
@@ -155,7 +188,7 @@ public sealed class CavalrySystem(BattleSimulation battle)
         }
         if(u.CavalryState==CavalryState.Reforming)
         {if(battle.Time<u.CavalryRetreatUntil)return null;u.CavalryState=CavalryState.Approach;}
-        if(u.CavalryState==CavalryState.Melee && !u.Touching(target) && !battle.Combat.IsEngaged(u,target))u.CavalryState=CavalryState.Approach;
+        if(u.CavalryState==CavalryState.Melee && !battle.Combat.HasEffectiveFront(u))u.CavalryState=CavalryState.Approach;
         if(u.CavalryState==CavalryState.Charging)
         {
             bool spentRun = UsesGaits(u, r) && u.ChargeRunLimit > 0 && u.ChargeDistance >= u.ChargeRunLimit;
@@ -248,7 +281,7 @@ public sealed class CavalrySystem(BattleSimulation battle)
         {
             battle.Metrics.FailedCharges++;u.AdjustCohesion(-14*momentum*ready*(UpgradeSystem.Has(u,"controlled_charge")?UpgradeSystem.T("controlled_disorder"):1));u.Morale=Math.Max(0,u.Morale-6*momentum*ready);
         }
-        u.ChargeResult=failed?"prepared front":success && target.Effective?"breakthrough":"exposed formation";
+        u.ChargeResult=failed?"prepared front":success && target.Effective?"formation disrupted":"exposed formation";
         bool closing=!failed && battle.March(u.Id)?.FinishingCharge(target.Id)==true;
         Emit("charge_impact",u,target,closing
             ? $"Charge connects, momentum {momentum:P0}. Riders still closing."
@@ -256,6 +289,14 @@ public sealed class CavalrySystem(BattleSimulation battle)
         if(failed)Recoil(u,target);
         else if(success)Emit("breakthrough",u,target,"Formation disrupted by charge");
     }
+    private void ClosePursuitGap(Regiment u,Regiment target)
+    {
+        Emit("pursuit_end",u,target,"Contact lost; closing distance");
+        u.CavalryState=CavalryState.Approach;
+        u.ChargeMomentum=0;
+        u.PursuitSpeedLimit=null;
+    }
+
     private void EnterPursuit(Regiment u,Regiment target)
     {
         if(u.CavalryState!=CavalryState.Pursuit)Emit("pursuit_start",u,target,$"Pursuing broken {target.Name}");
@@ -281,7 +322,7 @@ public sealed class CavalrySystem(BattleSimulation battle)
                     if (u.HitsToChargeSuccess>0 && (u.HitsToChargeSuccess-=losses)<=0)
                     {
                         battle.Metrics.ChargeSuccesses++;
-                        u.ChargeResult="breakthrough";
+                        if (u.ChargeResult!="line pierced") u.ChargeResult="formation disrupted";
                         Emit("breakthrough",u,target,"Formation disrupted by charge");
                     }
                 }
@@ -291,21 +332,21 @@ public sealed class CavalrySystem(BattleSimulation battle)
             u.ChargeContactAt=battle.Time;
             if(CanPursue(u,target))
             {
+                // Earlier pairs in this pass may already have established a live fight.
+                if (battle.Combat.EngagingThisTick(u)) return true;
                 // Physical contact identifies the fugitive even if a narrow
                 // ridge concealed its centre before this movement phase.
                 u.CavalryTargetId=target.Id;u.PursuitId=target.Id;
                 EnterPursuit(u,target);
                 return true;
             }
-            if(u.CavalryState is not (CavalryState.Recoil or CavalryState.Reforming))
+            // A paused chase must not grant immunity against fresh attackers.
+            if(u.CavalryState!=CavalryState.Recoil && (u.CavalryState!=CavalryState.Reforming ||
+                target.Effective && battle.Time>=u.CavalryRetreatUntil))
             {if(u.CavalryState!=CavalryState.Melee)u.ChargeMeleeSince=battle.Time;u.CavalryState=CavalryState.Melee;}
             return false;
         }
     }
-    internal static double PursuitPower(Regiment u) => (.3+.7*u.Cohesion/100)*
-        Math.Min(UpgradeSystem.Has(u,"relentless_pursuit")?1.8:1.45,u.Archetype.Pursuit*CommanderSystem.Pursuit(u))*
-        Math.Max(.15,1-.8*u.ForestCover)/(1+u.GroundSlope*5);
-
     private readonly Dictionary<(int,int),FlexibleMarch.ExchangeFront> pursuits=new();
     private readonly List<FlexibleMarch.ExchangeFront> activePursuits=new();
     public void Pursuits(IReadOnlyList<Regiment> units)
@@ -313,19 +354,29 @@ public sealed class CavalrySystem(BattleSimulation battle)
         activePursuits.Clear();
         foreach(var u in units)
         {
-            if(u.Archetype.Category!=UnitCategory.Cavalry || u.CavalryState!=CavalryState.Pursuit || u.CombatState==CombatState.Melee)continue;
+            if (u.Archetype.Category!=UnitCategory.Cavalry || u.CombatState==CombatState.Melee ||
+                u.CavalryState is CavalryState.Recoil or CavalryState.Charging) continue;
             var target=battle.Unit(u.CavalryTargetId??-1);
-            if(target is null || !CanPursue(u,target) || Gap(u,target)>CommanderSystem.PursuitGap(u,battle.Rules.PursuitContactGap))continue;
-            u.CombatState=CombatState.Pursuit;u.TargetId=target.Id;u.ChargeContactAt=battle.Time;target.CombatState=CombatState.Pursuit;
-            battle.Metrics.PursuitSeconds+=Rules.Dt;
-            if (battle.March(u.Id) is { } riders && battle.March(target.Id) is { } fleeing)
+            if (target==null || !PursuitOrder(u,target)) continue;
+            bool chasing=u.CavalryState==CavalryState.Pursuit && CanPursue(u,target);
+            if (chasing && Gap(u,target)>CommanderSystem.PursuitGap(u,battle.Rules.PursuitContactGap))
             {
-                var key=(u.Id,target.Id);
-                if (!pursuits.TryGetValue(key,out var front))
-                    pursuits.Add(key,front=new(riders,fleeing,pursuit:true));
-                activePursuits.Add(front);
-                continue;
+                ClosePursuitGap(u,target);
+                chasing=false;
             }
+            if (chasing)
+            {
+                u.CombatState=CombatState.Pursuit;u.TargetId=target.Id;u.ChargeContactAt=battle.Time;target.CombatState=CombatState.Pursuit;
+                battle.Metrics.PursuitSeconds+=Rules.Dt;
+            }
+            // Local blows do not grant permission to follow. Share duel clocks
+            // and the casualty budget across the transition into recovery.
+            if (battle.March(u.Id) is not { } riders || battle.March(target.Id) is not { } fleeing ||
+                !chasing && !riders.StillFighting(fleeing,battle.Tick)) continue;
+            var key=(u.Id,target.Id);
+            if (!pursuits.TryGetValue(key,out var front))
+                pursuits.Add(key,front=new(riders,fleeing,pursuit:true));
+            activePursuits.Add(front);
         }
         FlexibleMarch.ExchangeFront.ResolveAll(battle,activePursuits);
         if (pursuits.Count!=activePursuits.Count)

@@ -189,15 +189,24 @@ public class CombatTests
     }
     [Fact] public void FlankAndRearMeleeAreStrongerThanPreparedFront()
     {
-        var a=Unit();var b=Unit(1,1,new(312,300),Math.PI);var battle=Battle([a,b]);double front=battle.Combat.CalculateMelee(a,b).Power;
-        b.Facing=Math.PI/2;Assert.Equal(front*1.6,battle.Combat.CalculateMelee(a,b).Power,8);
-        b.Facing=0;Assert.Equal(front*2.2,battle.Combat.CalculateMelee(a,b).Power,8);
+        var a=Unit();var b=Unit(1,1,new(312,300),Math.PI);
+        var battle=Battle([a,b]);
+        double Chance()
+        {
+            double penalty=DuelRules.Position(0,b.DefenceAngle(a.Position),30);
+            return DuelRules.Compare(battle.Rules,DuelRules.Profile(battle,a,b,0),
+                DuelRules.Profile(battle,b,a,0) with {Position=penalty},true).Chance;
+        }
+        double front=Chance();
+        b.Facing=Math.PI/2;Assert.Equal(front+.01,Chance(),8);
+        b.Facing=0;Assert.Equal(front+.02,Chance(),8);
     }
-    [Fact] public void MeleeInForestAndUphillHasExistingPenalties()
+    [Fact] public void RegularsHaveNoWoodlandSkillAndLoseOnePointUphill()
     {
-        var a=Unit();var b=Unit(1,1,new(312,300),Math.PI);var open=Battle([a,b]);double power=open.Combat.CalculateMelee(a,b).Power;
-        var woods=Battle([a,b],new(forests:[new(300,300,100,100)]));Assert.True(woods.Combat.CalculateMelee(a,b).Power<power);
-        var hill=Battle([a,b],new([new(350,300,60,60,30)]));Assert.True(hill.Combat.CalculateMelee(a,b).Power<power);
+        var a=Unit();var b=Unit(1,1,new(312,300),Math.PI);
+        Assert.Equal(0,DuelRules.Woodland(a,1));
+        var hill=Battle([a,b],new([new(350,300,60,60,30)]));
+        Assert.Equal(-1,DuelRules.Profile(hill,a,b,0).Terrain);
     }
     [Fact] public void LeavingContactClearsEngagementAndDeadTargetsAreRemoved()
     {

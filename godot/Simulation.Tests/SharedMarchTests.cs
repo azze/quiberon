@@ -196,7 +196,7 @@ public class SharedMarchTests
         Assert.Equal("advancing in formation", march.State);
         Assert.Equal(Regiment.FormedAdvanceSpeed, march.Pace.FormationFactor);
         Assert.InRange(Math.Abs(Vec2.AngleDelta(startingFacing,cavalry.Facing)),0,cavalry.Archetype.TurnRate*Rules.Dt+.000001);
-        while (battle.Tick < 650 && battle.Metrics.ChargeImpacts==0)
+        while (battle.Tick < 650 && battle.Metrics.ChargeImpacts==0 && battle.Result is null)
         {
             battle.Step();
             if (cavalry.CavalryState!=CavalryState.Charging) continue;

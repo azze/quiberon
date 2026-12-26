@@ -8,6 +8,14 @@ Completed live battles open the native results report. [Sandbox controls, recipe
 ability effects and headless commands](SANDBOX.md) describe the complete flow.
 Command-line live/replay scenarios continue to bypass the menu.
 
+**Custom Battle** records from the start of combat. Press **Ctrl+M** to mark a
+moment with the selected regiment and an optional note. **Last battle** opens
+the latest automatic save after results, restart or normal exit. Use **Save
+replay** during play or in results to keep a named copy. Open the `.qbr` via
+**Native Battle Replay** with the same simulation build. Drag the timeline or
+choose a bookmark to watch its five-second lead-in and pause on the marked tick.
+See [native replay controls and verification](NATIVE_REPLAYS.md).
+
 
 ## The Defence of the Commonwealth campaign
 
@@ -131,7 +139,8 @@ bash tools/godot.sh --editor        # Open the matching .NET editor
 
 The toolchain is already installed and the project built in this workspace. The wrappers set `DOTNET_ROOT`, SDK lookup and local caches. If using an existing installation, set `GODOT_DOTNET` to the .NET Godot executable and use a system .NET 10 SDK. On other platforms, use `dotnet build godot/Quiberon.csproj`, then the matching .NET editor/executable with `--path godot`. The SDK's global configuration accepts .NET 10 feature-band updates. [Official Godot downloads](https://godotengine.org/download/), [Microsoft SDK installation](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-install-script).
 
-The top-left selector returns to **Replay Mode**, reopening the last selected recording. The bundled completed battle is the initial replay. A standard Godot launch still works independently:
+The top-left selector offers **Python replay**, **Native replay** and **Live (C#)**.
+Python replay reopens the last selected Python recording. The bundled completed battle is the initial Python replay. A standard Godot launch still works independently:
 
 ```bash
 godot --path godot
@@ -139,7 +148,7 @@ godot --path godot
 godot --path godot --scene res://scenes/battlefield.tscn
 ```
 
-Replay needs no .NET SDK or additional assets. **Open recording** selects another `metadata.json`; existing version-1 recordings are supported without conversion. The **2D view** button displays the current live battle or replay without restarting it; **3D view** returns to the same battle. Both views share the clock, selection, orders and controls. [Legacy standalone 2D instructions](README_2D.md) remain available. The mode selector reports a clear requirement message when C# is unavailable.
+Python replay needs no .NET SDK or additional assets. **Open recording** selects another `metadata.json` in Python mode or a `.qbr` in native replay mode. Existing Python version-1 recordings work without conversion. The **2D view** button displays the current live battle or replay without restarting it. **3D view** returns to the same battle. Both views share the clock and selection. [Legacy standalone 2D instructions](README_2D.md) remain available.
 
 ## Live controls
 
@@ -323,6 +332,36 @@ including automatic battery reload/fire and cavalry charge/pursuit. Ground moves
 limber artillery and require setup on arrival. **F8** toggles shot tangents,
 range/arcs/targets/aura rings and projectile energy/bounce text. Camera bindings
 are unchanged. Skirmish stance does not run the deferred autonomous standoff AI.
+
+### Inspecting individual fighters
+
+Select a regiment in a live **3D** battle or a native replay and press **F4**.
+Hover a dot to inspect a soldier, rider or gunner. Click the dot to pin it
+and click it again to release. Without a pin or hover, the panel follows the
+most recent attack by a surviving model. Pause and press **.** for one tick.
+
+- **F2** toggles stable model numbers. Zoom in to separate overlapping labels.
+  The highlighted number stays visible. IDs start at zero within each regiment
+  and surviving models keep their numbers when others die.
+- **F3** toggles all opponent links. The highlighted link is gold.
+  **Approach #23 / 1** means the fighter is steering towards model 1 of
+  regiment 23. **Duel** identifies the actual exchange partner. Attacker
+  number gives the fighter's place among attackers engaging that opponent.
+- Green indicates a pending or active exchange, yellow closing, blue searching,
+  red a blocked step, orange turning, white reforming, purple pursuit and grey
+  other activity. Speed measures individual displacement over the latest 0.1 s.
+  Dispersed cavalry hide squadron outlines and march previews during combat.
+- **Last attack** retains the most recent resolved melee, pursuit, resistance
+  or mounted impact attempt. Its opponent can differ from the current target.
+  The panel shows the actual roll, its lethal interval and the result.
+  The second participant's interval starts where the first one's ends.
+  Grouped timing displays the shared roll as applied to this strike.
+  **Current** shows each opponent's effective skill, kill chance and the
+  remaining time to the next attack. Expand the window vertically for
+  the full modifier breakdown. See [duel examples](../docs/wiki/duels.md).
+  A successful roll can still meet the pursuit limit or hit a model already
+  killed in the same step. An exchange may lose contact before it rolls.
+  Aggregate fire and infantry impact effects have no individual roll here.
 
 The battery inspector exposes crew-supported operational guns, limber/setup/reload
 and hold-fire state. Rifle aimed bonus and Prussian drill are situational factors;

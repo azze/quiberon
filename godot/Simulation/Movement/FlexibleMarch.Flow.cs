@@ -193,13 +193,15 @@ internal sealed partial class FlexibleMarch
         // They should not brake every other horse on the following tick.
         bool startRun = riderAcceleration.HasValue && acceleratingSequence != unit.ChargeSequence;
         acceleratingSequence = riderAcceleration.HasValue ? unit.ChargeSequence : -1;
-        foreach (var s in soldiers)
+        foreach (var s in MovementOrder())
         {
             if (s.YieldTicks > 0 && --s.YieldTicks == 0) s.Interval = Vec2.Zero;
             if (s.GhostTicks > 0 && (--s.GhostTicks == 0 || s.YieldTicks == 0)) s.GhostTicks = 0;
             s.Displacement *= s.YieldTicks > 0 ? .98 : .75;
-            if (FollowingFugitives && SteerPursuit(s,local ? strides[s.Company] : stride) ||
-                assaultEnemy != null && SteerAssault(s,local ? strides[s.Company] : stride))
+            double pace=local ? strides[s.Company] : stride;
+            if (FollowingFugitives && SteerPursuit(s,pace) ||
+                assaultEnemy != null && SteerAssault(s,pace) ||
+                sharedSpace!.ApproachTarget is { } target && CloseApproach(s,target,pace))
             {
                 arrived=false;
                 if (local)
@@ -219,7 +221,7 @@ internal sealed partial class FlexibleMarch
             // Spend the unused part of a stride on the next waypoint too.
             var surface = RouteFor(s) is { } route && route.Rect.Contains(s.Position) ? route : null;
             if (surface != null) onCrossing = true;
-            double budget = (local ? strides[s.Company] : stride) * (surface?.Speed ?? 1);
+            double budget = pace * (surface?.Speed ?? 1);
             if (riderAcceleration is { } gain)
             {
                 double previous = startRun ? previousSpeed * Rules.Dt : s.ChargeStride;
@@ -267,9 +269,9 @@ internal sealed partial class FlexibleMarch
                 {
                     // A full stride into the defending line would otherwise
                     // send whole ranks sideways and erase impact momentum.
-                    var contact = riderAcceleration.HasValue && !HasCrossing && Clear(from,from + step)
-                        ? sharedSpace!.ChargeStep(from,step) : null;
-                    step = contact ?? AlignToCrossingFile(s, goal, step.Length) ?? SlideStep(s, step);
+                    step = riderAcceleration.HasValue && !HasCrossing && Clear(from,from + step)
+                        ? sharedSpace!.ChargeStep(from,step)
+                        : AlignToCrossingFile(s, goal, step.Length) ?? SlideStep(s, step);
                     if (step.LengthSquared < 1e-12 || !AdmitCompanyStep(s, from + step) || !AdmitCrossingStep(s, from + step))
                     {
                         waitingForPassage = true;
@@ -349,7 +351,7 @@ internal sealed partial class FlexibleMarch
 
     private void RestoreRestSlots()
     {
-        foreach (var s in soldiers)
+        foreach (var s in MovementOrder())
         {
             if (s.YieldTicks > 0 && --s.YieldTicks == 0) s.Interval = Vec2.Zero;
             if (FollowingFugitives && SteerPursuit(s,adjustedCap*Rules.Dt)) continue;
@@ -426,5 +428,7 @@ internal sealed partial class FlexibleMarch
         UpdateCentre();
         UpdateSharedExtent();
         UpdateCrossingState();
+        if (returningFromCombat && (formed || !unit.Effective || assaultEnemy!=null || FollowingFugitives))
+            returningFromCombat=false;
     }
 }

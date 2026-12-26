@@ -11,7 +11,8 @@ public static class MatchupTrial
     public const int TimeoutSeconds = 240;
 
     public static MatchupResult[] Run(MatchupSide blue, MatchupSide red, double distance,
-        string terrain, int runs, Action<int>? progress = null, InfantryMeleeMode melee = InfantryMeleeMode.Exchanges)
+        string terrain, int runs, Action<int>? progress = null, InfantryMeleeMode melee = InfantryMeleeMode.Exchanges,
+        RegimentArchetype[]? templates=null)
     {
         if (runs is < 1 or > MaximumRuns) throw new ArgumentException("Choose 1–100 runs.");
         if (!double.IsFinite(distance) || distance is < 20 or > 1200)
@@ -21,7 +22,7 @@ public static class MatchupTrial
         const long firstSeed = 17;
         var definition = new ScenarioDefinition
         {
-            Width = width, Height = height, InfantryMelee = melee, Terrain = BattleConfiguration.GenerateTerrain(terrain, width, height, firstSeed),
+            Templates=templates, Width = width, Height = height, InfantryMelee = melee, Terrain = BattleConfiguration.GenerateTerrain(terrain, width, height, firstSeed),
             FlexibleCustomMovement = true, BattalionCompanies = true, IndependentCompanies = true, CombatEnabled = true, MoraleEnabled = true,
             CavalryEnabled = true, ArtilleryEnabled = true, SpecialistsEnabled = true, AiEnabled = true,
             Units = [Unit(0, blue), Unit(1, red)]
@@ -45,7 +46,7 @@ public static class MatchupTrial
 
         UnitDefinition Unit(int army, MatchupSide side)
         {
-            var archetype = Archetypes.Get(side.Archetype);
+            var archetype = UnitTemplates.Resolve(side.Archetype,templates);
             if (side.Behaviour == MatchupBehaviour.Melee && archetype.Category == UnitCategory.Artillery)
                 throw new ArgumentException("Artillery can use Stand ground.");
             if (side.Behaviour == MatchupBehaviour.Skirmish &&

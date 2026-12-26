@@ -15,7 +15,8 @@ public static class CongestionSystem
         Span<double> right = stackalloc double[4];
         foreach (var (a, b) in SpatialIndex.Candidates(units))
         {
-            if (a.Army != b.Army) continue;
+            // Intermingled riders already yield through the model-level separation pass.
+            if (a.Army != b.Army || a.DispersedRiders || b.DispersedRiders) continue;
             if (a.CompanyFronts) left.Clear();
             if (b.CompanyFronts) right.Clear();
             double area = a.OverlapArea(b,a.CompanyFronts ? left : default,b.CompanyFronts ? right : default);

@@ -72,14 +72,11 @@ public sealed record Rules
     public double ChargeShock { get; init; } = 24;
     public double ChargeCohesionDamage { get; init; } = 18;
     public double ChargeRecoilDistance { get; init; } = 40;
-    public double CavalryMeleeFactor { get; init; } = .80;
     public double PursuitInterval { get; init; } = 2;
     public double PursuitContactGap { get; init; } = 6;
     public double PursuitMinCohesion { get; init; } = 25;
     public double PursuitMaxFatigue { get; init; } = 85;
-    public double PursuitDamage { get; init; } = .12;
     public double PursuitMaxFraction { get; init; } = .12;
-    public double PursuitResistance { get; init; } = .03;
     public double CongestionSharedPursuit { get; init; } = .02;
     public double PursuitLaneSpacing { get; init; } = 16;
     public double DefeatFraction { get; init; } = .18;
@@ -87,12 +84,15 @@ public sealed record Rules
     public double FiringHalfArc { get; init; } = .65;
     public double MusketAccuracy { get; init; } = .14;
     public double InfantryVolleyDamage { get; init; } = 1.10;
+    public double DuelBaseChance { get; init; } = .06;
+    public double DuelChancePerPoint { get; init; } = .005;
+    public double DuelMinimumChance { get; init; } = .01;
+    public double DuelMaximumChance { get; init; } = .20;
     public InfantryMeleeMode InfantryMelee { get; init; }
     // New engagements still need .75 m contact. Existing fights release at 4 m.
     public double MeleeDisengageDistance { get; init; } = 4;
     public double FriendlyLooseDensity { get; init; } = .35;
     public double FriendlyFireClearance { get; init; } = .5;
-    public double ArtilleryMeleeVulnerability { get; init; } = 1.25;
     public double Width { get; init; } = 1000;
     public double Height { get; init; } = 600;
     public double FormationSeconds { get; init; } = 7;

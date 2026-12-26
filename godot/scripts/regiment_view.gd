@@ -4,6 +4,7 @@ extends Node2D
 const Frame = preload("res://scripts/battle_frame.gd")
 const World = preload("res://scripts/world_coordinates.gd")
 const StatusIcons = preload("res://scripts/unit_status_icons.gd")
+const Fan = preload("res://scripts/canister_fan.gd")
 var current: Frame
 var following: Frame
 var fraction: float = 0.0
@@ -55,8 +56,16 @@ func _draw() -> void:
         var pose := unit_pose(u)
         if not bounds.has_point(transform * pose.position):continue
         draw_regiment(u, pose.position, pose.facing, width)
-    for p in current.shots.values():
+    for p in Fan.visible_shots(current,following,fraction):
         var next: Variant = following.shots.get(p.id) if following != null else null
+        if p.type=="canister":
+            var front := Fan.distance(p,current,next,fraction)
+            var fade := 1.0-smoothstep(.72,1.0,front/p.canister_range)
+            for i in range(Fan.COUNT):
+                var pos := Fan.particle(p,i,front)
+                var tip := Vector2(pos.x,pos.z)
+                draw_line(tip.move_toward(p.muzzle,1.5),tip,Color(1,.88,.63,.72*fade),width)
+            continue
         var ground := World.position_between(p, next, fraction)
         var point := World.ball_position(p, next, fraction)
         draw_circle(ground, 2.0 * width, Color(0.04, 0.06, 0.04, 0.7))
@@ -115,7 +124,11 @@ func draw_regiment(u: Frame.UnitState, point: Vector2, facing: float, pixel: flo
             var soldier: Vector2=u.march_positions[i]
             if next!=null and next.march_positions.size()==u.march_positions.size():
                 soldier=soldier.lerp(next.march_positions[i],fraction)
-            draw_circle(soldier,1.8*pixel,color.lightened(.25))
+            if i<u.march_posts.size() and u.march_posts[i]!=Frame.Post.PRIVATE:
+                draw_circle(soldier,2.4*pixel,Color("#302c29"))
+                draw_circle(soldier,1.9*pixel,Frame.SASHES[u.march_posts[i]])
+            else:
+                draw_circle(soldier,1.8*pixel,color.lightened(.25))
         var next_crew := 0
         for i in range(u.crew_positions.size()):
             var position := u.crew_positions[i]

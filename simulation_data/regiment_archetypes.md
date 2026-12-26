@@ -7,6 +7,12 @@ fields omitted from an entry. Most multipliers use `1.0` for standard
 behaviour. Distances are in metres and timers in simulation seconds.
 [C# schema and defaults](../godot/Simulation/Units/RegimentArchetype.cs)
 
+For sandbox experiments, [Unit Designer](../godot/SANDBOX.md#unit-designer)
+lets you copy any official entry, tune it and run matchups without rebuilding.
+Its versioned files add a `visualProfile` pointing to an official model of
+the same category. Faction chooses the uniform palette. Custom IDs begin with
+`custom_` and are local to the sandbox or the scenario that embeds them.
+
 ## Editing and testing
 
 1. Change one or two values at a time. Test the same matchup and seed before
@@ -52,7 +58,7 @@ and certain stable archetype IDs. [Upgrade eligibility](../godot/Simulation/Comm
 
 | Field | Default | Effect |
 |---|---|---|
-| `strength` | Required | Maximum personnel or horsemen. A new full regiment starts here, and current strength contributes to volley size and melee power. |
+| `strength` | Required | Maximum personnel or horsemen. A new full regiment starts here, and current strength influences volley size and how many fighters can engage.
 | `speed` | Required | Base speed in m/s before formation, terrain, fatigue and congestion. |
 | `turnRate` | Required | Base turning rate in radians per second before formation and situational modifiers. |
 | `formations` | Required | Allowed formations from `line`, `column`, and `skirmish`. |
@@ -102,18 +108,24 @@ The woodland combat coefficients apply in scenarios with specialists enabled.
 
 | Field | Default | Effect |
 |---|---|---|
-| `melee` | `1.0` | Multiplies ordinary melee and infantry charge power before rolling casualties. Also feeds AI strength estimates. |
-| `meleeDamage` | `1.0` | Scales the rolled casualty count for ordinary melee and infantry charge impacts, with fractional rounding. The AI's detailed strength estimate includes it too. |
-| `meleeShock` | `1.0` | Scales the shock component of a sustained melee hit. Casualties separately affect morale. |
-| `forestMeleeDamage` | `1.0` | Adjusts melee and infantry charge power in woodland for specialist-enabled battles. |
-| `forestMeleeShock` | `1.0` | Adjusts melee and infantry charge shock in woodland for specialist-enabled battles. |
+| `meleeSkill` | `10` | Base skill per fighter. Use 1–20. Each point of advantage adds half a percentage point to the chance of killing the opponent, within the duel limits. AI estimates normalize this rating by dividing by 10. |
+| `woodlandMelee` | `0` | Signed skill points in woodland, scaled up to full value at 40% cover. |
+| `meleeShock` | `1.0` | Sustained melee morale pressure per attack. Casualties separately affect morale. |
+| `forestMeleeShock` | `1.0` | Specialist modifier for shock in woodland, including infantry charges. |
+| `impact` | `1.0` | Initial infantry charge power or mounted charge impact. |
+| `impactLossScale` | `1.0` | Scales the one-off infantry impact casualty roll with fractional rounding. |
+| `forestImpact` | `1.0` | Woodland modifier for specialist infantry charge power only. |
 | `chargeSpeed` | `1.0` | Scales the cavalry charge speed cap and changes how speed contributes to momentum. |
-| `impact` | `1.0` | Scales both casualties and shock from the initial cavalry charge impact. |
-| `pursuit` | `1.0` | Scales cavalry effectiveness at inflicting casualties during pursuit. It combines with commander bonuses subject to the pursuit cap. |
+| `pursuit` | `1.0` | Each 0.2 above neutral is worth one skill point against a routing target, rounded and clamped to −1 through +2. |
 
-For example, Scythemen use `melee: 1.4` and `meleeDamage: 1.15`. They
-roll casualties from 40% higher base melee power, then scale that roll by 15%.
-[Infantry charge calculation](../godot/Simulation/Combat/InfantryChargeSystem.cs)
+The old `melee`, `meleeDamage` and `forestMeleeDamage` fields are retired.
+For example, Scythemen have skill 13 in sustained combat. Their initial
+bayonet rush still uses impact 1.4 and impact loss scale 1.15. Tune the
+opening separately from extended fighting. Starting strengths and model
+counts determine how many actual attackers can bring that skill to bear.
+
+[Opposed duel rules](../godot/COMBAT.md#opposed-duels)
+· [Infantry charge calculation](../godot/Simulation/Combat/InfantryChargeSystem.cs)
 · [Cavalry impact and pursuit](../godot/Simulation/Combat/CavalrySystem.cs)
 
 ## Artillery

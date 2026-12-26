@@ -83,7 +83,7 @@ public class CompanyCohesionTests
         Assert.True(parts[0].Strength<60 && parts[0].Cohesion<70);
         Assert.All(parts.Skip(1),c=>Assert.True(c.Cohesion>70));
         var target=b.Unit(1)!;
-        Assert.True(b.Combat.CalculateMelee(u,target,1).Power<b.Combat.CalculateMelee(u,target,8).Power);
+        Assert.True(DuelRules.Profile(b,u,target,0).Total<DuelRules.Profile(b,u,target,3).Total);
         u.Morale=0;
         b.Step();
         Assert.Equal(MoraleState.Routing,u.State);

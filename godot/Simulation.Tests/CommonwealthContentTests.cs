@@ -69,7 +69,7 @@ public class CommonwealthContentTests
     }
     [Fact] public void HeavyAndLightCavalryHaveDifferentMobilityImpactAndAiRisk()
     {
-        var heavy=Archetypes.Get("prussian_cuirassiers");var light=Archetypes.Get("russian_cossacks");Assert.True(heavy.Impact>light.Impact && heavy.Melee>light.Melee && heavy.Speed<light.Speed && heavy.TurnRate<light.TurnRate && light.Pursuit>heavy.Pursuit);
+        var heavy=Archetypes.Get("prussian_cuirassiers");var light=Archetypes.Get("russian_cossacks");Assert.True(heavy.Impact>light.Impact && heavy.MeleeSkill>light.MeleeSkill && heavy.Speed<light.Speed && heavy.TurnRate<light.TurnRate && light.Pursuit>heavy.Pursuit);
         var u=U("russian_cossacks");var b=B(u,U(id:1,army:1,x:490));b.Ai.ConfigureArmy(0,"all_out_attack");b.Ai.Plan(u,"all_out_attack");Assert.NotEqual(OrderKind.Attack,u.Order.Kind);
         b.Units[1].State=MoraleState.Routing;b.Ai.Plan(u,"balanced");Assert.Equal(OrderKind.Attack,u.Order.Kind);
     }
@@ -92,7 +92,7 @@ public class CommonwealthContentTests
     }
     [Fact] public void JasinskiRequiresCitizenTroopsAndActualLocalOvermatch()
     {
-        var a=U("commonwealth_militia",commander:"jakub_jasinski");var b=new BattleSimulation([a,U(id:1,army:1,x:480),U(id:2,army:1,x:500,y:410)],Rules());b.CommandSupport.Update();Assert.True(a.CommandOutnumbered);Assert.Equal(.82,HistoricalEffects.Shock(a));Assert.Equal(1.1,HistoricalEffects.Melee(a));Assert.Equal(.88,HistoricalEffects.CasualtyMorale(a));a.State=MoraleState.Wavering;b.CommandSupport.Update();Assert.Equal(.88,HistoricalEffects.CasualtyMorale(a));
+        var a=U("commonwealth_militia",commander:"jakub_jasinski");var b=new BattleSimulation([a,U(id:1,army:1,x:480),U(id:2,army:1,x:500,y:410)],Rules());b.CommandSupport.Update();Assert.True(a.CommandOutnumbered);Assert.Equal(.82,HistoricalEffects.Shock(a));Assert.Equal(1,HistoricalEffects.Melee(a));Assert.Equal(.88,HistoricalEffects.CasualtyMorale(a));a.State=MoraleState.Wavering;b.CommandSupport.Update();Assert.Equal(.88,HistoricalEffects.CasualtyMorale(a));
         b.Units[2].Position=new(1000,700);b.CommandSupport.Update();Assert.False(a.CommandOutnumbered);Assert.Equal(1,HistoricalEffects.Shock(a));
     }
     [Fact] public void LazninskiRecoversButCannotResetChargeImpactLocks()

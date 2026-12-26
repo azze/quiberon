@@ -1,8 +1,9 @@
 # Milestone 3 audit and port contract
 
 Milestone 4 has since activated artillery and specialist hooks; see
-[ARTILLERY_SPECIALISTS.md](ARTILLERY_SPECIALISTS.md). The scope/baseline statements
-below record the M3 port; its formulas and legacy fixtures remain supported.
+[ARTILLERY_SPECIALISTS.md](ARTILLERY_SPECIALISTS.md). The scope and baseline
+statements below record the M3 port. For current damage and isolation rules
+see [opposed duels](COMBAT.md#opposed-duels).
 
 Reference: current `simulation/morale.py`, `routing.py`, `cavalry.py`,
 `combat.py`, `movement.py`, `positioning.py`, `ai.py:destination/turn_toward`
@@ -18,9 +19,9 @@ Baseline: 102 xUnit tests pass; matching M2 performance is retained under
   `.025*losses`. There is no additional invented casualty-rate accumulator.
 - Routing threshold ≤23; wavering <40; steady→shaken <60; recovery to steady >66,
   wavering→shaken >46. Melee factors: 1/.70/.40/.10 for steady/shaken/wavering/
-  routing; rallying interpolates .25→.60 using morale/cohesion recovery. Both power
-  and melee shock use the state factor. Ineffective troops use fractional damage
-  rather than the ordinary minimum-one casualty floor.
+  routing. Rallying interpolates .25→.60 using morale/cohesion recovery.
+  These factors still affect infantry impact power and sustained shock.
+  Sustained kill chances use the additive morale penalties in DuelRules.
 - Shaken/wavering musket accuracy is ×.80/×.55, in addition to existing cohesion
   and moving-fire factors. Shaky movement is ×.65; routing/rallying cannot fire.
   The full Python volley tail and long trace comparisons establish these factors.
@@ -65,36 +66,61 @@ Baseline: 102 xUnit tests pass; matching M2 performance is retained under
   momentum/resistance. Prepared resistance can trigger a40 m recoil, then reform.
 - All native battles use this power for [per-rider contact rolls](COMBAT.md).
   Late files can finish the same charge for up to 3.5 s. The first
-  contact still owns shock, recoil and the cooldown. Against artillery,
-  this requires a rider within 2.4 m of an unobstructed crew member.
-  The approach continues through the wider melee detection radius.
+  contact still owns shock, recoil and the cooldown. All formations
+  require an unobstructed pair within 2.4 m against foot or crew, or
+  3 m against cavalry. A blocked final stride uses its clear portion.
+  Trailing files can follow leaders into vacated space. Riders turning
+  away from the straight run can retain speed but lose the impact roll.
 - One sequence consumes one impact; no outgoing ordinary melee on that impact
   tick, though defenders can resist. Rearming requires gap≥30 m, timed clearance,
   4 s reform and20 s cooldown. Repeated orders never clear this lock.
-- Pursuit requires a routing target, an attack-like order, cohesion ≥25 and
-  fatigue <85. A gap of 6 m normally starts pursuit. Riders check for local
+- **Formation disrupted** records a successful impact against a still
+  effective formation. **Line pierced** requires a rider to physically
+  [cross a sustained opening](COMBAT.md) in the defending ranks. The
+  rider then fights locally with the original impact lock intact.
+- Starting mounted pursuit requires a routing target, an attack-like order,
+  cohesion ≥25 and fatigue <85. A gap of 6 m normally starts pursuit.
+  An established chase of the same target continues at cohesion ≥20 and
+  fatigue <90. Below that cohesion or at that fatigue limit, riders stop
+  following the enemy centre and reform locally. They retain the order and
+  need the starting thresholds again to resume. Riders check for local
   openings within 3 m each tick. [Shared approach planning](COMBAT.md)
   looks up to 48 m ahead every 0.9 s, with a 24 m direct search as fallback.
   Riders close at their own gait and terrain allowance without the nearest
   squadron slowing the whole regiment. A crossing on the fugitives' escape
   route leaves local pursuit active on dry ground until a file or gun enters
   its assigned crossing. The riders' own crossing route still takes priority.
-  Hold, a rally or losing contact cancels pending strikes.
+  Hold, a rally or losing contact cancels pending strikes. If movement
+  opens the pursuit gap during the step, riders resume approach immediately.
+- In a [mixed mounted melee](COMBAT.md), a second
+  routing unit cannot pin the regiment in ordinary melee. An effective
+  opponent still in contact can hold up the pursuit. When following
+  mounted fugitives, riders aim up to one observed stride ahead, capped
+  by their own movement budget. They can follow into vacated space down
+  to a 1.35 m minimum from the previous position. Actual strikes still
+  require contact. The chosen gait remains in effect, so escaping cavalry
+  at gallop can leave pursuers at trot behind.
 - [Actual combat pairs](COMBAT.md) determine pursuit casualties in both
-  directions. Base chance per rider is 12% times the existing cohesion,
-  pursuit skill, commander, woodland and slope factors. Resistance starts at
-  3% × routing melee factor × (0.3 + cohesion/100). Ordinary attacker slot
-  weights apply. Pursuers share a ceiling of 12% of the target's maximum
+  directions. [Opposed duels](COMBAT.md#opposed-duels) apply the routing
+  skill penalty, local numbers, fatigue, facing and terrain. Pursuit
+  specializations add points against broken opponents. Pursuers share a
+  ceiling of 12% of the target's maximum
   strength in each two-second window starting at the first lethal hit.
   `PursuitExchanges` counts strikes in both directions. Battery crew members
   use the same reach and survival checks when fleeing.
+- Riders reforming after pursuit can still exchange blows with the ordered
+  fugitives in physical reach (2.4 m against foot and crew, 3 m against
+  riders). This shares the pursuit duel timers and loss cap. It adds no
+  pursuit movement or pursuit seconds. Hold cancels the local strikes too.
+  Turning guns can sweep their trailing crew through regrouping riders.
+  A terrain-checked correction of at most 0.1 m per tick helps separate
+  them. Active pursuers keep their own steering so a pinned gun cannot
+  push a hole through an encirclement.
 - Victory: effective surviving strength <18% of the army's **initial current**
   strength continuously for12 s; recovering fighting strength resets the timer.
 
-Commander modifiers, auras, specialist passive abilities, infantry bayonet charge,
-full army AI and artillery projectiles remain unported. Their hooks are neutral.
-The standard cavalry's actual stats are sufficient for this milestone. Existing
-movement archetypes retain their basic statistics; no new archetype is introduced.
+See [current combat rules](COMBAT.md) for specialist effects, infantry
+charges and mounted contacts added since the original migration.
 
 ## Implemented architecture
 
@@ -108,9 +134,9 @@ Phase order matches Python: commands → ordinary/routing intent → cavalry int
 and stable pursuit lanes → congestion/settling/avoidance → movement, acceleration
 and momentum → congestion loss → contact/one-time impact/melee → moving pursuit
 → fire → morale/recovery/deferred rout shocks → enemy correction → victory.
-The same ordinary melee system handles cavalry at ×.80 power. Artillery crew uses
-the existing ×.10 weak melee factor without firing cannons. Current movement
-specialists retain base melee stats; their ranged/passive abilities are deferred.
+The original cavalry and crew category multipliers have been retired.
+Each [archetype](../simulation_data/regiment_archetypes.md#melee-charges-and-pursuit)
+now supplies its own base skill. Crews fight as individual models.
 
 Morale radius queries use the phase's spatial index and exact LOS cache, with
 range filtering first. Removing casualties invalidates spatial ordinals, so that
@@ -185,6 +211,15 @@ commitment are the base reach multiplied by `1 − 0.006 × fatigue`. With
 the default 100 m base, fatigue 50 gives 70 m of reach. At fatigue 75 or
 higher a regiment must rest before it can start another charge. The
 inspector shows current fatigue, gait and charge reach.
+
+Cavalry can still close for ordinary melee at the selected gait. On an
+attack approach, only the designated target's actual fighters block the
+riders. Within 9 m each rider heads for the nearest fighter when the
+direct path is clear and dry. Crossing routes retain priority. The first
+rider must reach striking distance (2.4 m against foot, 3 m against horse)
+before the melee planner assigns openings around that target. This
+approach grants no charge impact. See `MountedClosingTests` for the
+depleted cavalry against a loose rifle screen.
 
 ## Reference testing and determinism
 

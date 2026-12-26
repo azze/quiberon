@@ -2,10 +2,21 @@ class_name BattleFrame
 extends RefCounted
 ## Presentation DTOs. No JSON, file access, scene nodes or battle rules here.
 
+# CompanyPost in FlexibleMarch.Officers.cs. All three sergeant posts share a sash.
+enum Post { PRIVATE, CAPTAIN, DRUMMER, LIEUTENANT, REAR_SERGEANT, CENTRE_SERGEANT, LEFT_SERGEANT,
+    FACTION_ENSIGN, BATTALION_ENSIGN, COLOUR_SERGEANT, LIEUTENANT_COLONEL, ADJUTANT, MAJOR, FIFER, BUGLER }
+const SASHES = [Color.TRANSPARENT, Color("#ffca32"), Color("#f6eee0"), Color("#49d9e7"), Color("#ff4355"),
+    Color("#ff4355"), Color("#ff4355"), Color("#f8ce59"), Color("#f8ce59"), Color("#ff4355"),
+    Color("#ffd134"), Color("#65e5ff"), Color("#fff1cc"), Color("#f6eee0"), Color("#f6eee0")]
+
+static func uniform_post(post: int) -> int:
+    return Post.REAR_SERGEANT if post in [Post.CENTRE_SERGEANT, Post.LEFT_SERGEANT] else post
+
 class RegimentInfo extends RefCounted:
     var id: int
     var army: int
     var name: String
+    var visual_profile: String = ""
     var archetype: String
     var category: String
     var commander: String
@@ -38,6 +49,9 @@ class UnitState extends RefCounted:
     var speed: float
     var order: String
     var target: int = -1
+    func dispersed_riders() -> bool:
+        return info.category=="cavalry" and (charge_state in ["melee","pursuit"] or combat_state=="melee" or state=="routing")
+
     var charge_state: String
     var cavalry_gait := ""
     var charge_reach := 0.0
@@ -58,6 +72,7 @@ class UnitState extends RefCounted:
     var full_strength_models := false
     var march_facings := PackedFloat32Array()
     var march_identities := PackedInt32Array()
+    var march_posts := PackedByteArray()
     var crew_positions := PackedVector2Array()
     var crew_facings := PackedFloat32Array()
     var crew_identities := PackedInt32Array()
@@ -152,6 +167,9 @@ class ShotState extends RefCounted:
     var ground: float
     var bounces: int
     var energy: float
+    var muzzle: Vector2
+    var half_angle: float
+    var canister_range: float
 
 class BattleEvent extends RefCounted:
     var sequence: int

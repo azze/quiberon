@@ -56,7 +56,7 @@ public sealed partial class TacticalAi(BattleSimulation battle)
         if(battle.Time<u.AiRetreatUntil){Note(u,"Committed local disengagement",new(OrderKind.Move,u.AiRetreatGoal));return true;}
         if(CommanderSystem.Is(u,"methodical") && u.Cohesion<55 && u.CombatState!=CombatState.Melee)
         {if(battle.Time>=u.AiNextReform){u.AiReformUntil=battle.Time+8;u.AiNextReform=battle.Time+28;}if(battle.Time<u.AiReformUntil){Note(u,"Methodical preparation: cohesion below 55 (bounded 8 s)",new());return true;}}
-        var policy=CommanderSystem.Policy(u);double own=u.Strength*u.Archetype.Melee*(.3+u.Cohesion/100),hostile=nearest.Strength*nearest.Archetype.Melee*(.3+nearest.Cohesion/100);
+        var policy=CommanderSystem.Policy(u);double own=u.Strength*u.Archetype.MeleeRating*(.3+u.Cohesion/100),hostile=nearest.Strength*nearest.Archetype.MeleeRating*(.3+nearest.Cohesion/100);
         if(battle.Terrain.Forests.Count>0){double cover=battle.Combat.ForestCover(u),other=battle.Combat.ForestCover(nearest);own*=ForestPower(u,cover);hostile*=ForestPower(nearest,other);}
         var support=AssessSupport(u,nearest);own+=support.Friendly;hostile+=support.Hostile;
         u.AiFriendlySupport=support.Friendly;u.AiEnemySupport=support.Hostile;u.AiThreatRatio=hostile/Math.Max(.1,own);
@@ -65,7 +65,8 @@ public sealed partial class TacticalAi(BattleSimulation battle)
         {Retreat(u,nearest,$"Preserving regiment: threat ratio {u.AiThreatRatio:F2} exceeds {policy.Overmatch:F2}");return true;}
         return false;
     }
-    private static double ForestPower(Regiment u,double cover)=>Math.Max(.2,1-.45*cover*(u.Formation==Formation.Skirmish?.25:u.Formation==Formation.Column?.6:1))*(1+(u.Archetype.ForestMeleeDamage-1)*SpecialistSystem.WoodlandSkill(cover))*u.Archetype.MeleeDamage;
+    private static double ForestPower(Regiment u,double cover) =>
+        1 + DuelRules.Woodland(u,cover)/(double)Math.Max(1,u.Archetype.MeleeSkill);
     public double OpportunityScore(Regiment u,Regiment e)=>(e.Position-u.Position).Length*.12+e.Cohesion*.4-(Vulnerable(e)?80:0)-(e.DefenceAngle(u.Position)>1.5?20:0);
     public Regiment SelectOpportunity(Regiment u,Regiment[] enemies,Regiment nearest)
     {
@@ -131,7 +132,7 @@ public sealed partial class TacticalAi(BattleSimulation battle)
                 bool prepared=CavalrySystem.Readiness(u,exposed)>.5;
                 bool light=u.Archetype.Role=="light_cavalry";
                 bool ready=(!light && strategy=="all_out_attack") || Vulnerable(exposed) || !prepared && (exposed.Position-u.Position).Length<150 || battle.Time>=u.AiCommitAt && !prepared;
-                if(light && (prepared || exposed.Archetype.Category==UnitCategory.Cavalry && exposed.Archetype.Melee>u.Archetype.Melee*1.5 && !Vulnerable(exposed)))ready=false;
+                if(light && (prepared || exposed.Archetype.Category==UnitCategory.Cavalry && exposed.Archetype.MeleeRating>u.Archetype.MeleeRating*1.5 && !Vulnerable(exposed)))ready=false;
                 if(ready && exposed.State!=MoraleState.Routing && strategy!="all_out_attack" && AssessEngagement(u,exposed)>CommanderSystem.Policy(u).Overmatch*1.25)ready=false;
                 if(ready){Note(u,"Charge opportunity: vulnerability/readiness and commitment evaluated",new(OrderKind.Attack,TargetId:exposed.Id));return;}
                 if(u.AiWaypoint is null){double sign=u.Position.Y<battle.Rules.Height/2?-1:1;u.AiWaypoint=Clamp(u,exposed.Position+new Vec2(u.Army==0?-100:100,sign*100));}
@@ -140,7 +141,7 @@ public sealed partial class TacticalAi(BattleSimulation battle)
             }
             if(assault is null && InfantryReserve(u,armyPlan,nearest))return;
             if(strategy=="skirmish"){Note(u,"Army skirmish objective",new(OrderKind.Skirmish,nearest.Position,TargetId:nearest.Id));return;}
-            if(u.Archetype.Role=="assault" && u.Cohesion>=50 && u.AiThreatRatio<CommanderSystem.Policy(u).Overmatch && (nearest.Position-u.Position).Length<95 && (Vulnerable(nearest) || (nearest.Position-u.Position).Length<45 && u.Strength*u.Archetype.Melee>nearest.Strength*1.15))
+            if(u.Archetype.Role=="assault" && u.Cohesion>=50 && u.AiThreatRatio<CommanderSystem.Policy(u).Overmatch && (nearest.Position-u.Position).Length<95 && (Vulnerable(nearest) || (nearest.Position-u.Position).Length<45 && u.Strength*u.Archetype.MeleeRating>nearest.Strength*1.15))
             {Note(u,"Assault infantry: exploit local close-combat advantage",new(OrderKind.Charge,TargetId:nearest.Id));ChooseFormation(u,Formation.Line);return;}
             if((CommanderSystem.Is(u,"aggressive") || CommanderSystem.Is(u,"opportunistic")) && Vulnerable(nearest) && (nearest.Position-u.Position).Length<60 && u.Cohesion>=50){Note(u,"Bayonet assault: exposed enemy within 60 m",new(OrderKind.Charge,TargetId:nearest.Id));return;}
             bool holding=(CommanderSystem.Is(u,"stalwart") || CommanderSystem.Has(u,"defensive_tactician") || UpgradeSystem.Has(u,"steadfast_defence")) && (nearest.Position-u.Position).Length<(u.Archetype.Weapon?.Range??0)*.85;
@@ -247,8 +248,9 @@ public sealed partial class TacticalAi(BattleSimulation battle)
     {
         if(battle.Tick==0)u.ForestCover=battle.Combat.ForestCover(u);
         double distance=(target.Position-u.Position).Length,range=u.Archetype.Weapon?.Range??155,close=target.Archetype.Category==UnitCategory.Cavalry?100:Math.Min(80,range*.45);
-        bool stronger=target.Strength*target.Archetype.Melee>u.Strength*.8 || target.Archetype.Category==UnitCategory.Cavalry;
-        if(u.ForestCover>0 && u.Archetype.ForestMeleeDamage>1 && target.Archetype.Category==UnitCategory.Infantry)stronger=target.Strength*target.Archetype.Melee>u.Strength*.8*(1+(u.Archetype.ForestMeleeDamage-1)*SpecialistSystem.WoodlandSkill(u.ForestCover));
+        bool stronger=target.Strength*target.Archetype.MeleeRating>u.Strength*.8 || target.Archetype.Category==UnitCategory.Cavalry;
+        if(u.ForestCover>0 && u.Archetype.WoodlandMelee>0 && target.Archetype.Category==UnitCategory.Infantry)
+            stronger=target.Strength*target.Archetype.MeleeRating>u.Strength*.8*ForestPower(u,u.ForestCover);
         bool reloading=Autonomous(u) && u.MagazineReloading;
         if(reloading)close=Math.Max(close,range*.6);
         if(u.SkirmishRetreat && battle.Time>=u.SkirmishUntil){u.SkirmishRetreat=false;u.SkirmishUntil=battle.Time+10;}

@@ -139,7 +139,7 @@ public class MountedExchangeTests
     }
 
     [Theory]
-    [InlineData(0,48)]
+    [InlineData(0, 48)]
     [InlineData(.999,0)]
     public void OnlyTheContactedRankCanFallAndAMissIsSpent(double roll,int expected)
     {
@@ -149,21 +149,32 @@ public class MountedExchangeTests
         var home=b.March(1)!.Snapshot();
         while (b.Tick<180 && b.Metrics.ChargeImpacts==0) b.Step();
         Assert.Equal(1,b.Metrics.ChargeImpacts);
-        var survivors=b.March(1)!.Snapshot().Select(s=>s.Identity).ToHashSet();
-        var fallen=home.Where(s=>!survivors.Contains(s.Identity)).ToArray();
-        Assert.Equal(expected,fallen.Length);
-        Assert.Equal(expected,b.Metrics.ImpactCasualties);
-        var riders=b.March(0)!.Snapshot();
-        foreach (var victim in fallen)
+        // A rear charge reaches the staff before the two fighting ranks.
+        // Test contact at the actual impact tick of each incoming file.
+        var before=home;
+        int first=b.Tick;
+        for (int tick=0;tick<10;tick++)
         {
-            Assert.True(victim.Position.X<350); // the near rank
-            Assert.Contains(riders,horse=>
+            var after=b.March(1)!.Snapshot();
+            var survivors=after.Select(s=>s.Identity).ToHashSet();
+            var fallen=before.Where(s=>!survivors.Contains(s.Identity)).ToArray();
+            var riders=b.March(0)!.Snapshot();
+            foreach (var victim in fallen)
             {
-                var delta=victim.Position-horse.Position;
-                return delta.X>0 && Math.Abs(delta.Y)<=.93 && delta.Length<=2.4;
-            });
+                Assert.True(home[victim.Identity].Position.X<350);
+                if (b.Tick==first) Assert.NotEqual(CompanyPost.Private,victim.Post);
+                Assert.Contains(riders,horse=>
+                {
+                    var delta=victim.Position-horse.Position;
+                    // The defender can take a final contact step of up to .12 m.
+                    return delta.X>0 && Math.Abs(delta.Y)<=1.05 && delta.Length<=2.52;
+                });
+            }
+            if (tick==0 && expected>0) Assert.NotEmpty(fallen);
+            before=after;
+            if (tick<9) b.Step();
         }
-        Until(b,b.Tick+9);
+        Assert.Equal(expected,home.Length-before.Length);
         Assert.Equal(expected,b.Metrics.ImpactCasualties);
         Assert.Equal(1,b.Metrics.ChargeImpacts);
     }
@@ -270,6 +281,8 @@ public class MountedExchangeTests
         var riders=b.March(0)!;
         var seen=new HashSet<int>();
         var moving=new HashSet<int>();
+        var strides=new double[b.Unit(0)!.MaximumStrength];
+        var lastDefenders=b.March(1)!.Snapshot().ToDictionary(s=>s.Identity,s=>s.Position);
         while (b.Tick<330 && b.Result==null)
         {
             var before=riders.Snapshot().ToDictionary(s=>s.Identity);
@@ -278,16 +291,24 @@ public class MountedExchangeTests
             var other=b.March(1)!;
             for (int i=0;i<riders.Count;i++)
             {
-                if (riders.AssaultOpponentAt(i)!=null)
+                int id=riders.IdentityAt(i);
+                var previous=before[id];
+                double travelled=(riders.PositionAt(i)-previous.Position).Length;
+                if (riders.AssaultOpponentAt(i) is int opponent)
                 {
-                    var previous=before[riders.IdentityAt(i)];
-                    if ((riders.PositionAt(i)-previous.Position).Length>.001) moving.Add(riders.CompanyAt(i));
-                    // A planned opening may be across open ground. Every
-                    // horse must still walk once any enemy is within 6 m.
+                    if (travelled>.001) moving.Add(riders.CompanyAt(i));
+                    // A moving target can draw the horse out of a walk.
+                    // Above a trot only existing forward momentum can be spent.
                     bool local=defenders.Any(d=>(d.Position-previous.Position).LengthSquared<=36);
-                    Assert.InRange((riders.PositionAt(i)-previous.Position).Length,0,local ? .280001 : .550001);
+                    var target=defenders.First(d=>d.Identity==opponent);
+                    bool retreating=(target.Position-lastDefenders[opponent]).Dot(target.Position-previous.Position)>0;
+                    double limit=local && !retreating ? .28 : .55;
+                    if (!local && b.Tick-1-b.Unit(0)!.ChargeImpactTick<=35)
+                        limit=Math.Max(limit,strides[id]-.06);
+                    Assert.InRange(travelled,0,limit+.000001);
                     Assert.InRange(Math.Abs(Vec2.AngleDelta(previous.Facing,riders.FacingAt(i))),0,.110001);
                 }
+                strides[id]=travelled;
                 if (!riders.AttackingAt(i,b.Tick-1)) continue;
                 seen.Add(riders.CompanyAt(i));
                 // A just-killed victim has already left the grid.
@@ -297,6 +318,7 @@ public class MountedExchangeTests
                     Assert.Contains(Enumerable.Range(0,other.Count),j=>(riders.PositionAt(i)-other.PositionAt(j)).Length<=reach);
                 }
             }
+            foreach (var d in defenders) lastDefenders[d.Identity]=d.Position;
         }
         Assert.Equal(4,seen.Count);
         Assert.True(moving.Count>0);
@@ -482,8 +504,9 @@ public class MountedExchangeTests
     public void HoldingRidersCanCloseOnAnInfantryAttackAndReturnToTheirPosts()
     {
         var setup=CombatScenarios.Get("line-test:infantry:90:100:cavalry");
-        // Keep the battle running after the attacker leaves.
-        var b=(setup with {Units=[..setup.Units,setup.Units[0] with {Id=2,Position=new(90,200)}]}).Create();
+        // Isolate the return to individual posts from deaths in those files.
+        var b=(setup with {RandomDraws=Enumerable.Repeat(.9,50000).ToArray(),
+            Units=[..setup.Units,setup.Units[0] with {Id=2,Position=new(90,200)}]}).Create();
         b.Issue(new(0,new(OrderKind.Charge,TargetId:1)));
         var horses=b.March(1)!;
         var posts=horses.Snapshot().ToDictionary(s=>s.Identity,s=>s.Position);
@@ -617,9 +640,14 @@ public class MountedExchangeTests
         var guns=b.Unit(1)!;
         b.Issue(new(0,new(OrderKind.Attack,TargetId:1)));
         while (b.Tick<180 && b.Metrics.ChargeImpacts==0) b.Step();
-        Until(b,b.Tick+160);
+        // Break before the far flank is encircled and fix the escape
+        // direction measured by the two X bands below. After a long
+        // encirclement the whole battery can now escape to the west.
+        Until(b,b.Tick+20);
         guns.Morale=0;
         guns.State=MoraleState.Routing;
+        guns.RoutHeading=new(1,0);
+        guns.RoutNextPlan=b.Time+23;
         int shared=0;
         for (int tick=0;tick<220 && b.Result==null;tick++)
         {
@@ -640,15 +668,17 @@ public class MountedExchangeTests
     }
 
     [Fact]
-    public void EngagedWingsWrapAndAllSquadronsChaseTheBrokenLine()
+    public void EngagedWingsWrapBeforeTheLineBreaks()
     {
-        var b=Ground("cavalry:180:100");
+        // With lethal duels this rear charge can break Red in three seconds.
+        // Keep both wings alive long enough to exercise their movement.
+        var setup=CombatScenarios.Get("line-test:cavalry:180:100");
+        var b=(setup with {Seed=17,RandomDraws=Enumerable.Repeat(.9,100000).ToArray()}).Create();
+        b.Issue(new(0,new(OrderKind.Attack,TargetId:1)));
         var foot=b.March(1)!;
-        var horses=b.March(0)!;
         var home=foot.Snapshot().ToDictionary(s=>s.Identity,s=>s.Position);
         var wings=new HashSet<int>();
-        int chaseTicks=0,allFour=0;
-        while (b.Tick<450 && b.Result==null)
+        while (b.Tick<310 && b.Result==null)
         {
             b.Step();
             if (b.Unit(0)!.CavalryState==CavalryState.Melee)
@@ -661,6 +691,19 @@ public class MountedExchangeTests
                         wings.Add(Math.Sign(post.Y-200));
                 }
             }
+        }
+        Assert.Equal(2,wings.Count);
+    }
+
+    [Fact]
+    public void AllSquadronsChaseTheBrokenLine()
+    {
+        var b=Ground("cavalry:180:100");
+        var horses=b.March(0)!;
+        int chaseTicks=0,allFour=0;
+        while (b.Tick<450 && b.Result==null)
+        {
+            b.Step();
             if (b.Unit(0)!.CombatState!=CombatState.Pursuit) continue;
             chaseTicks++;
             int engaged=0;
@@ -668,7 +711,6 @@ public class MountedExchangeTests
                 if (horses.AttackingAt(i,b.Tick-1)) engaged|=1<<horses.CompanyAt(i);
             if (chaseTicks>40 && engaged==15) allFour++;
         }
-        Assert.Equal(2,wings.Count);
         Assert.True(allFour>20);
         Assert.True(b.Metrics.PursuitCasualties>0);
         Assert.Equal(1,b.Metrics.ChargeImpacts);

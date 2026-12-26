@@ -18,6 +18,8 @@ public static class UpgradeSystem
     {
         "haudenosaunee_skirmishers" => "skirmisher", "revolutionary_rifles" => "rifles",
         "royal_grenadiers" => "anchor", "commonwealth_uhlans" => "flanker",
+        _ when UnitTemplates.Custom(a.Id) && (a.Skirmisher || a.Role=="anchor") => a.Role,
+        _ when UnitTemplates.Custom(a.Id) && a.Trait=="exploit" => "flanker",
         _ => a.Category.ToString().ToLowerInvariant()
     };
     public static bool Eligible(RegimentArchetype a, string id) => registry.TryGetValue(id, out var d) &&

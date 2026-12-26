@@ -1,0 +1,8 @@
+[
+  { "tick": 0, "sequence": 0, "command": { "regimentId": 0, "gait": "trot" } },
+  { "tick": 0, "sequence": 1, "command": { "regimentId": 0, "order": { "kind": "attack", "targetId": 1 } } },
+  { "tick": 0, "sequence": 2, "command": { "regimentId": 1, "order": { "kind": "attack", "targetId": 2 } } },
+  { "tick": 0, "sequence": 3, "command": { "regimentId": 2, "order": { "kind": "attack", "targetId": 3 } } },
+  { "tick": 0, "sequence": 4, "command": { "regimentId": 3, "order": { "kind": "attack", "targetId": 0 } } },
+  { "tick": 8, "sequence": 5, "command": { "regimentId": 0, "gait": "gallop" } }
+]

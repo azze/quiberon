@@ -4,6 +4,9 @@ namespace Quiberon.Simulation;
 /// <summary>Version-1 Python-compatible battle recipes, independent of campaign and Godot.</summary>
 public sealed record BattleConfiguration
 {
+    public RegimentArchetype[]? Templates {get;init;}
+    private IEnumerable<RegimentArchetype> Catalogue => Archetypes.All.Concat(Templates??[]);
+    private RegimentArchetype Resolve(string id) => UnitTemplates.Resolve(id,Templates);
     public string Name { get; init; } = "Custom battle";
     public double Width { get; init; } = 1000;
     public double Height { get; init; } = 600;
@@ -31,13 +34,13 @@ public sealed record BattleConfiguration
     public static readonly string[] TerrainPresets = ["Open Field","Central Hill","Rolling Hills","Ridge Defence","Wooded Battlefield","Mixed Terrain",BattlefieldTerrainGenerator.Countryside];
     public IReadOnlyDictionary<string,int> Army(int army) => army == 0 ? Blue : Red;
     public static BattleConfiguration FromScenario(ScenarioDefinition s) => new BattleConfiguration {
-        PlayerArmy=s.PlayerArmy,Name=s.Name,Width=s.Width,Height=s.Height,Seed=s.Seed,CommanderSeed=s.CommanderSeed,Symmetric=false,MaxTotal=256,MaxPerType=64,
+        Templates=s.Templates,PlayerArmy=s.PlayerArmy,Name=s.Name,Width=s.Width,Height=s.Height,Seed=s.Seed,CommanderSeed=s.CommanderSeed,Symmetric=false,MaxTotal=256,MaxPerType=64,
         Blue=s.Units.Where(u=>u.Army==0).GroupBy(u=>u.Archetype).ToDictionary(g=>g.Key,g=>g.Count()),
         Red=s.Units.Where(u=>u.Army==1).GroupBy(u=>u.Archetype).ToDictionary(g=>g.Key,g=>g.Count()),
         MeleeMode=s.InfantryMelee,IndependentCompanies=s.IndependentCompanies,BattalionCompanies=s.BattalionCompanies,Placements=s.Units,ArmyCommanders=s.ArmyCommanders,Terrain=s.Terrain,AiArmies=s.AiArmies,AiStrategies=[s.AiStrategies.GetValueOrDefault(0,"balanced"),s.AiStrategies.GetValueOrDefault(1,"balanced")]
     };
     public ScenarioDefinition Scenario() => new() {
-        PlayerArmy=PlayerArmy,Name=Name,Width=Width,Height=Height,Seed=Seed,CommanderSeed=CommanderSeed,Units=Placements,ArmyCommanders=ArmyCommanders,Terrain=ResolveTerrain(),
+        Templates=Templates,PlayerArmy=PlayerArmy,Name=Name,Width=Width,Height=Height,Seed=Seed,CommanderSeed=CommanderSeed,Units=Placements,ArmyCommanders=ArmyCommanders,Terrain=ResolveTerrain(),
         InfantryMelee=MeleeMode,
         FlexibleCustomMovement=true,IndependentCompanies=IndependentCompanies,BattalionCompanies=BattalionCompanies,CombatEnabled=true,MoraleEnabled=true,CavalryEnabled=true,ArtilleryEnabled=true,SpecialistsEnabled=true,CommandersEnabled=true,AiEnabled=true,
         AiArmies=AiArmies,AiStrategies=new(){[0]=AiStrategies[0],[1]=AiStrategies[1]},
@@ -45,6 +48,7 @@ public sealed record BattleConfiguration
     };
     public void Validate(bool deployment=true)
     {
+        UnitTemplates.CheckSet(Templates);
         if(string.IsNullOrWhiteSpace(Name) || Name.Length>100 || Name.Any(char.IsControl))throw new ArgumentException("Battle name must contain 1–100 printable characters.");
         if(!double.IsFinite(Width+Height) || Width<300 || Width>5000 || Height<240 || Height>3000)throw new ArgumentException("Battlefield dimensions must be 300–5000 × 240–3000 metres.");
         if(MaxTotal<2 || MaxTotal>256 || MaxPerType<1 || MaxPerType>64)throw new ArgumentException("Invalid regiment limits.");
@@ -53,10 +57,10 @@ public sealed record BattleConfiguration
         if(AiArmies.Distinct().Count()!=AiArmies.Length || AiArmies.Any(a=>a is <0 or >1) || AiStrategies.Length!=2 || AiStrategies.Any(s=>!TacticalAi.Strategies.Contains(s)))throw new ArgumentException("Invalid AI army or strategy.");
         foreach(var army in new[]{Blue,Red}) {
             if(army.Values.Sum()<1)throw new ArgumentException("Each army needs at least one regiment.");
-            foreach(var (key,count) in army) { _=Archetypes.Get(key);if(count<0 || count>MaxPerType)throw new ArgumentException($"{key}: count must be 0–{MaxPerType}."); }
+            foreach(var (key,count) in army) { _=Resolve(key);if(count<0 || count>MaxPerType)throw new ArgumentException($"{key}: count must be 0–{MaxPerType}."); }
         }
         if(Blue.Values.Sum()+Red.Values.Sum()>MaxTotal)throw new ArgumentException($"Total regiment limit is {MaxTotal}.");
-        if(Symmetric && Archetypes.All.Any(a=>Blue.GetValueOrDefault(a.Id)!=Red.GetValueOrDefault(a.Id)))throw new ArgumentException("Symmetric armies must have matching counts.");
+        if(Symmetric && Catalogue.Any(a=>Blue.GetValueOrDefault(a.Id)!=Red.GetValueOrDefault(a.Id)))throw new ArgumentException("Symmetric armies must have matching counts.");
         if(!TerrainPresets.Contains(TerrainPreset) && Terrain is null)throw new ArgumentException("Unknown terrain preset.");
         if(TerrainGeneratorVersion is <1 or >CurrentTerrainGenerator)throw new ArgumentException("Unknown terrain generator.");
         var environment=new BattleEnvironment(Terrain?.Environment);
@@ -76,7 +80,7 @@ public sealed record BattleConfiguration
         if(Placements.Length!=Blue.Values.Sum()+Red.Values.Sum() || Placements.Select(p=>p.Id).Distinct().Count()!=Placements.Length)throw new ArgumentException("Deployment does not match the roster or repeats regiment IDs.");
         var officers=new HashSet<string>();var rectangles=new List<OrientedRect>();
         foreach(var p in Placements) {
-            var a=ScenarioDefinition.MovementArchetype(p.Archetype,BattalionCompanies);
+            var a=ScenarioDefinition.MovementProfile(Resolve(p.Archetype),BattalionCompanies);
             if(p.Id<0 || p.Army is <0 or >1 || !p.Position.Finite || !double.IsFinite(p.Facing+p.Cohesion+p.Fatigue+(p.Morale??0)) || p.Cohesion is <0 or >100 || p.Fatigue is <0 or >100 || p.Morale is <0 or >100 || p.State!=MoraleState.Steady || p.SafeTime!=0)throw new ArgumentException("Invalid deployment state.");
             if(p.Strength is { } strength && (strength<1 || strength>a.Strength))throw new ArgumentException("Starting strength must be positive and no greater than maximum.");
             if(string.IsNullOrWhiteSpace(p.Name) || p.Name.Length>100 || p.Name.Any(char.IsControl))throw new ArgumentException("Regiment names must contain 1–100 printable characters.");
@@ -95,7 +99,7 @@ public sealed record BattleConfiguration
                 if(order.TargetId is { } id && !Placements.Any(q=>q.Id==id && q.Army!=p.Army))throw new ArgumentException("Order target must identify an enemy regiment.");
             }
         }
-        foreach(int side in new[]{0,1})foreach(var a in Archetypes.All)
+        foreach(int side in new[]{0,1})foreach(var a in Catalogue)
             if(Placements.Count(p=>p.Army==side && p.Archetype==a.Id)!=Army(side).GetValueOrDefault(a.Id))throw new ArgumentException("Deployment does not match army composition.");
         void ValidateFeature(double x,double y,double rx,double ry,double value,bool forest) {
             if(!double.IsFinite(x+y+rx+ry+value) || x<0 || x>Width || y<0 || y>Height || rx<1 || rx>Width*2 || ry<1 || ry>Height*2 || (forest?value<0 || value>1:Math.Abs(value)>200))throw new ArgumentException("Invalid terrain feature.");
@@ -117,19 +121,28 @@ public sealed record BattleConfiguration
         var placements=new List<UnitDefinition>();var terrain=Terrain?.CreateMap(Width,Height) ?? new TerrainMap();
         foreach(int army in new[]{0,1}) {
             bool companyFrontage = BattalionCompanies &&
-                Army(army).Any(entry => entry.Value > 0 && ScenarioDefinition.IsCompanyInfantry(Archetypes.Get(entry.Key)));
+                Army(army).Any(entry => entry.Value > 0 && ScenarioDefinition.IsCompanyInfantry(Resolve(entry.Key)));
             double firstRow = companyFrontage ? 68 : 59;
             double rowSpacing = companyFrontage ? 100 : 90;
             var ys = new List<double>();
             for (double y = firstRow; y <= Height - firstRow; y += rowSpacing) ys.Add(y);
-            var xs=new List<double>();for(double x=army==0?ZoneRight(army)-18:ZoneLeft(army)+18;x>=ZoneLeft(army)+18 && x<=ZoneRight(army)-18;x+=army==0?-56:56)xs.Add(x);
+            // The original grid assumes a shallow starting line. A template can
+            // deploy in a 76 m infantry column or an 82 m mounted column.
+            var maxDepth=(Templates??[]).Where(a=>Army(army).GetValueOrDefault(a.Id)>0)
+                .Select(a=>new Regiment(-1,army,a.Name,a,Vec2.Zero) {
+                    UsesCompanies=BattalionCompanies && ScenarioDefinition.UsesSubunits(a)
+                }.Depth).DefaultIfEmpty().Max();
+            double margin=Math.Max(18,maxDepth*.5), pitch=Math.Max(56,maxDepth+4);
+            var xs=new List<double>();
+            for(double x=army==0?ZoneRight(army)-margin:ZoneLeft(army)+margin;
+                x>=ZoneLeft(army)+margin && x<=ZoneRight(army)-margin;x+=army==0?-pitch:pitch)xs.Add(x);
             var cells=(from x in Enumerable.Range(0,xs.Count) from y in Enumerable.Range(0,ys.Count) select (X:x,Y:y)).ToList();
             if(Army(army).Values.Sum()>cells.Count)throw new ArgumentException($"{(army==0?"Blue":"Red")} army cannot fit its deployment zone. Reduce counts or enlarge the battlefield.");
             var infantryRows=new HashSet<int>();
-            foreach(var a in Archetypes.All.Where(a=>Army(army).GetValueOrDefault(a.Id)>0).OrderBy(a=>a.Category).ThenBy(a=>UpgradeSystem.Role(a) is "skirmisher" or "rifles"))
+            foreach(var a in Catalogue.Where(a=>Army(army).GetValueOrDefault(a.Id)>0).OrderBy(a=>a.Category).ThenBy(a=>UpgradeSystem.Role(a) is "skirmisher" or "rifles"))
             for(int n=0;n<Army(army).GetValueOrDefault(a.Id);n++) {
                 double facing=army==0?0:Math.PI;
-                var footprint=new Regiment(-1,army,a.Name,ScenarioDefinition.MovementArchetype(a.Id,BattalionCompanies),Vec2.Zero,facing){UsesCompanies=BattalionCompanies && ScenarioDefinition.UsesSubunits(a)}.Rect;
+                var footprint=new Regiment(-1,army,a.Name,ScenarioDefinition.MovementProfile(a,BattalionCompanies),Vec2.Zero,facing){UsesCompanies=BattalionCompanies && ScenarioDefinition.UsesSubunits(a)}.Rect;
                 var cell=cells.Where(c=>terrain.Environment.Passable(new(new(xs[c.X],ys[c.Y]),facing,footprint.Width,footprint.Depth),a.Category))
                     .OrderBy(c=>a.Category==UnitCategory.Artillery?terrain.ForestDensity(new(xs[c.X],ys[c.Y]))*5+terrain.Gradient(new(xs[c.X],ys[c.Y])).Length*8:0)
                     .ThenBy(c=>a.Category==UnitCategory.Artillery?Math.Abs(c.X-(infantryRows.Count>0?1:0)):c.X)
@@ -192,10 +205,10 @@ public sealed record BattleConfiguration
         object Counts(Dictionary<string,int> c)=>new {infantry=c.GetValueOrDefault("infantry"),cavalry=c.GetValueOrDefault("cavalry"),artillery=c.GetValueOrDefault("artillery"),specialists=c.Where(p=>p.Key is not ("infantry" or "cavalry" or "artillery")).ToDictionary(p=>p.Key,p=>p.Value)};
         object? Point(Vec2? p)=>p is { } v?new[]{v.X,v.Y}:null;
         var t=Terrain;
-        return JsonSerializer.Serialize(new { version=1,name=Name,width=Width,height=Height,seed=Seed,melee_mode=MeleeMode.ToString().ToLowerInvariant(),independent_companies=IndependentCompanies,battalion_companies=BattalionCompanies,blue=Counts(Blue),red=Counts(Red),symmetric=Symmetric,max_per_type=MaxPerType,max_total=MaxTotal,
+        return JsonSerializer.Serialize(new { version=1,unit_templates=Templates,name=Name,width=Width,height=Height,seed=Seed,melee_mode=MeleeMode.ToString().ToLowerInvariant(),independent_companies=IndependentCompanies,battalion_companies=BattalionCompanies,blue=Counts(Blue),red=Counts(Red),symmetric=Symmetric,max_per_type=MaxPerType,max_total=MaxTotal,
             army_commanders=ArmyCommanders,player_army=PlayerArmy,ai_armies=AiArmies,ai_strategies=AiStrategies,commander_seed=CommanderSeed,commander_roll=CommanderRoll,terrain_preset=TerrainPreset,terrain_seed=TerrainSeed,terrain_generator=TerrainGeneratorVersion,
             terrain=t is null?null:new {width=Width,height=Height,preset=TerrainPreset,seed=TerrainSeed,hills=t.Hills.Select(h=>new{x=h.X,y=h.Y,radius_x=h.RadiusX,radius_y=h.RadiusY,height=h.Height,compact=h.Compact}),forests=t.Forests.Select(f=>new{x=f.X,y=f.Y,radius_x=f.RadiusX,radius_y=f.RadiusY,density=f.Density,points=f.Points,orchard=f.Orchard}),environment=t.Environment,heightLayer=t.HeightLayer},
-            placements=Placements.Select(p=>new {id=p.Id,army=p.Army,kind=Archetypes.Get(p.Archetype).Category.ToString().ToLowerInvariant(),position=Point(p.Position),facing=p.Facing,formation=(p.Formation??Archetypes.Get(p.Archetype).DefaultFormation).ToString().ToLowerInvariant(),archetype_id=p.Archetype,strength=p.Strength,name=p.Name,
+            placements=Placements.Select(p=>new {id=p.Id,army=p.Army,kind=Resolve(p.Archetype).Category.ToString().ToLowerInvariant(),position=Point(p.Position),facing=p.Facing,formation=(p.Formation??Resolve(p.Archetype).DefaultFormation).ToString().ToLowerInvariant(),archetype_id=p.Archetype,strength=p.Strength,name=p.Name,
                 commander=p.Commander is not { } c?null:new {id=c.Id,name=c.Name,rank=c.Rank,background=c.Background,personality=c.Personality,specialization=c.Specialization,biography=c.Biography,upgrades=c.Upgrades??[],definition_id=c.DefinitionId,nation=c.Nation},
                 commander_nation=p.Commander?.Nation,autonomy=p.Autonomy?.ToString().ToLowerInvariant(),
                 order=new {kind=(p.Order?.Kind??OrderKind.Hold).ToString().ToLowerInvariant(),destination=Point(p.Order?.Destination),facing=p.Order?.Facing,target_id=p.Order?.TargetId,via_crossing=p.Order?.ViaCrossing}})
@@ -221,12 +234,14 @@ public sealed record BattleConfiguration
             Dictionary<string,int> Counts(JsonElement e) {var counts=new Dictionary<string,int>();foreach(var k in new[]{"infantry","cavalry","artillery"})counts[k]=checked((int)Long(Get(e,k),k=="infantry"?4:1));if(Present(Get(e,"specialists")))foreach(var p in e.GetProperty("specialists").EnumerateObject())counts.Add(p.Name,checked((int)Long(p.Value)));return counts;}
             if(root.ValueKind!=JsonValueKind.Object || Long(Get(root,"version"),1)!=1)throw new ArgumentException("Unsupported battle configuration version.");
             var result=new BattleConfiguration {
+                Templates=Present(Get(root,"unit_templates"))?root.GetProperty("unit_templates").Deserialize<RegimentArchetype[]>(ScenarioJson.Options):null,
                 MeleeMode=string.Equals(Text(Get(root,"melee_mode"),""),"pulse",StringComparison.OrdinalIgnoreCase)
                     ? InfantryMeleeMode.Exchanges : EnumValue(Get(root,"melee_mode"),InfantryMeleeMode.Exchanges),
                 IndependentCompanies=!Present(Get(root,"independent_companies")) || root.GetProperty("independent_companies").GetBoolean(),
                 BattalionCompanies=!Present(Get(root,"battalion_companies")) || root.GetProperty("battalion_companies").GetBoolean(),Name=Text(Get(root,"name"),"Custom battle"),Width=Number(Get(root,"width"),1000),Height=Number(Get(root,"height"),600),Seed=Long(Get(root,"seed"),17),CommanderSeed=Long(Get(root,"commander_seed"),Long(Get(root,"seed"),17)),CommanderRoll=checked((int)Long(Get(root,"commander_roll"))),
                 Blue=Counts(root.GetProperty("blue")),Red=Counts(root.GetProperty("red")),Symmetric=Present(Get(root,"symmetric"))?root.GetProperty("symmetric").GetBoolean():true,MaxPerType=checked((int)Long(Get(root,"max_per_type"),12)),MaxTotal=checked((int)Long(Get(root,"max_total"),48)),
                 TerrainPreset=Text(Get(root,"terrain_preset"),"Open Field"),TerrainSeed=Long(Get(root,"terrain_seed"),Long(Get(root,"seed"),17)),TerrainGeneratorVersion=checked((int)Long(Get(root,"terrain_generator"),1)),PlayerArmy=checked((int)Long(Get(root,"player_army"),0)),AiArmies=Present(Get(root,"ai_armies"))?root.GetProperty("ai_armies").EnumerateArray().Select(e=>checked((int)Long(e))).ToArray():[1-checked((int)Long(Get(root,"player_army"),0))],AiStrategies=Present(Get(root,"ai_strategies"))?root.GetProperty("ai_strategies").EnumerateArray().Select(e=>e.GetString()!).ToArray():["balanced","balanced"]};
+            UnitTemplates.CheckSet(result.Templates);
             if(Present(Get(root,"army_commanders")))result=result with{ArmyCommanders=root.GetProperty("army_commanders").Deserialize<ArmyCommanderAssignment[]>(ScenarioJson.Options)??[]};
             var terrain=Get(root,"terrain");
             if(Present(terrain)) {
@@ -244,7 +259,7 @@ public sealed record BattleConfiguration
                 var c=Get(p,"commander");CommanderIdentity? commander=null;
                 if(Present(c))commander=new(Text(c.GetProperty("id")),Text(c.GetProperty("name")),Text(Get(c,"rank")),Text(Get(c,"background"),"Generic"),Text(Get(c,"personality"),"methodical"),Text(Get(c,"specialization"),"inspirer"),Text(Get(c,"biography")),Text(Get(c,"nation"),Text(Get(p,"commander_nation"))),Present(Get(c,"upgrades"))?c.GetProperty("upgrades").EnumerateArray().Select(e=>e.GetString()!).ToArray():null,Text(Get(c,"definition_id")));
                 var o=Get(p,"order");var order=Present(o)?new Order(EnumValue(Get(o,"kind"),OrderKind.Hold),Point(Get(o,"destination")),Present(Get(o,"facing"))?Number(o.GetProperty("facing")):null,Present(Get(o,"target_id"))?checked((int)Long(o.GetProperty("target_id"))):null,Present(Get(o,"via_crossing"))?Text(o.GetProperty("via_crossing")):null):new();
-                string archetype=Text(Get(p,"archetype_id"),Text(Get(p,"kind"),"infantry"));var a=Archetypes.Get(archetype);
+                string archetype=Text(Get(p,"archetype_id"),Text(Get(p,"kind"),"infantry"));var a=result.Resolve(archetype);
                 if(Text(Get(p,"kind"),a.Category.ToString().ToLowerInvariant())!=a.Category.ToString().ToLowerInvariant())throw new ArgumentException("Archetype category does not match placement.");
                 int? strength = Present(Get(p,"strength")) ? checked((int)Long(p.GetProperty("strength"))) : null;
                 if (archetype == "cavalry" && strength is > 96 and <= 100) strength = a.Strength;

@@ -55,7 +55,7 @@ internal sealed class SharedMarchSpace(IReadOnlyList<Regiment> units, CombatMetr
         double cost = 0;
         foreach (var u in units)
         {
-            if (u.Id == moving.Id || u.Army != moving.Army || !u.Active) continue;
+            if (u.Id == moving.Id || u.Army != moving.Army || !u.Active || u.DispersedRiders) continue;
             for (int i=0;i<u.PartCount;i++)
             {
                 var part = u.Part(i);
@@ -65,22 +65,37 @@ internal sealed class SharedMarchSpace(IReadOnlyList<Regiment> units, CombatMetr
         return Math.Min(.70, cost);
     }
 
+    private readonly List<FlexibleMarch> routingBatteries = new();
+    private bool movingMounted;
+    public FlexibleMarch? ApproachTarget { get; private set; }
     public void Rebuild(IReadOnlyList<Regiment> active, FlexibleMarch moving)
     {
+        movingMounted = moving.MountedInCombat || moving.RegroupingRiders;
+        ApproachTarget = null;
         enemies.Clear();
         localBlockers.Clear();
+        routingBatteries.Clear();
         foreach (var u in active)
         {
             if (u.Army == moving.Army || !u.Active) continue;
+            // Fugitives can escape between scattered pursuers. A company
+            // envelope can still straddle the entire retreat route.
+            bool approaching=moving.Approaching(u);
             if (marches!=null && marches.TryGetValue(u.Id,out var other) &&
-                (moving.NeedsLocalClearance || u.Archetype.Category==UnitCategory.Artillery))
+                (approaching || moving.NeedsLocalClearance || u.DispersedRiders || other.PursuingOnFoot(moving) || u.Archetype.Category==UnitCategory.Artillery))
             {
-                if (moving.NextStepBounds.Overlaps(other.NextStepBounds) ||
+                if (moving.WithinFrontBounds(other,approaching ? FlexibleMarch.ApproachSearch : 0) ||
                     u.Archetype.Category==UnitCategory.Artillery && moving.NextStepBounds.Overlaps(
                         new(u.Position.X-u.Rect.Radius,u.Position.Y-u.Rect.Radius,u.Position.X+u.Rect.Radius,u.Position.Y+u.Rect.Radius)))
                 {
                     other.IndexMovementBlockers();
                     localBlockers.Add(other);
+                    // Pursuit steering already owns spacing. Pushing committed
+                    // riders away here would let a trapped gun shove them aside.
+                    if (moving.RegroupingRiders && u.State==MoraleState.Routing &&
+                        u.Archetype.Category==UnitCategory.Artillery && !u.NonCombatant)
+                        routingBatteries.Add(other);
+                    if (approaching) ApproachTarget=other;
                 }
                 continue;
             }
@@ -99,20 +114,24 @@ internal sealed class SharedMarchSpace(IReadOnlyList<Regiment> units, CombatMetr
     }
 
     // A horse can use the clear part of the final stride before impact.
-    // Stop just short of the nearest padded enemy boundary.
-    public Vec2? ChargeStep(Vec2 from, Vec2 step)
+    // Clip only a blocked final stride. A whole step may reach the far
+    // side of the gap between strike reach and body clearance.
+    public Vec2 ChargeStep(Vec2 from, Vec2 step)
     {
-        double first = double.PositiveInfinity;
-        foreach (var (_,box) in enemies)
-            if (OrientedRect.Segment(from, from + step, box, FlexibleMarch.SoldierSpacing) is { } t)
-                first = Math.Min(first, t);
-        return first is > .0001 and <= 1 ? step * (first - .00001) : null;
+        double lo=0, hi=1;
+        for (int i=0;i<7;i++)
+        {
+            double t=(lo+hi)*.5;
+            if (Clear(from,from+step*t)) lo=t;
+            else hi=t;
+        }
+        return step*lo;
     }
 
     public Vec2? BlockerTangent(Vec2 from, Vec2 to, int? except = null)
     {
         foreach (var other in localBlockers)
-            if (other.Id!=except && other.BlockingTangent(from,to) is { } tangent) return tangent;
+            if (other.Id!=except && other.BlockingTangent(from,to, movingMounted || other==ApproachTarget) is { } tangent) return tangent;
         foreach (var (id,box) in enemies)
         {
             if (id==except) continue;
@@ -162,7 +181,10 @@ internal sealed class SharedMarchSpace(IReadOnlyList<Regiment> units, CombatMetr
             for (int i = 0; i < march.Count; i++, index++)
             {
                 if (entries[index].FriendlyContact) contacts++;
-                march.ApplyPush(i, entries[index].Correction, entries[index].Yielding, entries[index].Interval);
+                var correction = entries[index].Correction;
+                foreach (var battery in routingBatteries)
+                    correction += battery.CrewClearance(entries[index].Position);
+                march.ApplyPush(i, correction, entries[index].Yielding, entries[index].Interval);
             }
             march.SetFriendlyContacts(contacts);
             march.FinishPushes();

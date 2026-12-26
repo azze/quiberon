@@ -27,6 +27,10 @@ public sealed partial class CombatSystem
         {
             if (a.Army == b.Army || !a.Active || !b.Active || !CanMelee(a) && !CanMelee(b)) continue;
             bool mounted = a.Archetype.Category == UnitCategory.Cavalry || b.Archetype.Category == UnitCategory.Cavalry;
+            // An unchased fugitive must not pin the whole regiment. Cavalry.Pursuits
+            // still resolves individual blows on the ordered target during recovery.
+            if (mounted && ((!a.Effective && b.Archetype.Category==UnitCategory.Cavalry && !battle.Cavalry.CanPursue(b,a)) ||
+                            (!b.Effective && a.Archetype.Category==UnitCategory.Cavalry && !battle.Cavalry.CanPursue(a,b)))) continue;
             if (battle.March(a.Id) is { } ma && battle.March(b.Id) is { } mb)
             {
                 var key = Key(a,b);
@@ -36,18 +40,20 @@ public sealed partial class CombatSystem
                 bool retained=engaged.Contains(key);
                 bool charging=a.CavalryState==CavalryState.Charging || b.CavalryState==CavalryState.Charging;
                 bool battery=a.Archetype.Category==UnitCategory.Artillery || b.Archetype.Category==UnitCategory.Artillery;
-                if (mounted && !battery && (!retained || charging) &&
-                    !a.Touching(b,retained ? battle.Rules.MeleeDisengageDistance : 0)) continue;
-                // SharedMarchSpace blocks a rider at a formed front, but lets
-                // riders pass between guns. Don't reserve a squadron (and stop
-                // its approach) until it can actually reach a crew member.
-                bool crewContact = charging && battery;
-                double radius = crewContact ? ma.StrikeReach(mb) : retained ? 8 : 6;
+                bool approaching=ma.Approaching(b) || mb.Approaching(a);
+                bool useModels=charging || approaching || battery || a.DispersedRiders || b.DispersedRiders;
+                if (mounted && !useModels && !retained && !a.Touching(b,0)) continue;
+                // Empty ground between files cannot spend a charge, even if a
+                // previous engagement is still inside the retention radius.
+                // Let the first attacking rider reach the opponent before
+                // the perimeter planner can divert it to another opening.
+                double radius = retained ? 8 : charging || approaching ? ma.StrikeReach(mb) : 6;
                 int left = ma.ContactMask(mb,battle.Tick,radius);
                 if (left == 0) continue;
                 int right = mb.ContactMask(ma,battle.Tick,radius);
                 if (right == 0) continue;
-                fronts.Add(key,(left,right,crewContact || charging && a.Touching(b)));
+                bool impact=charging && (!retained || ma.ContactMask(mb,battle.Tick,ma.StrikeReach(mb))!=0);
+                fronts.Add(key,(left,right,impact));
                 Reserve(a,b,left);
                 Reserve(b,a,right);
             }
@@ -70,20 +76,6 @@ public sealed partial class CombatSystem
             c.TargetId = null;
             c.MeleeOpponents++;
         }
-    }
-
-    private static double FrontCohesion(Regiment u, int mask)
-    {
-        if (mask < 0 || !u.CompanyFronts) return u.Cohesion;
-        double total=0, members=0;
-        foreach (var c in u.Companies!)
-        {
-            if ((mask & (1 << c.Index)) == 0) continue;
-            double active = (double)c.Strength/Math.Max(1,c.MeleeOpponents);
-            members += active;
-            total += active*c.Cohesion;
-        }
-        return members > 0 ? total/members : 0;
     }
 
     internal double FrontShare(Regiment u, int mask)

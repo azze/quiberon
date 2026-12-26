@@ -7,10 +7,10 @@ Grouped exchanges change the timing and correlation of rolls on these pairs.
 Older recipes requesting `pulse` load with individual exchanges.
 
 Nearby formations are candidates. A front normally requires reachable soldiers
-within 6 m, with an 8 m retention radius. Riders stop at a formed opponent's
-boundary. Against batteries they can pass between guns, so an active charge
-continues until a rider has a clear path to a gunner within 2.4 m. The gun
-rectangle and the wider engagement radius cannot trigger or consume that impact.
+within 6 m, with an 8 m retention radius. An active cavalry charge uses
+individual enemy positions for obstacle checks and continues until a rider
+has a clear path to a model within strike reach. This includes loose infantry
+and gunners. A formation boundary or the retention radius alone cannot spend a charge.
 A reserved opponent outside strike reach takes no damage.
 
 Battery search bounds include every surviving gunner, including files
@@ -37,49 +37,94 @@ strike or start a new one. On a crossing, Move permits both sides to fight.
 The initial charge tick cannot share sustained damage.
 Further riders can arrive while earlier files are already fighting.
 
-Each attacker rolls independently after 10–30 simulation ticks, then draws
-a new delay. A defender may return one attack on their own timer. Opponents
-can fall together. A soldier struck several times in one tick dies once.
-All fronts roll before any removals, with credit for the first lethal hit
-in deterministic front order. Survivors retain their identities and positions.
+### Opposed duels
 
-Base chance uses existing melee power per soldier × 2.75 × melee damage,
-including company cohesion, terrain, morale and commander effects. Fatigue
-reduces chance by up to 30%. Cap at 40%, then multiply by 1.0, 0.7 or 0.4
-in reservation order. Survivors move up when a slot opens. The same weights
-scale each attack's pressure of 1/120 of melee shock. Neither an aligned
-neighbour nor an idle helper provides a passive bonus.
+When two models target one another they share a timer and one random draw.
+Each combatant has a current skill of at least 1. Start with the archetype's
+[`meleeSkill`](../simulation_data/regiment_archetypes.md#melee-charges-and-pursuit)
+and add the following points. Company values apply where there is an
+independent front. [DuelRules.cs](Simulation/Combat/DuelRules.cs) supplies
+both gameplay and the F4 inspector.
 
-At first contact, remember each soldier's company facing (unit facing for
-unsplit infantry). Relative to that facing the flank multiplier decays
-from 1.6 to 1.0 and the rear multiplier from 2.2 to 1.0 over three seconds.
-Check the incoming direction against the soldier's current facing as well.
-Use the larger modifier for both damage and shock. A real attack from behind
-can still benefit after the soldier turns to engage someone else. The same
-rules apply to both sides. An intact square retains its protection. Changing
-opponents keeps the clock running until the soldier spends more than 1.5 s
-out of contact.
+| Condition | Points |
+|---|---|
+| Cohesion ≥90 / ≥70 / ≥50 / ≥30 / lower | +1 / 0 / −1 / −2 / −3 |
+| Fatigue <25 / <50 / <75 / higher | 0 / −1 / −2 / −3 |
+| Steady / shaken / wavering / routing / rallying | 0 / −1 / −3 / −6 / −4 when morale is enabled |
+| Facing away from this opponent by ≥60° / ≥2.3 radians (about 132°) | −2 / −4, except intact squares |
+| One / two / three attackers actually in striking range and assigned | 0 / −0.5 / −1 |
+| Terrain | Woodland points plus −1 uphill and +2 for appropriate frontal defences |
+| Commander | Applicable historical, defensive, frontal and pursuit traits combined, limited to −1 through +3 |
+| Pursuing a routing target while unbroken | Round five times the archetype's pursuit modifier above 1, limited to −1 through +2 |
 
-**Grouped exchanges** uses these same attackers and weights every two seconds
-with a shared random offset per company pairing in each direction. Only
-**Individual exchanges** gives each fighter an independent clock.
-See the [comparison and limitations](../docs/wiki/melee-roadmap.md#phase-3-measurements).
+Opening surprise uses the initial company or regiment facing. It fades linearly
+over three seconds. Use the worse of that penalty and the current individual
+angle. Changing opponents keeps the clock running until the soldier spends
+more than 1.5 s out of contact. Uphill uses the enemy centre relative to the
+company or regiment, with more than 10% grade over a minimum 10 m baseline.
+Woodland points reach full value at 40% cover and round to whole points.
+
+```text
+A kills B = clamp(6% + (skill A − skill B) × 0.5 percentage points, 1%, 20%)
+B kills A = clamp(6% + (skill B − skill A) × 0.5 percentage points, 1%, 20%)
+```
+
+For skills 12 and 10 the first 7% of rolls kill B, the next 5% kill A
+and the other 88% kill neither. A pair cannot kill each other on that draw.
+A fighter targeting somebody else cannot reply. These one-way attacks use
+only the first probability and their own timers. Every attacker uses the same
+formula, regardless of reservation order. Several opponents can still land
+hits on the same tick. All fronts roll before removal, with credit for the
+first lethal hit in deterministic front order. Counters count both attack
+opportunities in a mutual duel. Head count affects available opponents and
+morale. Category still governs reach and movement. Shock is separate from
+the chance of killing a fighter. The initial charge uses its own impact rules.
+
+Each new individual timer draws 10–30 ticks (1–3 seconds, mean 2 seconds)
+for both mutual duels and one-way attacks. Fatigue reduces the fighter's
+skill while leaving the timing of both sides unchanged. The optional grouped mode resolves
+every 20 ticks using the same odds with a shared random offset per company
+pair in each direction. The default uses individual exchanges.
+
+A fighting remnant at 20% strength or below samples effective models within
+10 m of its latest contact every 0.5 s. If outnumbered, it loses
+`clamp(2 × (hostile / max(1, friendly) − 1), 0, 4)` morale per second
+in place of ordinary outnumbering pressure. Positive isolation pressure
+suspends support auras. Stationary fighting troops cannot use idle formation
+recovery. There is no forced kill or surrender timer.
+See [balance trials and replay inspection](../docs/wiki/duels.md).
 
 **Mounted melee.** Cavalry approaches under the gait, fatigue and
-charge controller. The first engagement requires formation contact and a
-clear model pair within 6 m. Retain the local front to 8 m. Only a regiment
+charge controller. Even when a charge is unavailable, riders can enter
+empty space in the designated enemy's formation. Within 9 m they close
+directly on the nearest model along a clear, dry path at the current gait.
+Reaching strike distance starts melee without granting an impact.
+Incidental contact with other formed enemies still requires formation
+contact and a clear model pair within 6 m. Dispersed riders, gun crews
+and incoming charges use the models directly. A fight can
+remain registered out to 8 m without triggering an impact in that gap. Only a regiment
 committed to an Attack, Charge or Advance in Melee can send squadrons
-forward. Riders turn up to 0.11 radians per tick and walk up to 0.28 m
-per tick toward openings. Riders more than 6 m from both their approach
-point and the nearest opponent may trot up to 0.55 m per tick. When attacking the
+forward. Riders turn up to 0.11 radians per tick. Within 6 m of their
+approach point or an enemy, they normally walk up to 0.28 m per tick.
+When the target moves away, a clear file can accelerate by 0.2 m/s per
+tick up to a 5.5 m/s trot. In open space riders can trot and turn in
+arcs. For up to 3.5 s after impact they can also carry forward their own
+remaining charge speed, braking by at least 0.6 m/s per tick above a
+trot. Tight bends, short approaches and physical resistance can slow
+them sooner. Only a straight, unspent run can produce an impact roll.
+When attacking the
 end of a line, centre squadrons choose sections first, leaving the wings
-room to come around them. Local steps check the start-of-tick positions,
-with 1.35 m between riders on the same side and 1.65 m or 2.2 m against
+room to come around them. Assaulting horses check their paths against
+steps already taken in their regiment and the starts of horses still to move.
+Local clearance is 1.35 m within the regiment and 1.65 m or 2.2 m against
 enemy infantry or riders. These steering distances are soft when both sides
 move. A mounted Hold can counter an attack locally and return to its posts.
 When the direct step is blocked outside strike reach, a rider tries two
 diagonal steps, then two lateral steps, favouring the outside shoulder
-when approaching an individual opponent.
+when approaching an individual opponent. Two consecutive blocked steps
+allow a short local detour, up to six 0.16 m side or backing steps.
+Every step rechecks clearance. A reachable target cancels the detour.
+The shared opening search also penalizes a congested first 2 m.
 Each attempt uses the same terrain and spacing checks. Only one step can
 succeed. Separation corrections respect the close combat walk limit.
 Columns continue to feed riders along their own axis.
@@ -87,6 +132,38 @@ Recoil, reformation and pursuit interrupt ordinary mounted exchanges.
 The existing initial impact is
 separate and cannot be refreshed by another squadron arriving. Detailed
 3D models use the simulated positions and headings for both sides.
+
+**Cavalry wings after impact.** When a cavalry line charges with more
+than 0.1 momentum, project the living defenders onto the incoming direction
+and its perpendicular. For a target up to 36 m deep, a rider already moving
+forward can round a flank if both the rider and the squadron centre are
+outside that edge. The rider needs at least the normal clearance plus 1 m,
+a clear path and no straight impact run left. Files more than 36 m outside
+the edge or behind the far end stay with ordinary local steering.
+
+The two wings take turns reserving side and rear openings every 0.9 s.
+An actual opponent in reach takes priority. Riders keep their original side
+between reviews, carrying forward past the flank before turning in. A bend
+in open space does not itself trigger the 6 m slowdown. The approach follows
+the target's position for up to 18 s. Waiting files aim for staggered points
+around the far edge. Blocked routes, contact with a reserve within 6 m,
+disengagement and pursuit release affected riders to ordinary movement.
+All steps still check obstacles and spacing. Turning the corner gives no
+new charge roll or special melee bonus. The F4 motion readout can show
+**Rounding flank** and **Holding flank** during this approach.
+
+**Mixed cavalry fights.** A dispersed squadron retains membership, cohesion
+and an enclosing rectangle for spatial queries. Empty stretches of this
+rectangle no longer obstruct movement or impose friendly overlap penalties.
+Individual spacing, terrain, obstacles and friendly push-out still apply.
+The order sets the preferred enemy. Attacking riders in Line can also use
+openings on other engaged fronts. Secondary openings cost an extra 25 in
+the squared-distance score. Local assignments leave the player's order
+intact. Crossing routes, column file movement and a holding defender's
+limited counter-movement retain their own rules. A completed targeted
+attack orders the line to hold and regroup. Disengage instead takes the
+survivors to the requested point. Both preserve surviving rider identities
+and squadron membership.
 
 **[Mounted impact](Simulation/Movement/FlexibleMarch.Impact.cs) in both exchange modes.**
 The regiment still spends one charge and delivers morale shock once.
@@ -102,10 +179,55 @@ usually presenting half the regiment.
 
 Files already on course can finish along the incoming heading at the
 arrival speed, up to 36 m and 3.5 s, bounded by the initial enemy depth
-in each file. Collision checks still apply. An obstacle, recoil, pursuit,
+in each file. Leaders step first. A following rider checks relative motion
+throughout the tick with 2.1 m nose-to-tail and 1.35 m lateral clearance.
+Combat rolls retain stable model order. An obstacle, recoil, pursuit,
 loss of contact or cancelling the attack ends the run. No extra charge
 movement on a crossing. Later hits count towards the original charge's
 losses and success threshold. Gunners are eligible through their own positions.
+
+**[Passing through a line](Simulation/Movement/FlexibleMarch.Breakthrough.cs).**
+After a real charge impact, infantry companies and cavalry squadrons in
+line can exploit interior gaps in another battalion's infantry line.
+This applies in campaign, custom battles and the testing ground. The
+direction of attack must be within about 49° of the original front or
+rear. End-on attacks use ordinary wrapping. Recoil, pursuit, crossings,
+columns and squares retain their own movement rules.
+
+For 15 s after impact, check the positions of living defenders every
+0.4 s. Project both ranks across the original front in 25 cm bins.
+An opening between two posts must persist across two consecutive checks.
+Both posts must be within 4 m of the front and within 3 m of each other
+in depth. Leave 1.05 m clearance per side on foot or 1.65 m mounted,
+plus 40 cm against steady shoulders with both companies at 70 cohesion
+or better, otherwise 5 cm. A hole in just the front rank is insufficient.
+
+The attack needs at least 0.1 impact momentum, less than 85 fatigue,
+and 30 cohesion in both the regiment and the entering company. Require
+two attackers within 7 m of depth and 4 m laterally. Assign nearby,
+forward-facing attackers to up to four lanes per opening per review.
+Riders first finish their original impact run. Committed individuals
+have up to 6 s, within ordinary movement budgets and collision checks.
+Four blocked steps cancel the attempt with a 2 s retry delay. A free
+defender may close the gap. A wavering or low-cohesion defender under
+pressure from two enemies may briefly give ground.
+
+After reaching the exit, each attacker drops the old approach target.
+Keep reachable duels and check for local opponents every tick. Every
+0.4 s, attackers without a duel share a search for free fighting positions
+up to 36 m away along the far face of the same regiment. Candidate posts
+must be at least 1 m beyond the original centre plane and face out from
+the line. Prefer room to the side of the exit and reserve space so
+adjacent fighters can spread out. If all posts are occupied, wait on
+that side and retry. Ordinary strike distances and exchange limits still
+apply. Each attacker can only pass once per assault. A new move order or
+pursuit releases these assignments.
+
+The historical `breakthrough` charge event denotes formation disruption.
+Only a model reaching its far-side exit triggers `line_pierced` (once
+per assault). This grants no extra impact, damage roll or morale shock.
+Battle reports count `passageAttempts`, `filesThrough` (individuals)
+and `linesPierced` (assaults). See the [controlled trials](../docs/wiki/melee-roadmap.md#physical-breakthroughs).
 
 **[Mounted approaches](Simulation/Movement/FlexibleMarch.Mounted.cs).**
 Each tick, riders keep viable contacts and look for immediate openings
@@ -120,12 +242,31 @@ combat can still put a third attacker in reach. Without a suitable opening
 the rider searches directly for a target within 18 m (24 m in pursuit).
 These distances only govern movement. A planned approach grants no hit.
 
-**Moving pursuit.** Riders and fleeing infantry or cavalry with live soldier
+**Infantry following a rout.** When a battalion already engaged under
+a bayonet charge order breaks its target, line or loose infantry can
+chase from their present positions on the next 0.1 s tick. The local
+chase requires at least 25 cohesion and less than 85 fatigue (the shared
+pursuit thresholds). Soldiers follow nearby fugitives at their individual
+walking speed, subject to terrain, fatigue and collision checks. Those
+without an opponent move towards the retreating group. Fugitives can
+escape between individual pursuers where the company footprint overlaps
+their retreat. The movement display reads **pursuing**.
+
+Ordinary exchanges continue between models still within reach, with
+existing timers and reduced fighting power for fleeing soldiers. These
+losses count as melee. Continued contact cannot trigger another charge.
+A new order, loss of local contact, rally, escape, crossing or insufficient
+cohesion or stamina ends local steering. The underlying order then
+governs movement. Holding and firing alone never initiate this chase.
+Columns and squares keep their existing formation behaviour.
+See [infantry pursuit tests](Simulation.Tests/InfantryPursuitTests.cs).
+
+**Mounted pursuit.** Riders and fleeing infantry or cavalry with live soldier
 positions use the same strike reservations, reach, obstacle checks, casualty
 identities and simultaneous resolution as local melee. A rider must still
 be in reach when the strike falls due. Resistance also requires a real
-opponent. Individual mode uses the usual 10–30 tick timers. Grouped exchanges resolve the current pairs together every two seconds.
-[Pursuit](MORALE_CAVALRY.md) retains its own odds and casualty ceiling.
+opponent. Mounted pursuit and resistance use the same [duel odds](#opposed-duels)
+and timing, with a [pursuit casualty ceiling](MORALE_CAVALRY.md).
 The attack and resistance counters are separate from sustained melee.
 
 **Special formations in the trial.** A holding square stays on its posts
@@ -223,7 +364,7 @@ the probability of each shot while preserving the number fired and existing
 cover modifiers. Regiment-only scenarios approximate exposure from strength
 and formation. Artillery resolves its own physical projectiles.
 
-In Loose, the Experimental Rifle Corps uses 50% of its current strength per
+In Line, the Experimental Rifle Corps alternates ranks. In Loose, it uses 50% of its current strength per
 volley and the Haudenosaunee War Party uses 40%, rounded down. At full
 60-soldier strength they fire 30 and 24 shots respectively in a clear lane.
 Girardoni air rifles use individual shot timers.
@@ -240,6 +381,19 @@ Attack, Advance and infantry FireAt can shift up to 32 m for a legal formation
 with sight, range and a clear firing lane. The original order remains active.
 When a house hides the enemy, the approach can use the last known point.
 The unit needs renewed sight to fire.
+
+For **Attack** in an independent infantry or grenadier Line, a formed
+company with a valid shot can fire from its current post. When closing,
+the preferred line is at 95% of weapon range (147.25 m for a 155 m musket).
+The nearby search projects the four company centres onto each prospective
+line and checks range, arc, terrain and screening against the designated
+target or its live sections. It prefers more usable companies, retaining
+the earlier post on ties. The search stops at full coverage or after
+16 legal candidates from the first usable one. A completely screened line
+waits and retries after two simulated seconds. FireAt does not request this
+approach. The projection assumes a straight line. Actual fire always checks
+each company's real position, facing, readiness and sister-company screens.
+Ready companies may shoot while others finish dressing.
 
 Near buildings, live infantry check five sight lines at the centre and at
 20% and 40% of each frontage on either side. Each lane uses the terrain
@@ -291,7 +445,7 @@ are game balance values. [Museum collection](https://www.nramuseum.org/guns/the-
 | Base reload after the last round | 40 s | — |
 | Base accuracy multiplier | 1.65 | 1.0 |
 
-The 60-man detachment fights in skirmish formation. Each soldier has an
+The 60-man detachment starts in Loose and can form Line or Column. Each soldier has an
 independent magazine and shot timer. Under continuous fire at the base rate,
 three rifles fire every 0.1 s, with up to 1,200 shots before the first
 magazines finish reloading. Each rifle starts its 40 s reload as soon as it

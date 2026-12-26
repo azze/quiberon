@@ -2,6 +2,14 @@ extends Control
 ## Readable markers drawn above trees, independent of 3D geometry occlusion.
 const World = preload("res://scripts/three_d/world_3d.gd")
 const StatusIcons = preload("res://scripts/unit_status_icons.gd")
+var melee_debug := false
+var melee := preload("res://scripts/three_d/melee_overlay.gd").new()
+var melee_activity: PackedByteArray:
+    get: return melee.activity
+
+func inspect_melee(backend: Object) -> void:
+    melee.inspect(renderer, backend if melee_debug else null)
+
 var renderer: Object
 var camera: Camera3D
 var regions: Dictionary={}
@@ -35,6 +43,7 @@ func _draw() -> void:
                 draw_string(font,point+Vector2(-20,-24),u.charge_state.to_upper(),HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#ffe286"))
             if u.combat_state=="melee":draw_string(font,point+Vector2(25,-2),"MELEE",HORIZONTAL_ALIGNMENT_LEFT,-1,12,Color("#ffb174"))
     for shot in renderer.current.shots.values():
+        if shot.type=="canister":continue
         var ball:=World.projectile(shot,renderer.following.shots.get(shot.id),renderer.alpha)
         if not camera.is_position_behind(ball):draw_circle(camera.unproject_position(ball),2,Color("#ffd884"))
     var chosen: Variant=renderer.current.units.get(renderer.selected)
@@ -52,6 +61,7 @@ func _draw() -> void:
         if not camera.is_position_behind(a) and not camera.is_position_behind(b):
             draw_dashed_line(camera.unproject_position(a),camera.unproject_position(b),Color("#e59374") if chosen.sight_transmission<=0 else Color("#ffe286"),1,6)
             draw_arc(camera.unproject_position(b),26,0,TAU,32,Color("#ffe286"),2,true)
+    if melee_debug:melee.draw(self,renderer,camera,chosen)
 func pick(pixel: Vector2) -> int:
     var ids := regions.keys();ids.reverse()
     for uid in ids:

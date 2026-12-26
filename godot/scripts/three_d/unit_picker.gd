@@ -38,6 +38,7 @@ func build_test_options(panel: VBoxContainer) -> void:
     opponent.add_item("Infantry square · Hold fire")
     opponent.add_item("Infantry column · Hold fire")
     opponent.add_item("Cavalry line · Hold position")
+    opponent.add_item("Depleted infantry · Hold fire")
     line_options=HBoxContainer.new();test_options.add_child(line_options)
     var angle_label:=Label.new();angle_label.text="  Angle";line_options.add_child(angle_label)
     test_angle=SpinBox.new();line_options.add_child(test_angle)
@@ -127,10 +128,11 @@ func show_details() -> void:
     var weapon: String="Range %.0f m · Reload %.1f s" % [a.range,a.reload] if a.range>0 else "Close combat; no ranged weapon"
     if a.get("magazine_capacity",0)>0:
         weapon="Range %.0f m · Shot interval %.1f s\n%d shots per rifle · Reload %.1f s" % [a.range,a.cycle,a.magazine_capacity,a.reload]
-    details.text="%s\n%s · %s\n\nStrength %d · Speed %.1f m/s\n%s\nFormations: %s\n\n%s" % [a.name,a.faction,a.category.capitalize(),a.maximum,a.speed,weapon,", ".join(a.formations),a.ability]
+    details.text="%s\n%s · %s\n\nStrength %d · Speed %.1f m/s · Melee %d\n%s\nFormations: %s\n\n%s" % [a.name,a.faction,a.category.capitalize(),a.maximum,a.speed,a.melee_skill,weapon,", ".join(a.formations),a.ability]
     if setup==null:
         if opponent.selected>0:
             details.text+="\n\nBoth sides hold fire. Red stays put and fights back in melee. Set 0° for the front, ±90° for either flank or 180° for the rear."
+            if opponent.selected==5:details.text+="\n144 soldiers at 60 cohesion. Try a rear attack at 180° through the gaps between companies."
             if a.category=="cavalry":details.text+="\n\nRight-click Red to attack. Riders charge automatically. Space runs and R resets."
             elif a.category=="infantry":details.text+="\n\nStart paused. Press B to charge, then Space to run. R resets."
         else:
@@ -152,7 +154,7 @@ func confirm_add() -> void:
         var scenario:=SCYTHEMEN_TEST+id
         if opponent.selected>0:
             scenario=LINE_TEST+"%s:%d:%d" % [id,int(test_angle.value),int(test_distance.value)]
-            scenario+=["",":square",":column",":cavalry"][opponent.selected-1]
+            scenario+=["",":square",":column",":cavalry",":depleted"][opponent.selected-1]
         if melee_options.visible:
             if melee_mode.selected>0:scenario+=":"+MELEE_MODES[melee_mode.selected]
         test_scenario_selected.emit(scenario)

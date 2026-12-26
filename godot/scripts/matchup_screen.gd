@@ -1,5 +1,10 @@
 extends Control
 
+signal return_to_designer
+var draft := ""
+var opponent := "infantry"
+var previous := ""
+var settings := {}
 const Bridge = preload("res://scripts/simulation_adapter/MatchupBridge.cs")
 const Catalogue = preload("res://scripts/simulation_adapter/LiveSimulationBridge.cs")
 const BEHAVIOURS := ["Melee", "Stand ground", "Skirmish"]
@@ -25,6 +30,8 @@ func _ready() -> void:
     var archetypes: Array = catalogue.GetArchetypes()
     var presets: Array = catalogue.GetTerrainPresets()
 
+    if not draft.is_empty():
+        archetypes.append(catalogue.DraftEntry(draft))
     var margin := MarginContainer.new()
     margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 24)
     add_child(margin)
@@ -33,7 +40,10 @@ func _ready() -> void:
     margin.add_child(content)
     var header := HBoxContainer.new()
     content.add_child(header)
-    back_button = button(header, "← Main menu", func():
+    back_button = button(header, "← Main menu" if draft.is_empty() else "← Unit Designer", func():
+        if not draft.is_empty():
+            return_to_designer.emit()
+            return
         get_tree().change_scene_to_file("res://scenes/main_menu.tscn"))
     var title := label(header, "1v1 Matchup Lab")
     title.add_theme_font_size_override("font_size", 26)
@@ -48,14 +58,18 @@ func _ready() -> void:
         unit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
         row.add_child(unit)
         for archetype in archetypes:
+            if side=="Red" and draft!="" and archetype==archetypes.back(): continue
             unit.add_item("%s · %s" % [archetype.name, archetype.faction])
             unit.set_item_metadata(unit.item_count - 1, archetype)
-            if archetype.id == "infantry": unit.select(unit.item_count - 1)
+            if archetype.id == (opponent if side=="Red" else "infantry"): unit.select(unit.item_count - 1)
+        if draft!="" and side=="Blue":
+            unit.select(unit.item_count-1)
+            unit.disabled=true
         units.append(unit)
         var behaviour := OptionButton.new()
         row.add_child(behaviour)
         for name in BEHAVIOURS: behaviour.add_item(name)
-        behaviour.select(1)
+        behaviour.select(settings.get(side,1))
         behaviours.append(behaviour)
         var side_index := units.size() - 1
         unit.item_selected.connect(func(_index): update_behaviours(side_index))
@@ -82,6 +96,12 @@ func _ready() -> void:
     report.editable = false
     report.size_flags_vertical = Control.SIZE_EXPAND_FILL
     content.add_child(report)
+    if not previous.is_empty(): report.text="Previous run\n"+previous
+    if not settings.is_empty():
+        terrain.select(settings.terrain)
+        distance.value=settings.distance
+        trials.value=settings.trials
+        melee_mode.select(settings.mode)
     set_process(false)
 
 func update_behaviours(side: int) -> void:
@@ -120,9 +140,11 @@ func run_matchup() -> void:
     configuration.hide()
     run_button.disabled = true
     back_button.disabled = true
+    settings={"Blue":behaviours[0].selected,"Red":behaviours[1].selected,"terrain":terrain.selected,
+        "distance":distance.value,"trials":trials.value,"mode":melee_mode.selected}
     backend.Start(units[0].get_selected_metadata().id, behaviours[0].selected,
         units[1].get_selected_metadata().id, behaviours[1].selected,
-        distance.value, terrain.get_item_text(terrain.selected), total, melee_mode.selected == 1)
+        distance.value, terrain.get_item_text(terrain.selected), total, melee_mode.selected == 1,draft)
     set_process(true)
 
 func _process(_delta: float) -> void:
@@ -167,6 +189,17 @@ func show_report(results: Array) -> void:
     report.text += "Average losses (ranged / melee) · Blue %.1f / %.1f · Red %.1f / %.1f\n\n" % [
         blue_losses.x / results.size(), blue_losses.y / results.size(),
         red_losses.x / results.size(), red_losses.y / results.size()]
+    if not draft.is_empty():
+        var unit = JSON.parse_string(draft).unit
+        report.text += "Draft · %d troops · %s · skill %d · morale %.1f · %.2f m/s\n" % [
+            unit.strength,unit.defaultFormation,unit.meleeSkill,unit.initialMorale,unit.speed]
+        if unit.weapon:
+            report.text += "%s · %.1f m · %.2f s reload · %.2f accuracy\n" % [
+                unit.weapon.id,unit.weapon.range,unit.weapon.reloadSeconds,unit.weapon.accuracy]
+        report.text += "\n"
+        var current:=report.text
+        if not previous.is_empty():report.text+="Previous run\n"+previous
+        previous=current
     report.text += "                           BLUE LOSSES / ROUT            RED LOSSES / ROUT\n"
     report.text += "Run  Seed  Result    Time    Rngd Melee  First rout      Rngd Melee  First rout\n"
     report.text += "\n".join(lines)

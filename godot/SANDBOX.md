@@ -7,10 +7,86 @@ bash tools/dotnet.sh build godot/Quiberon.sln -m:1
 bash tools/godot.sh
 ```
 
-The main menu offers **Custom Battle**, **Live scenarios / AI battles**, **Python
-Battle Replay**, and Quit. The native sandbox has no campaign, recruitment,
+The main menu offers **Custom Battle**, **Live scenarios / AI battles**, **Native
+Battle Replay** and **Python Battle Replay**. The native sandbox has no campaign, recruitment,
 rewards, replenishment, permanent progression, or campaign save migration.
 The existing Python game and its campaign remain independent and operational.
+
+**Ctrl+M** pauses a custom battle to bookmark the moment and selected regiment.
+**Last battle** opens the latest automatic save. **Save replay** during play
+or in results keeps a separate named copy through the last completed tick.
+Use **Native Battle Replay** to watch the `.qbr` in a matching build. Drag the
+timeline or choose **Bookmarks** to replay the lead-in to a mark.
+[Replay guide](NATIVE_REPLAYS.md). **Save setup**
+stores a starting configuration and **Export report** stores battle statistics.
+
+## Unit Designer
+
+Open **Unit Designer** from the main menu or the Custom Battle header.
+Pick an official unit to work on a new copy, or use **+ New unit** to start
+from one of seven presets. The search accepts names and factions. **My units**
+shows saved designs. Editing a saved design retains its ID. **Duplicate**
+keeps the original and carries current edits into a new draft. The star
+means there are unsaved changes. Use Undo, Redo or the arrow beside a number
+to return it to its value when opened or last saved.
+
+- **Identity & appearance** sets the name, map symbol, description, faction
+  palette and a compatible equipment model. The description is editable prose.
+  Check it after changing mechanics. Mounted rockets use a matching crew model.
+- **Organisation** sets strength, gun count, tactical role, citizen and
+  grenadier tags, supported formations and default formation. Category comes
+  from the starting template. Formed line troops and grenadiers use the
+  existing four companies, cavalry the four squadrons, and guns their crews.
+  Light infantry uses a single detachment. Rifle detachments also support Line and Column. The sandbox movement switches
+  still apply. The model count and dimensions under the preview describe the
+  whole unit. Drag to rotate, scroll to zoom, double click to reset. Switching
+  preview formation leaves the starting formation alone.
+- **Weapons**, **Melee**, **Mobility**, **Morale & cohesion** and **Terrain**
+  use the [simulation stats](../simulation_data/regiment_archetypes.md).
+  Changing weapons loads preset weapon stats. Girardoni rifles use individual
+  magazines in all three formations. Round shot uses the engine's
+  standard scatter. Shells and rockets offer accuracy controls.
+- **Special ability** selects one compatible starting trait. Rapid loads the
+  horse battery's timing values, which remain individually editable. Officers
+  and their upgrades stay at deployment level. New abilities, arbitrary
+  subdivision counts and individual clothing parts are outside this editor.
+
+### Balance a draft
+
+Choose an opponent under **Compare**. The first value in each pair is the
+draft. **Differences** shows both sets of changed values and the numeric
+difference. **Duel settings** changes the condition of each fighter for
+the calculator only. It uses the engine's mutual exchange odds on level
+open ground with one opponent, facing each other, without commanders or
+pursuit. A kill percentage applies to one exchange. It cannot predict how
+many soldiers will make contact or who wins a formation fight.
+
+**Testing Ground** opens a paused engagement against charging Scythemen.
+Choose **Unit test** for another angle or opponent, then **← Designer**
+to return. **1v1 Matchup Lab** runs the current draft on Blue. Set Red to
+the saved version to test a change against its original. Run a batch,
+return, edit, and reopen to see the previous summary alongside the next
+result. Check terrain, behaviours, distance and sample size before drawing
+conclusions. This history lasts for the editor session.
+
+### Files and compatibility
+
+**Save unit** updates the native sandbox library immediately. It never writes
+the embedded roster or campaign. **Export** writes a version-1 JSON document
+with a complete `unit` definition. **Import** validates a document up to 64 KiB
+and gives it a new ID. Save the imported draft to use it elsewhere. Each
+library file is `user://units/custom_<id>.json`. Use the in-game importer
+rather than renaming files. Malformed files are skipped. The validator
+checks IDs, formations, weapons, numerical bounds and trait compatibility.
+Those checks do not guarantee tactical balance or a fit on every map.
+Large numbers of soldiers retain the engine's standard formation footprints.
+
+Custom Battle embeds used definitions in `unit_templates`. Reloading prefers
+these snapshots even if their library versions changed or were deleted.
+**Use current library** substitutes available revisions with matching IDs
+and resets deployment. Missing templates retain their saved versions.
+Native replays carry the definitions with their starting scenario and still
+require a compatible build. Loading a setup does not install its units.
 
 ## Custom battle flow
 
@@ -58,7 +134,7 @@ The existing Python game and its campaign remain independent and operational.
 including actual terrain features, placements, names, strengths, orders,
 commander identities, traits and acquired abilities. All twelve existing Python
 custom-battle presets are embedded in the standalone assembly; no Python process
-is needed. Native saves can also be loaded by Python. Optional per-placement
+is needed. Python can load recipes using shared roster IDs. Designer templates are native-only. Optional per-placement
 `commander_nation` and `autonomy` fields are native extensions which Python ignores;
 Python resaving will discard those two extensions. Loading is limited to 1 MB.
 Unknown archetypes/traits/upgrades, invalid numbers, duplicate identities,
@@ -473,12 +549,13 @@ routing when a company route cannot be joined safely. The battalion remains
 the unit of command. Square has four outward-facing companies. Column
 retains a shared combat footprint.
 
-The British riflemen, Austrian Girardoni Jägers, and Haudenosaunee woodland
-skirmishers are 60-soldier light infantry detachments. Their formation is Loose.
-Each detachment can still move, turn, and use crossings through the flexible
-movement system. Saved line or column placements for these detachments load in
-Loose. Campaign saves preserve the fraction of surviving troops when
-converting to the new roster strengths.
+British Riflemen and Austrian Girardoni Jägers each field a single
+60-person company. They start in **Loose** (K). **Line** (L) dresses two
+ranks of 28 with the captain, lieutenant, bugler and rear sergeant behind.
+Two front sergeants occupy the left end and the file just right of centre.
+**Column** (J) marches three abreast. All six posts follow individual
+soldiers through formation changes. The bugler carries a brass bugle and
+wears an ivory sash. The Haudenosaunee War Party retains its Loose drill.
 
 [Benchmarks and validation](../PERFORMANCE.md#battalion-company-trial-on-newvist)
 
@@ -486,6 +563,49 @@ For a company crossing, the planner checks room for the files from 9 m
 before the entrance to 12 m past the exit. It assigns separate lanes where
 there is space. Companies in the same battalion can queue for a shared
 lane. The company follows the lane onto dry ground before forming up.
+
+### Line infantry company staff
+
+With company movement enabled, each line infantry or grenadier company
+assigns six soldiers to posts at the start of battle. This includes
+company infantry templates. The grenadier tag selects a fifer. Look for these sashes in **Line** (L), reading
+left and right from the soldiers' perspective.
+
+| Sash | Post | Position |
+|---|---|---|
+| Scarlet | Three sergeants | Front left end, front just right of centre, and behind the ranks |
+| Gold | Captain | Behind the ranks |
+| Ivory | Line drummer or grenadier fifer | Behind the ranks |
+| Turquoise | Lieutenant | Behind the ranks |
+
+### Battalion HQ and colours
+
+Each line or grenadier battalion draws eight more people from its existing strength.
+The inner companies each supply a colour officer and a colour sergeant
+with a pike. The faction standard and battalion number stand side by side
+at the centre, with their guards one rank behind. The central right
+company's left sergeant stands beside its standard. The numbered colour
+uses the trailing number in the unit name, falling back to battle ID plus
+one. Generic units use a coat-coloured standard with an ivory diamond.
+
+The mounted lieutenant-colonel (gold sash) and adjutant (turquoise) ride
+behind the colours. A mounted major (ivory) stands at each wing. Each
+horse and rider counts as one infantry member for movement and combat.
+The HQ and colour party follow their parent companies, including when
+terrain separates them. Column and Square use the usual infantry slots,
+so horses can overlap nearby models in tight formations.
+
+A 60-person company dresses ranks of 28 and 27, with four company staff
+and one mounted officer 1.90 m behind the second rank. A 50-person
+grenadier company dresses ranks of 23 and 22 with five behind. Companies starting
+with six to eight people only assign company staff. Smaller groups use
+ordinary infantry. The 2D view uses sash colours for the individual posts.
+
+Posts stay with the same soldiers through turns, fighting and formation
+changes. Rear attacks can hit the staff first. A fallen soldier leaves
+the post vacant until the next battle, when assignments are made afresh.
+These roles leave volley counts, combat ratings and the battalion's named
+commander unchanged.
 
 ### Round shot and soldiers
 

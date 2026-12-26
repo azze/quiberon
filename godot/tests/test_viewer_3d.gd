@@ -92,6 +92,16 @@ func check_falls(viewer: Viewer) -> void:
     units.display(first,first,0,0,100)
     units.display(escaped,escaped,0,.2,100)
     check(not visual.has("falls"),"Rewind clears casualties and a withdrawal creates none")
+    first.units[99].march_posts = PackedByteArray([0,Frame.Post.DRUMMER,0])
+    units.display(first,loss,0,0,100)
+    var drummer: Dictionary = visual.staff[Frame.Post.DRUMMER]
+    check(drummer.figures.multimesh.visible_instance_count==1 and visual.figures.multimesh.visible_instance_count==2,
+        "The drummer takes one ordinary soldier's place")
+    units.display(loss,loss,0,.1,100)
+    check(drummer.falls.falls.size()==1 and drummer.falls.multimesh.mesh==drummer.figures.multimesh.mesh
+        and drummer.figures.multimesh.visible_instance_count==0, "A fallen drummer keeps the drum")
+    units.display(first,first,0,0,100)
+    check(not drummer.has("falls"),"Rewind also clears fallen company staff")
     units.queue_free()
 
 func _initialize() -> void:run.call_deferred()

@@ -6,6 +6,7 @@ using Quiberon.Simulation;
 
 try
 {
+    if(args.FirstOrDefault()=="--replay")return ReplayRunner.Run(args);
     if(args.FirstOrDefault()=="--melee-trial")return MeleeTrial.Run(args);
     if(args.FirstOrDefault()=="--fire-march-trial")return CompanyTrial.FireMarch();
     if(args.FirstOrDefault()=="--company-trial")return CompanyTrial.Run(args);
@@ -13,7 +14,7 @@ try
     if(args.FirstOrDefault()=="--army-trial")return ArmyTrial.Run(args);
     if(args.Any(a=>a.StartsWith("--campaign",StringComparison.Ordinal)))return CampaignHeadless.Run(args);
     string scenarioPath = "migration_tools/movement_fixtures/straight.json", output = "";
-    string? battleConfig=null, reportPath=null, tickProfilePath=null;
+    string? battleConfig=null, reportPath=null, tickProfilePath=null, recordPath=null, inputPath=null;
     double? duration = null; long? seed = null; bool benchmark = false, combat = false, allocationProfile = false; int warmup = 100;
     for (int i = 0; i < args.Length; i++)
     {
@@ -21,6 +22,8 @@ try
         switch (args[i])
         {
             case "--scenario": scenarioPath = Next(); break;
+            case "--record": recordPath=Next(); break;
+            case "--inputs": inputPath=Next(); break;
             case "--battle-config": battleConfig=Next();break;
             case "--tick-profile": tickProfilePath=Next(); allocationProfile=true; benchmark=true; break;
             case "--report": reportPath=Next();break;
@@ -31,7 +34,7 @@ try
             case "--warmup": warmup = int.Parse(Next()); break;
             case "--benchmark": benchmark = true; break;
             case "--allocation-profile": allocationProfile = true; break;
-            case "--help": Console.WriteLine("Simulation.Runner (--scenario PATH|MOVEMENT_NAME | --combat-scenario NAME | --battle-config PATH) [--duration SECONDS] [--seed N] [--output PATH] [--report PATH] [--benchmark] [--warmup TICKS] [--allocation-profile] [--tick-profile PATH]"); return 0;
+            case "--help": Console.WriteLine("Simulation.Runner (--scenario PATH|MOVEMENT_NAME | --combat-scenario NAME | --battle-config PATH) [--duration SECONDS] [--seed N] [--output PATH] [--report PATH] [--benchmark] [--warmup TICKS] [--allocation-profile] [--tick-profile PATH] [--record FILE.qbr [--inputs PATH]]\nSimulation.Runner --replay FILE.qbr [--verify | --unverified] [--at-tick T] [--unit ID]"); return 0;
             default: throw new ArgumentException($"Unknown option {args[i]}");
         }
     }
@@ -40,7 +43,11 @@ try
     if (warmup < 0) throw new ArgumentException("Warmup ticks cannot be negative");
     if (duration is { } d) definition = definition with { Duration = d };
     if (seed is { } s) definition = definition with { Seed = s };
-    var battle = definition.Create(allocationProfile);
+    if (inputPath != null && recordPath == null) throw new ArgumentException("--inputs requires --record.");
+    var inputs = inputPath == null ? [] : ReplayRunner.ReadInputs(inputPath);
+    int nextInput = 0;
+    var recorder = recordPath == null ? null : new ReplayRecorder(definition, measureAllocations: allocationProfile);
+    var battle = recorder?.Battle ?? definition.Create(allocationProfile);
     int ticks = (int)Math.Round(definition.Duration / Rules.Dt);
     var sampleTicks = definition.SampleTicks.ToHashSet(); sampleTicks.Add(0); sampleTicks.Add(ticks);
     var snapshots = new List<BattleSnapshot>(); var timings = new List<double>();
@@ -53,12 +60,24 @@ try
         if (battle.Tick == warmup) { allocationStart = GC.GetAllocatedBytesForCurrentThread(); measuredStart = Stopwatch.GetTimestamp(); }
         bool profileTick = tickProfile is not null && battle.Tick >= warmup;
         var before = profileTick ? ProfileTick.Read(battle) : default;
-        long start = Stopwatch.GetTimestamp(); definition.IssueScheduled(battle); battle.Step();
+        long start = Stopwatch.GetTimestamp();
+        if (recorder == null) { definition.IssueScheduled(battle); battle.Step(); }
+        else
+        {
+            while (nextInput < inputs.Length && inputs[nextInput].Tick <= battle.Tick)
+                recorder.Submit(inputs[nextInput++]);
+            recorder.Step();
+        }
         double elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
         if (battle.Tick > warmup) timings.Add(elapsed);
         if (profileTick) tickProfile!.Add(ProfileTick.Read(battle).Difference(before,elapsed));
     }
     long allocations = allocationStart == 0 ? 0 : GC.GetAllocatedBytesForCurrentThread() - allocationStart;
+    if (recorder != null)
+    {
+        if (nextInput < inputs.Length) throw new ArgumentException($"Unused external input at tick {inputs[nextInput].Tick}.");
+        recorder.Export().Save(recordPath!);
+    }
     double measuredWall = measuredStart == 0 ? 0 : Stopwatch.GetElapsedTime(measuredStart).TotalSeconds;
     if(!benchmark && (snapshots.Count==0 || snapshots[^1].Tick!=battle.Tick))snapshots.Add(battle.Snapshot());
     if (tickProfilePath is not null)
@@ -83,7 +102,7 @@ try
     Console.WriteLine(json);
     return 0;
 }
-catch (Exception error) when (error is ArgumentException or IOException or JsonException or InvalidOperationException)
+catch (Exception error) when (error is ArgumentException or IOException or InvalidDataException or JsonException or InvalidOperationException or FormatException or OverflowException or UnauthorizedAccessException)
 { Console.Error.WriteLine(error.Message); return 1; }
 
 internal readonly record struct ProfileTick(int Tick,double Ms,double Planning,double Slots,double Routes,

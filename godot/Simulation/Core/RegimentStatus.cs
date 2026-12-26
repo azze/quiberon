@@ -42,6 +42,7 @@ public sealed partial class BattleSimulation
             _=>RegimentStatus.None
         } : RegimentStatus.None;
         if (u.CombatState==CombatState.Melee) status|=RegimentStatus.Melee;
+        if (u.Archetype.Category==UnitCategory.Infantry && u.PursuitId!=null) status|=RegimentStatus.Pursuing;
         if (u.InfantryCharging) status|=RegimentStatus.Charging;
         if (Rules.CavalryEnabled && u.Archetype.Category==UnitCategory.Cavalry)
             status|=u.CavalryState switch

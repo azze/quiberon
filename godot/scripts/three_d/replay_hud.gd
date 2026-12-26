@@ -16,6 +16,20 @@ var deploy_reset: Button
 var deploy_facing: Button
 var setup_save: Button
 var results_button: Button
+var save_replay: Button
+var replay_step: Button
+var mark_button: Button
+var mark_dialog: ConfirmationDialog
+var mark_note: LineEdit
+var bookmark_menu: MenuButton
+var bookmark_ticks: Control
+var scrubbing:=false
+var replay_duration:=0.0
+var bookmarks: Array=[]
+var replay_hint: String
+var menu_button: Button
+var setup_button: Button
+var native_dialog: FileDialog
 var upgrades_box: VBoxContainer
 var upgrade_options: Dictionary={}
 var upgrade_apply: Button
@@ -65,7 +79,7 @@ var scenario_choices: Array=SCENARIOS.duplicate(true)
 var order_buttons: Dictionary={}
 const SCENARIOS := [["Infantry Duel","infantry-duel"],["Ridge Defence","ridge-defence"],["Forest Engagement","forest-engagement"],["Flank Attack","flank-attack"],["Firing Lanes","friendly-obstruction"],["Combined Arms","combined"],["Movement Sandbox","movement"],["Terrain March","terrain-march"]]
 const LIVE_HINT := "LIVE C# SIMULATION\n\nLeft click: select a regiment\nRight click enemy: attack\nRight click ground: move\nHold right + drag: set facing\nV: advance and engage\nH: hold and fire\nZ: about-turn\nL/J/K: line/column/loose\n.: single tick while paused\nSpace: pause · R: reset\n1/2/3/4: 1×/2×/4×/10×\n\nUse the scenario selector for terrain, firing lanes and melee tests.\n\nMorale/routing, cavalry combat, artillery fire and tactical AI are not ported.\n\nCamera: WASD, Q/E, middle drag, Alt+middle, wheel, Home/F/C/T/P."
-const DYNAMICS_HINT := "LIVE C# BATTLE\n\nLeft click: select a regiment\nRight click enemy: attack\nRight click ground: move\nHold right + drag: set facing\nB: infantry charge\nCavalry charges automatically on attack\n5/6/7: walk, trot, gallop\nU: pursue routing target\nX: disengage\nG: reform (hold/recover)\nH: hold · V: advance\nZ: about-turn\nL/J/K: formations\nSpace: pause · .: single tick\nR: reset · 1/2/3/4: speeds\n\nRouting regiments flee danger. Orders unlock after rallying.\n\nThe scenario selector includes morale cascades, prepared/flank charges, pursuit and rallying.\n\nY: hold fire · I: resume fire · O: skirmish stance.\nAI scenarios add named officers and army objectives. Use the AI button for setup and autonomy. Other scenarios retain earlier milestone rules.\n\nRoute: choose a bridge/ford or Auto. F8: environment and combat debug. Narrow bridges require a column.\n\nCamera controls are unchanged."
+const DYNAMICS_HINT := "LIVE C# BATTLE\n\nLeft click: select a regiment\nRight click enemy: attack\nRight click ground: move\nHold right + drag: set facing\nB: infantry charge\nCavalry charges automatically on attack\n5/6/7: walk, trot, gallop\nU: pursue routing target\nX: disengage\nG: reform (hold/recover)\nF4: melee activity in 3D\nH: hold · V: advance\nZ: about-turn\nL/J/K: formations\nSpace: pause · .: single tick\nR: reset · 1/2/3/4: speeds\n\nRouting regiments flee danger. Orders unlock after rallying.\n\nThe scenario selector includes morale cascades, prepared/flank charges, pursuit and rallying.\n\nY: hold fire · I: resume fire · O: skirmish stance.\nAI scenarios add named officers and army objectives. Use the AI button for setup and autonomy. Other scenarios retain earlier milestone rules.\n\nRoute: choose a bridge/ford or Auto. F8: environment and combat debug. Narrow bridges require a column.\n\nCamera controls are unchanged."
 const HINT := "REGIMENT INSPECTION\n\nClick a formation or its flag.\n\nWASD: pan\nQ/E: rotate\nShift: fast movement\nMiddle drag: grab ground\nAlt + middle: orbit/tilt\nWheel: zoom to cursor\n\nHome: overview\nF: focus selected\nC: follow selected\nT: tactical overhead\nP: projection\n\nSpace: pause replay\nR: restart replay\n1/2/4: replay speed"
 func panel(root: Control,rect: Rect2,anchors: Vector4) -> PanelContainer:
     var result := PanelContainer.new();root.add_child(result)
@@ -80,9 +94,9 @@ func _ready() -> void:
     var root:=Control.new();add_child(root);root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);root.mouse_filter=Control.MOUSE_FILTER_IGNORE
     var top:=panel(root,Rect2(10,8,-20,146),Vector4(0,0,1,0));top_panel=top;var box:=VBoxContainer.new();top.add_child(box)
     var row:=HBoxContainer.new();box.add_child(row)
-    mode_selector=OptionButton.new();mode_selector.focus_mode=Control.FOCUS_NONE;mode_selector.add_item("Replay Mode");mode_selector.add_item("Live (C#)");row.add_child(mode_selector)
-    mode_selector.item_selected.connect(func(i):action_requested.emit("mode:live" if i==1 else "mode:replay"))
-    open_button=button("Open recording","open",row);open_button.pressed.connect(func():dialog.popup_centered_ratio(.8))
+    mode_selector=OptionButton.new();mode_selector.focus_mode=Control.FOCUS_NONE;mode_selector.add_item("Python replay");mode_selector.add_item("Live (C#)");mode_selector.add_item("Native replay");row.add_child(mode_selector)
+    mode_selector.item_selected.connect(func(i):action_requested.emit(["mode:replay","mode:live","open-native"][i]))
+    open_button=button("Open recording","open",row)
     scenario_selector=OptionButton.new();scenario_selector.focus_mode=Control.FOCUS_NONE;scenario_selector.visible=false;scenario_selector.fit_to_longest_item=false;scenario_selector.custom_minimum_size.x=145;row.add_child(scenario_selector)
     scenario_selector.clip_text=true;scenario_selector.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS
     for spec in SCENARIOS:scenario_selector.add_item(spec[0])
@@ -101,9 +115,22 @@ func _ready() -> void:
     crossing_choice.tooltip_text="Choose the crossing used by the next right-click movement order. Auto selects a distance-based compatible route."
     crossing_choice.item_selected.connect(func(i):action_requested.emit("route:"+str(crossing_choice.get_item_metadata(i))))
     var flow:=HFlowContainer.new();box.add_child(flow)
-    button("Menu","menu",flow);button("Custom battle","setup",flow)
+    menu_button=button("Menu","menu",flow);setup_button=button("Custom battle","setup",flow)
     test_button=button("Unit test","unit-test",flow)
     results_button=button("Battle results [Tab]","results",flow)
+    save_replay=button("Save replay","save-replay",flow);save_replay.visible=false
+    mark_button=button("Mark moment [Ctrl+M]","mark",flow);mark_button.visible=false
+    mark_button.tooltip_text="Bookmark this tick and the selected regiment. Add an optional note."
+    mark_dialog=ConfirmationDialog.new();mark_dialog.get_ok_button().text="Add bookmark";root.add_child(mark_dialog)
+    mark_note=LineEdit.new();mark_note.placeholder_text="Optional note";mark_note.max_length=160
+    mark_note.custom_minimum_size=Vector2(420,40);mark_dialog.add_child(mark_note)
+    mark_dialog.register_text_enter(mark_note)
+    bookmark_menu=MenuButton.new();bookmark_menu.focus_mode=Control.FOCUS_NONE;bookmark_menu.visible=false
+    bookmark_menu.tooltip_text="Watch the five seconds leading up to a bookmark"
+    bookmark_menu.get_popup().index_pressed.connect(func(i):action_requested.emit("bookmark:"+str(i)))
+    flow.add_child(bookmark_menu)
+    save_replay.tooltip_text="Pause and save this custom battle through the last completed tick."
+    replay_step=button("Step [.]","live:step",flow);replay_step.visible=false
     deploy_button=button("Start battle","deploy:start",flow)
     deploy_reset=button("Reset positions","deploy:reset",flow)
     deploy_facing=button("Rotate selected 15°","deploy:rotate",flow)
@@ -119,6 +146,12 @@ func _ready() -> void:
     timeline=HSlider.new();timeline.focus_mode=Control.FOCUS_NONE;timeline.size_flags_horizontal=Control.SIZE_EXPAND_FILL;timeline.step=.001;strip.add_child(timeline)
     timeline.value_changed.connect(func(t):
         if not updating:seek_requested.emit(t))
+    timeline.drag_started.connect(func():scrubbing=true)
+    timeline.drag_ended.connect(func(_changed):scrubbing=false)
+    bookmark_ticks=Control.new();timeline.add_child(bookmark_ticks)
+    bookmark_ticks.mouse_filter=Control.MOUSE_FILTER_IGNORE
+    bookmark_ticks.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    bookmark_ticks.draw.connect(draw_bookmarks)
     live_orders=HBoxContainer.new();live_orders.visible=false;strip.add_child(live_orders)
     for spec in [
         ["Line", "line", "L"], ["Column", "column", "J"], ["Loose", "skirmish", "K"], ["Square", "square", "M"],
@@ -155,6 +188,9 @@ func _ready() -> void:
     notices=Label.new();notices.add_theme_font_size_override("font_size",13);notices.text_overrun_behavior=TextServer.OVERRUN_TRIM_ELLIPSIS;column.add_child(notices)
     dialog=FileDialog.new();dialog.title="Open battle metadata.json";dialog.access=FileDialog.ACCESS_FILESYSTEM;dialog.file_mode=FileDialog.FILE_MODE_OPEN_FILE;dialog.filters=PackedStringArray(["*.json ; Battle recording metadata"])
     dialog.current_dir=ProjectSettings.globalize_path("res://recordings");dialog.file_selected.connect(func(path):recording_selected.emit(path));root.add_child(dialog)
+    native_dialog=FileDialog.new();native_dialog.access=FileDialog.ACCESS_FILESYSTEM
+    native_dialog.filters=PackedStringArray(["*.qbr ; Quiberon battle replay"])
+    root.add_child(native_dialog)
     settings_dialog=AcceptDialog.new();settings_dialog.title="Tactical camera — live settings";root.add_child(settings_dialog)
     ai_dialog=AcceptDialog.new();ai_dialog.title="Army objectives and selected commander";root.add_child(ai_dialog)
     var setup_scroll:=ScrollContainer.new();setup_scroll.custom_minimum_size=Vector2(570,500);ai_dialog.add_child(setup_scroll)
@@ -197,7 +233,20 @@ func _ready() -> void:
     results_dialog=Results.new();root.add_child(results_dialog);results_dialog.action_requested.connect(func(key):action_requested.emit(key))
     autonomy_button=button("Selected regiment: Autonomous","live:auto",setup)
     button("Selected regiment: Hold (player priority)","live:ordered",setup)
+func choose_native_file(save: bool) -> void:
+    # Keep the file picker inside the exclusive results window when exporting there.
+    var parent: Node=results_dialog if results_dialog.visible else dialog.get_parent()
+    if native_dialog.get_parent()!=parent:native_dialog.reparent(parent,false)
+    native_dialog.title="Save battle replay" if save else "Open native battle replay"
+    native_dialog.file_mode=FileDialog.FILE_MODE_SAVE_FILE if save else FileDialog.FILE_MODE_OPEN_FILE
+    var folder:=ProjectSettings.globalize_path("user://replays")
+    DirAccess.make_dir_recursive_absolute(folder)
+    native_dialog.current_dir=folder
+    native_dialog.current_file="battle-"+Time.get_datetime_string_from_system().replace(":","-")+".qbr" if save else ""
+    native_dialog.popup_centered_ratio(.8)
+
 func blocked() -> bool:
+    if native_dialog.visible or mark_dialog.visible or bookmark_menu.get_popup().visible:return true
     var focus:=get_viewport().gui_get_focus_owner()
     return setup_dialog.visible or test_picker.visible or results_dialog.visible or ai_dialog.visible or dialog.visible or settings_dialog.visible or speeds.get_popup().visible or mode_selector.get_popup().visible or scenario_selector.get_popup().visible or crossing_choice.get_popup().visible or focus is LineEdit or focus is TextEdit
 func configure_camera(settings: Resource) -> void:
@@ -215,6 +264,10 @@ func set_live(value: bool,scenario: String="",combat: bool=false,dynamics: bool=
     live_mode=value;mode_selector.select(1 if value else 0);timeline.visible=not value;live_orders.visible=value;open_button.visible=not value
     results_button.disabled=not value
     scenario_selector.visible=value;combat_mode=combat
+    setup_button.visible=true;replay_step.visible=false;save_replay.visible=false
+    mark_button.visible=false;bookmark_menu.visible=false;bookmarks=[];scrubbing=false
+    bookmark_ticks.visible=false;timeline.step=.001;timeline.tooltip_text=""
+    timeline.editable=true;mode_selector.disabled=false;scenario_selector.disabled=false
     dynamics_mode=value and dynamics;cavalry_orders.visible=false
     bottom_panel.offset_top=-120 if dynamics_mode else -86
     side_panel.offset_bottom=-130 if dynamics_mode else -96
@@ -230,6 +283,37 @@ func set_live(value: bool,scenario: String="",combat: bool=false,dynamics: bool=
         scenario_choices.append(["Unit Testing Ground",scenario]);scenario_selector.add_item("Unit Testing Ground")
     for i in scenario_choices.size():
         if scenario_choices[i][1]==scenario:scenario_selector.select(i)
+
+static func tick_label(tick: int) -> String:
+    return "%02d:%02d.%d" % [floori(tick/600.0),floori(tick/10.0)%60,tick%10]
+
+func draw_bookmarks() -> void:
+    if replay_duration<=0:return
+    for mark in bookmarks:
+        var x: float=lerpf(8,bookmark_ticks.size.x-8,mark.tick*.1/replay_duration)
+        bookmark_ticks.draw_line(Vector2(x,2),Vector2(x,bookmark_ticks.size.y-2),Color("#ffc96c"),2)
+
+func set_native_replay(duration: float,marks: Array,infos: Dictionary,description: String) -> void:
+    replay_hint="Native replay\n%s\n\nSelect a regiment to inspect it.\nF to focus · C to follow\nF4 for melee activity in 3D\n\nDrag the timeline to seek.\nEsc stops a long seek.\nPeriod steps one tick." % description
+    mode_selector.select(2)
+    scenario_selector.visible=false;setup_button.visible=false;test_button.visible=false
+    crossing_choice.visible=false;live_orders.visible=false;open_button.visible=true
+    bottom_panel.offset_top=-86;side_panel.offset_bottom=-96
+    timeline.visible=true;timeline.editable=duration>0;timeline.step=.1;replay_step.visible=true
+    timeline.tooltip_text="Drag to seek. Esc stops a long seek."
+    replay_duration=duration;bookmarks=marks
+    bookmark_menu.visible=not marks.is_empty()
+    bookmark_menu.text="Bookmarks (%d)" % marks.size()
+    var popup:=bookmark_menu.get_popup()
+    popup.clear()
+    for mark in marks:
+        var label:=tick_label(mark.tick)
+        if infos.has(mark.regiment):label+=" · "+infos[mark.regiment].name
+        if mark.note!="":label+=" · "+mark.note
+        popup.add_item(label.left(74)+("…" if label.length()>74 else ""))
+        popup.set_item_tooltip(popup.item_count-1,label)
+    bookmark_ticks.visible=true;bookmark_ticks.queue_redraw()
+    bind_range(0.,maxf(.1,duration))
 func add_order_button(row: HBoxContainer, spec: Array) -> void:
     var control := preload("res://scripts/three_d/order_button.gd").new()
     var key: String = spec[1]
@@ -314,6 +398,9 @@ func movement_details(u: Object) -> String:
     return details
 
 func inspect_unit(u: Object,units: Dictionary,rules: Dictionary={}) -> void:
+    if u==null and replay_step.visible:
+        inspector.text=replay_hint
+        return
     if u==null:inspector.text=DYNAMICS_HINT if dynamics_mode else LIVE_HINT if live_mode else HINT;return
     var officer: String=u.info.commander
     if live_mode and u.personality!="":officer+="\nPersonality: "+u.personality.capitalize()+"\nSpecialization: "+(u.specialization_name if u.specialization_name!="" else u.specialization.replace("_"," ").capitalize())+"\nAutonomy: "+u.autonomy+"\n"+u.intention
@@ -384,7 +471,7 @@ func inspect_unit(u: Object,units: Dictionary,rules: Dictionary={}) -> void:
         if u.ai_enabled:inspector.text+="\nAssignment: %s\nNearby support: friendly %.0f / enemy %.0f\n%s" % [u.tactical_assignment if u.tactical_assignment!="" else "Army doctrine",u.friendly_support,u.enemy_support,u.position_reason]
         if u.army_plan!="":inspector.text+="\nArmy plan: %s\nRole: %s %s" % [u.army_plan,u.army_role,u.mounted_intent]
         if not u.upgrades.is_empty():inspector.text+="\n\nAcquired abilities\n"+u.upgrade_effects
-        if u.infantry_charging or u.charge_result=="bayonet impact":inspector.text+="\nBayonet charge: %s\nMomentum %.0f%% · last %.0f%%\nRun %.1f m · ready %s · cooldown %.1f s" % ["charging" if u.infantry_charging else u.charge_result,u.momentum*100,u.last_momentum*100,u.charge_distance,str(u.charge_ready),u.charge_cooldown]
+        if u.infantry_charging or u.charge_result=="bayonet impact" or (u.info.category=="infantry" and u.charge_result=="line pierced"):inspector.text+="\nBayonet charge: %s\nMomentum %.0f%% · last %.0f%%\nRun %.1f m · ready %s · cooldown %.1f s" % ["charging" if u.infantry_charging else u.charge_result,u.momentum*100,u.last_momentum*100,u.charge_distance,str(u.charge_ready),u.charge_cooldown]
         if u.ability!="":inspector.text+="\n\n"+u.ability+"\nDrill: %.0f%% · Aimed fire: ×%.2f" % [u.drill*100,u.aimed]
         if u.info.category=="artillery" and u.battery_state!="not ported":inspector.text+="\nGuns: %d / %d\nBattery: %s\nLimber/setup: %.1f / %.1f s\nReload cycle: %.1f s\nHold fire: %s" % [u.guns,u.info.guns,u.battery_state,u.limber_left,u.setup_left,u.reload_seconds,str(u.hold_fire)]
         elif u.combat_enabled and not u.ranged_capable and not (u.cavalry_simulated and u.info.category=="cavalry"):inspector.text+=("\nCrew melee only; artillery fire not ported." if u.info.category=="artillery" else "\nMelee-only shock infantry: no ranged weapon.") if u.melee_capable else "\nOutgoing combat: disabled (not ported)"
@@ -394,7 +481,7 @@ func inspect_unit(u: Object,units: Dictionary,rules: Dictionary={}) -> void:
         if u.destination!=null:inspector.text+="\nDestination: (%.1f, %.1f) m" % [u.destination.x,u.destination.y]
         if u.settling_goal!=null:inspector.text+="\nAdjusted stop: (%.1f, %.1f) m" % [u.settling_goal.x,u.settling_goal.y]
         if u.transition_left>0:inspector.text+="\nChanging to %s: %.1f s" % [u.next_formation,u.transition_left]
-        inspector.text+="\n\nF8: range/target debug. AI button: army objectives and officer setup." if u.ai_enabled else "\n\nAI/commander effects disabled in this legacy scenario." if u.morale_simulated else "\n\nMorale/routing, cavalry combat, artillery fire and commander effects are not simulated." if u.combat_enabled else "\n\nMovement sandbox: combat and commander effects are inactive."
+        inspector.text+="\n\nF4: melee · F8: range/target debug. AI button: army objectives and officer setup." if u.ai_enabled else "\n\nAI/commander effects disabled in this legacy scenario." if u.morale_simulated else "\n\nMorale/routing, cavalry combat, artillery fire and commander effects are not simulated." if u.combat_enabled else "\n\nMovement sandbox: combat and commander effects are inactive."
 
 func configure_ai(enabled: bool,before: bool,u: Object,backend: Object) -> void:
     ai_button.visible=live_mode and enabled

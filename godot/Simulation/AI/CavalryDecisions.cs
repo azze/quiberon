@@ -77,7 +77,7 @@ public sealed partial class TacticalAi
         if(assignment is {Kind:"reserve"})return false;
         if(assignment is {Kind:"defend" or "support"} && (enemy.Position-assignment.Position).Length>assignment.Radius+100)return false;
         bool exposed=Vulnerable(enemy) || enemy.Archetype.Category==UnitCategory.Artillery ||
-            enemy.Archetype.Category==UnitCategory.Cavalry && enemy.Strength*enemy.Archetype.Melee<u.Strength*u.Archetype.Melee*1.15 ||
+            enemy.Archetype.Category==UnitCategory.Cavalry && enemy.Strength*enemy.Archetype.MeleeSkill<u.Strength*u.Archetype.MeleeSkill*1.15 ||
             enemy.Archetype.Category==UnitCategory.Infantry && CavalrySystem.Readiness(u,enemy)<.25 && enemy.DefenceAngle(u.Position)>Math.PI/3;
         if(!exposed)return false;
         if (GeneralRoles(u.Army) && assignment?.Kind!="assault" && enemy.State!=MoraleState.Routing &&

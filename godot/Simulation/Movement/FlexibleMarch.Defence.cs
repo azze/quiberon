@@ -22,6 +22,7 @@ internal sealed partial class FlexibleMarch
             bool same=s.OpponentRegiment==enemy.Id;
             bool fighting=tick>0 && s.ExchangeTick==tick-1;
             if (!same && fighting) continue;
+            if (GuardOpening(s,enemy,tick)) continue;
             var target=same ? s.MeleeOpponent : null;
             bool lost=target!=null && (!enemy.IsSurvivor(target) ||
                 terrain.Environment.HasMovementObstacles && !Clear(s.Position,target.Position));
@@ -77,6 +78,7 @@ internal sealed partial class FlexibleMarch
             side*=s.DefenceSide;
             if (TryDefenceStep(s,enemy,step*.6+side*.8) || TryDefenceStep(s,enemy,side) ||
                 TryDefenceStep(s,enemy,step*.6-side*.8) || TryDefenceStep(s,enemy,side*(-1))) continue;
+            s.BlockedFightTick=tick;
             s.NextSearch=Math.Min(s.NextSearch,tick+4);
         }
     }

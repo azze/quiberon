@@ -73,7 +73,7 @@ public class CompanySquareTests
         foreach(var enemy in b.Units.Skip(1))
         {
             Assert.True(CavalrySystem.Readiness(enemy,u)>.9);
-            Assert.Equal(1,b.Combat.CalculateMelee(enemy,u).Flank);
+            Assert.Equal(0,u.DefenceAngle(enemy.Position));
         }
         u.Cohesion=40;
         Assert.Equal(0,CavalrySystem.Readiness(rear,u));
@@ -82,7 +82,7 @@ public class CompanySquareTests
         u.Strength-=60;
         Assert.False(u.SquareIntact);
         Assert.Equal(0,CavalrySystem.Readiness(rear,u));
-        Assert.True(b.Combat.CalculateMelee(rear,u).Flank>1);
+        Assert.True(u.DefenceAngle(rear.Position)>2.3);
         Assert.False(b.Combat.CanFire(u,rear));
         Assert.True(b.Combat.CanFire(u,b.Unit(1)!));
     }

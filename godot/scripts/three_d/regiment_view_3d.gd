@@ -38,12 +38,16 @@ func configure(value: Object, config: Resource, colors: Dictionary) -> void:
     for visual in visuals.values():remove_child(visual.root);visual.root.queue_free()
     visuals.clear();poses.clear();layout_cache.clear();invalidate()
 
+func uniform_key(u: Frame.UnitState) -> String:
+    return "%s:%s" % [u.info.archetype if u.info.visual_profile.is_empty() else u.info.visual_profile,u.info.faction]
+
 func create_visual(u: Frame.UnitState) -> Dictionary:
     var battery := not u.crew_positions.is_empty()
-    var uniform_key: String="%s:%s" % [u.info.archetype,u.info.faction]
-    var key: String="transport" if u.transport else uniform_key
+    var equipment: String=u.info.archetype if u.info.visual_profile.is_empty() else u.info.visual_profile
+    var uniform: String=uniform_key(u)
+    var key: String="transport" if u.transport else uniform
     if battery: key += ":gun"
-    var profile := Kit.uniform_profile(profiles,u.info.archetype,u.info.category,u.info.faction)
+    var profile := Kit.uniform_profile(profiles,equipment,u.info.category,u.info.faction)
     if not mesh_cache.has(key):mesh_cache[key]=Kit.wagon() if u.transport else Kit.figure(profile,u.info.category,not battery)
     var maximum: int = maxi(1,settings.figures_per_regiment)
     if u.info.category=="artillery":maximum=maxi(1,u.info.guns if u.info.guns>0 else 4)
@@ -56,13 +60,37 @@ func create_visual(u: Frame.UnitState) -> Dictionary:
     node.add_child(figures)
     var result := {"root":node,"figures":figures,"capacity":maximum,"visible_count":maximum}
     if battery:
-        var crew_key: String = uniform_key + ":crew"
+        var crew_key: String = uniform + ":crew"
         if not mesh_cache.has(crew_key): mesh_cache[crew_key] = Kit.artillery_crew(profile)
         var crew := Kit.batch(mesh_cache[crew_key],u.info.maximum,material)
         crew.cast_shadow = figures.cast_shadow
         node.add_child(crew)
         result["crew"] = crew
     visuals[u.info.id]=result;return result
+
+# One small batch per uniform. Staff replace ordinary figures, even in a
+# sampled view. The soldier index still selects the live pose and identity.
+func create_staff(visual: Dictionary, u: Frame.UnitState) -> void:
+    var equipment := u.info.archetype if u.info.visual_profile.is_empty() else u.info.visual_profile
+    var profile := Kit.uniform_profile(profiles,equipment,u.info.category,u.info.faction)
+    var staff := {}
+    var number := u.info.name.get_slice(" ",u.info.name.count(" "))
+    if not number.is_valid_int():
+        number = str(u.info.id+1)
+    for rank in range(Frame.Post.CAPTAIN,Frame.Post.BUGLER+1):
+        if Frame.uniform_post(rank) != rank:
+            continue
+        var key := "%s:post:%d" % [uniform_key(u),rank]
+        if rank == Frame.Post.BATTALION_ENSIGN:
+            key += ":" + number
+        if not mesh_cache.has(key):
+            mesh_cache[key]=Kit.company_figure(profile,rank,u.info.faction,number)
+        var batch := Kit.batch(mesh_cache[key],12 if rank==Frame.Post.REAR_SERGEANT else 4,material)
+        batch.cast_shadow=visual.figures.cast_shadow
+        batch.multimesh.visible_instance_count=0
+        visual.root.add_child(batch)
+        staff[rank]={"figures":batch,"count":0}
+    visual["staff"]=staff
 
 func uses_full_strength(u: Frame.UnitState) -> bool:
     return u.full_strength_models and not settings.cap_shared_march and not u.transport and u.info.category!="artillery"
@@ -85,12 +113,18 @@ func layout(u: Frame.UnitState, capacity: int) -> Array:
 
 func reset_falls() -> void:
     for visual in visuals.values():
-        if visual.has("falls"):
-            visual.falls.hide()
-            visual.falls.queue_free()
-            visual.erase("falls")
+        visual.erase("melee_poses")
+        clear_falls(visual)
+        for group in visual.get("staff",{}).values():
+            clear_falls(group)
     current = null
     invalidate()
+
+func clear_falls(group: Dictionary) -> void:
+    if group.has("falls"):
+        group.falls.hide()
+        group.falls.queue_free()
+        group.erase("falls")
 
 func casualty_batch(visual: Dictionary, figures: MultiMeshInstance3D) -> Falls:
     if not visual.has("falls"):
@@ -123,7 +157,11 @@ func record_losses(old: Frame.UnitState, u: Frame.UnitState, visual: Dictionary,
             if not crew and poses_by_id.has(ids[i]):
                 point = poses_by_id[ids[i]].position
                 heading = poses_by_id[ids[i]].heading
-            casualty_batch(visual, figures).add_loss(point, heading, ids[i], time, surface)
+            if i<old.march_posts.size() and old.march_posts[i]!=Frame.Post.PRIVATE:
+                var group: Dictionary=visual.staff[Frame.uniform_post(old.march_posts[i])]
+                casualty_batch(group,group.figures).add_loss(point,heading,ids[i],time,surface)
+            else:
+                casualty_batch(visual, figures).add_loss(point, heading, ids[i], time, surface)
         return
     # Representative figures in older recordings disappear from the outer slots.
     var capacity: int = visual.capacity
@@ -153,6 +191,9 @@ func display(a: Frame,b: Frame,t: float,time: float,span: float) -> void:
     for visual in visuals.values():
         visual.root.visible=false
         if visual.has("falls"): visual.falls.visible=false
+        if visual.has("staff"):
+            for group in visual.staff.values():
+                if group.has("falls"): group.falls.visible=false
     for u in a.units.values():
         if not u.observed:continue
         var next: Variant=b.units.get(u.info.id)
@@ -161,12 +202,20 @@ func display(a: Frame,b: Frame,t: float,time: float,span: float) -> void:
         poses[u.info.id]={"position":pos,"facing":facing,"world":World.ground(pos,height)}
         var visual: Dictionary=visuals.get(u.info.id,{})
         if visual.is_empty():visual=create_visual(u)
+        if not u.march_posts.is_empty() and not visual.has("staff"): create_staff(visual,u)
         var detailed: bool=span<=settings.figure_lod_span or u.info.id==selected
         if detailed and prior != null and a.time > prior.time:
             record_losses(prior.units.get(u.info.id),u,visual,a.time)
         if visual.has("falls"):
             visual.falls.visible=detailed
             visual.falls.advance(time,detailed)
+        if visual.has("staff"):
+            for group in visual.staff.values():
+                group.count=0
+                group.figures.multimesh.visible_instance_count=0
+                if group.has("falls"):
+                    group.falls.visible=detailed
+                    group.falls.advance(time,detailed)
         visual.root.visible=u.active
         if not u.active or not u.observed:visual.visible_count=0;continue
         active_count+=1
@@ -198,7 +247,7 @@ func display(a: Frame,b: Frame,t: float,time: float,span: float) -> void:
             display_march(visual,u,next,t,pos,height,facing)
             continue
         var previous: Dictionary=visual.get("melee_poses", {})
-        if marching and not fighting and previous.is_empty():
+        if marching and (not u.march_posts.is_empty() or not fighting and previous.is_empty()):
             display_march(visual,u,next,t,pos,height,facing)
             continue
 
@@ -312,6 +361,7 @@ func draw_figure(figures: MultiMeshInstance3D, slot: int, point: Vector2, headin
 
 func display_march(visual: Dictionary,u: Frame.UnitState,next: Frame.UnitState,t: float,pos: Vector2,height: float,facing: float) -> void:
     var next_indices := surviving_model_indices(u, next)
+    var regulars := 0
     for slot in range(visual.visible_count):
         var i := floori(float(slot)*u.march_positions.size()/visual.visible_count)
         var point: Vector2=u.march_positions[i]
@@ -320,7 +370,17 @@ func display_march(visual: Dictionary,u: Frame.UnitState,next: Frame.UnitState,t
         if next_index >= 0:
             point=point.lerp(next.march_positions[next_index],t)
             heading=lerp_angle(heading,next.march_facings[next_index],t)
-        draw_figure(visual.figures, slot, point, heading, pos, height, facing)
+        if i<u.march_posts.size() and u.march_posts[i]!=Frame.Post.PRIVATE:
+            var group: Dictionary=visual.staff[Frame.uniform_post(u.march_posts[i])]
+            draw_figure(group.figures,group.count,point,heading,pos,height,facing)
+            group.count+=1
+        else:
+            draw_figure(visual.figures,regulars,point,heading,pos,height,facing)
+            regulars+=1
+    if visual.has("staff"):
+        visual.figures.multimesh.visible_instance_count=regulars
+        for group in visual.staff.values():
+            group.figures.multimesh.visible_instance_count=group.count
 
 func display_battery_crew(visual: Dictionary, u: Frame.UnitState, next: Frame.UnitState, t: float,
         pos: Vector2, height: float, facing: float) -> void:
@@ -376,6 +436,7 @@ func draw_outlines(span: float) -> void:
     for u in current.units.values():
         if not u.active or not u.observed:continue
         var next: Frame.UnitState=following.units.get(u.info.id)
+        if u.dispersed_riders() or (next!=null and next.dispersed_riders()):continue
         if u.companies.is_empty():
             if not u.march_footprint_clear or (next!=null and (next.march_target!=null or not next.march_footprint_clear)):continue
         elif not u.companies.any(func(c):return c.formed):continue

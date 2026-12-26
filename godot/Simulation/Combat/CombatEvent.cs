@@ -29,6 +29,9 @@ public sealed class CombatMetrics
     public long Casualties { get; internal set; }
     public long MeleeFighterTicks { get; internal set; }
     public long MeleeExchanges { get; internal set; }
+    // Optional headless trial observer. Include replies and attacks by fighters
+    // removed later this tick, which a post-step inspection would miss.
+    internal Action<int,DuelOdds>? ObserveStrike { get; set; }
     public long SecondaryAttacks { get; internal set; }
     public long ThirdAttacks { get; internal set; }
     public long ExchangeLosses { get; internal set; }
@@ -48,6 +51,9 @@ public sealed class CombatMetrics
     public double ImpactMomentum { get; internal set; }
     public double ImpactMoraleShock { get; internal set; }
     public long ChargeSuccesses { get; internal set; }
+    public long PassageAttempts { get; internal set; }
+    public long FilesThrough { get; internal set; }
+    public long LinesPierced { get; internal set; }
     public long PursuitExchanges { get; internal set; }
     public long PursuitCasualties { get; internal set; }
     public long PursuitLosses { get; internal set; }

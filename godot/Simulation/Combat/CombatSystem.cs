@@ -2,7 +2,6 @@ namespace Quiberon.Simulation;
 
 public enum VolleyRank { Front, Rear }
 public readonly record struct VolleyCalculation(int Shots,double Probability,double LaneFactor,double Distance,VolleyRank? Rank=null);
-public readonly record struct MeleeCalculation(double Power,double Shock,double Flank,double Terrain);
 
 /// <summary>Shared musket, damage and sustained-melee rules from combat.py; no army AI planner.</summary>
 public sealed partial class CombatSystem(BattleSimulation battle)
@@ -13,6 +12,21 @@ public sealed partial class CombatSystem(BattleSimulation battle)
     private HashSet<(int,int)> engaged=new(),contacts=new();
     public int EngagementCount=>engaged.Count;
     public bool IsEngaged(Regiment a,Regiment b)=>a.Active && b.Active && engaged.Contains(Key(a,b)) && (fronts.ContainsKey(Key(a,b)) || a.Touching(b,battle.Rules.MeleeDisengageDistance));
+    internal bool EngagingThisTick(Regiment u)
+    {
+        foreach (var (a,b) in contacts)
+            if (a==u.Id || b==u.Id) return true;
+        return false;
+    }
+
+    internal bool HasEffectiveFront(Regiment u)
+    {
+        foreach (var (a,b) in engaged)
+            if (a==u.Id && battle.Unit(b)?.Effective==true || b==u.Id && battle.Unit(a)?.Effective==true)
+                return true;
+        return false;
+    }
+
     public void PreparePhase(IReadOnlyList<Regiment> active)
     { index=active.Count>=12?new SpatialIndex(active):null;groupsDirty=true; }
     public Visibility Sight(Regiment a,Regiment b)
@@ -80,8 +94,11 @@ public sealed partial class CombatSystem(BattleSimulation battle)
         double heading=u.CompanySquare ? u.Facing : Vec2.AngleTo(u.Position,point);
         battle.TryFlexibleAim(u,heading);
     }
+    internal bool CompanyAttack(Regiment u) => u.CompanyLine && u.Archetype.Category==UnitCategory.Infantry &&
+        u.Order.Kind==OrderKind.Attack && Designated(u)!=null;
+
     internal double EngagementRange(Regiment u) => u.FiringRange *
-        (Designated(u) != null ? 1 : battle.Ai.Autonomous(u) ? CommanderSystem.Policy(u).FiringDistance : .85);
+        (CompanyAttack(u) ? .95 : Designated(u) != null ? 1 : battle.Ai.Autonomous(u) ? CommanderSystem.Policy(u).FiringDistance : .85);
 
     public Vec2? Intent(Regiment u)
     {
@@ -114,14 +131,18 @@ public sealed partial class CombatSystem(BattleSimulation battle)
             if(sight.Visible)u.LastSeenTargetPosition=target.Position;
             else if(battle.Rules.MoraleEnabled)u.TargetId=null;
         }
-        if(cavalry && target is {State:MoraleState.Routing} && u.TargetId==target.Id && u.Order.Kind is OrderKind.Attack or OrderKind.Advance or OrderKind.Charge or OrderKind.Pursue)u.PursuitId=target.Id;
+        if(cavalry && target!=null && u.TargetId==target.Id && battle.Cavalry.CanPursue(u,target))u.PursuitId=target.Id;
         if(u.Order.Kind is OrderKind.Move or OrderKind.Disengage || u.Order.Kind==OrderKind.Advance && u.Order.Facing is not null && u.Order.Destination is { } d && (d-u.Position).Length<1)return u.Order.Destination;
         if(u.Order.Kind==OrderKind.Skirmish && battle.Rules.AiEnabled && target is not null)return battle.Ai.Skirmish(u,target);
         if(u.Order.Kind is OrderKind.Attack or OrderKind.Advance or OrderKind.Charge or OrderKind.Pursue or OrderKind.FireAt)
         {
             if (u.CompanyFronts && u.Order.Kind != OrderKind.Charge && u.Companies!.Any(c=>c.MeleeTargetId.HasValue)) return null;
             if(target is null)return u.Order.Destination;
-            if (!cavalry && u.CompanyFronts && u.Order.Kind is (OrderKind.Attack or OrderKind.Advance or OrderKind.FireAt) &&
+            // Keep a useful stationary shot. On approach don't halt the whole
+            // line for the first file to scrape the range boundary.
+            bool lineAttack=CompanyAttack(u);
+            bool closing=lineAttack && battle.March(u.Id)?.ClosingToFire==true;
+            if (!closing && !cavalry && u.CompanyFronts && u.Order.Kind is (OrderKind.Attack or OrderKind.Advance or OrderKind.FireAt) &&
                 CompanyContact(u,target) is { } contact)
             {
                 u.TargetId=target.Id;
@@ -134,12 +155,20 @@ public sealed partial class CombatSystem(BattleSimulation battle)
             if(u.Archetype.Category!=UnitCategory.Artillery && !Sight(u,target).Visible)return u.LastSeenTargetPosition??u.Order.Destination;
             if(u.Order.Kind==OrderKind.FireAt){FaceThreat(u,target.Position);return null;}
             var key=Key(u,target);
-            bool pursuing=cavalry && target.State==MoraleState.Routing && u.Cohesion>=battle.Rules.PursuitMinCohesion && u.Fatigue<battle.Rules.PursuitMaxFatigue;
+            bool pursuing=cavalry && u.PursuitId==target.Id;
             if (!cavalry && u.CompanyLine && u.Order.Kind == OrderKind.Charge && target.Archetype.Category == UnitCategory.Infantry)
                 return target.Position;
             if(!pursuing && !u.InfantryCharging && engaged.Contains(key) && u.Touching(target)) { FaceThreat(u,target.Position);return null; }
             if(cavalry || u.Archetype.MeleeOnly || u.Order.Kind==OrderKind.Charge)return target.Position;
             double range=u.FiringRange, distance=(target.Position-u.Position).Length;
+            if (lineAttack)
+            {
+                if (closing || distance>EngagementRange(u)) return target.Position;
+                // Inside the margin a fully dressed, aligned line that still
+                // has no shot needs a different lane, not another turn in place.
+                if (Math.Abs(Vec2.AngleDelta(u.Facing,Vec2.AngleTo(u.Position,target.Position)))<=battle.Rules.FiringHalfArc &&
+                    u.Companies!.All(c=>c.Strength==0 || c.Formed)) return target.Position;
+            }
             if(Designated(u) is { } designated && distance<=range)
             {
                 var blocker=FiringBlocker(u,designated);
@@ -292,7 +321,7 @@ public sealed partial class CombatSystem(BattleSimulation battle)
         VolleyRank? rank=null;
         double ready;
         if(u.Formation==Formation.Line &&
-            weapon.MagazineCapacity==0 && ScenarioDefinition.IsCompanyInfantry(u.Archetype))
+            weapon.MagazineCapacity==0 && (ScenarioDefinition.IsCompanyInfantry(u.Archetype) || u.Archetype.RifleDetachment))
         {
             rank=u.Strength==1?VolleyRank.Front:u.NextLineRank;
             ready=rank==VolleyRank.Front?(u.Strength+1)/2:u.Strength/2;
@@ -420,34 +449,6 @@ public sealed partial class CombatSystem(BattleSimulation battle)
         if(u.Commander.Upgrades is {Count:>0})UpgradeSystem.OnVolley(battle,u,target,before-target.Strength);
         return true;
     }
-    internal static double FlankFactor(double angle) => angle<Math.PI/3 ? 1 : angle<2.3 ? 1.6 : 2.2;
-
-    public MeleeCalculation CalculateMelee(Regiment a,Regiment target,int mask=-1,double? localAngle=null) =>
-        MeleeWithExposure(a,target,mask,FlankFactor(localAngle ?? target.DefenceAngle(a.Position)));
-
-    internal MeleeCalculation MeleeWithExposure(Regiment a,Regiment target,int mask,double flank)
-    {
-        double density=a.Formation==Formation.Skirmish?.25:a.Formation==Formation.Column?.6:1;
-        double terrain=Math.Max(.2,1-.45*ForestCover(a)*density);
-        if(!battle.Terrain.Empty)
-        {
-            double grade=(battle.Terrain.Elevation(target.Position)-battle.Terrain.Elevation(a.Position))/Math.Max(10,(target.Position-a.Position).Length);
-            terrain/=1+Math.Max(0,grade)*2;
-        }
-        double skill=SpecialistSystem.WoodlandSkill(ForestCover(a));
-        double forestPower=battle.Rules.SpecialistsEnabled?1+(a.Archetype.ForestMeleeDamage-1)*skill:1;
-        double power=a.Strength*.013*(.3+FrontCohesion(a,mask)/100)*flank*terrain*forestPower;
-        if(a.Formation==Formation.Skirmish)power*=.65;
-        if(target.Archetype.Category==UnitCategory.Artillery)power*=battle.Rules.ArtilleryMeleeVulnerability;
-        double state=battle.Rules.MoraleEnabled?MoraleSystem.MeleeEffectiveness(a,battle.Rules):1;
-        if(battle.Rules.MoraleEnabled || battle.Rules.CavalryEnabled)power*=a.Archetype.Melee;
-        if(a.Archetype.Category==UnitCategory.Cavalry)power*=battle.Rules.CavalryMeleeFactor;
-        double shock=flank*terrain*state*(battle.Rules.MoraleEnabled||battle.Rules.CavalryEnabled?a.Archetype.MeleeShock:1);
-        if(battle.Rules.SpecialistsEnabled)shock*=1+(a.Archetype.ForestMeleeShock-1)*skill;
-        if(a.Archetype.Category==UnitCategory.Artillery){power*=.10;shock*=.10;}
-        power*=CommanderSystem.FrontalPenalty(a,target)*HistoricalEffects.Melee(a);
-        return new(power*state,shock,flank,terrain);
-    }
     private static double CohesionCost(Regiment target, int losses, double shock) =>
         losses/(double)target.MaximumStrength*130 + shock*.35;
 
@@ -542,7 +543,8 @@ public sealed partial class CombatSystem(BattleSimulation battle)
             {
                 // A targeted charge is complete. Clearing just the ID makes
                 // Intent redirect the scattered line to the next visible enemy.
-                u.Order=u.CompanyLine && u.Archetype.Category==UnitCategory.Infantry && u.Order.Kind==OrderKind.Charge
+                u.Order=u.CompanyLine && (u.Archetype.Category==UnitCategory.Infantry && u.Order.Kind==OrderKind.Charge ||
+                    u.Archetype.Category==UnitCategory.Cavalry && u.Order.Kind is OrderKind.Attack or OrderKind.Charge or OrderKind.Pursue)
                     ? new(OrderKind.Hold,Facing:u.Facing) : u.Order with {TargetId=null};
             }
             if(!u.Active || !u.Effective || u.InfantryChargeTargetId is { } chargeTarget && battle.Unit(chargeTarget)?.Active!=true)battle.InfantryCharges.Cancel(u);

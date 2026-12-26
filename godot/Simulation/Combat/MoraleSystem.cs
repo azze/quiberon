@@ -41,6 +41,28 @@ public sealed class MoraleSystem(BattleSimulation battle)
             u.Cohesion = Math.Min(100, u.Cohesion + Rules.Dt * rate * Math.Min(UpgradeSystem.Has(u,"swift_reform")?1.8:1.5, u.Archetype.Recovery*CommanderSystem.Recovery(u)));
         }
     }
+    // A remnant under direct attack needs support at the fight. Only
+    // sample actual models for these rare cases, twice per second.
+    private double Isolation(Regiment u)
+    {
+        if (u.LastExchangeTick!=battle.Tick || u.Strength>u.MaximumStrength*.20 || !u.Effective)
+        {
+            u.ReviewIsolation=0;
+            return u.IsolationPressure=0;
+        }
+        if (battle.Tick<u.ReviewIsolation) return u.IsolationPressure;
+        u.ReviewIsolation=battle.Tick+5;
+        int friendly=0,hostile=0;
+        foreach (var other in battle.Combat.Nearby(u.LastExchangePoint,130))
+        {
+            if (!other.Effective || other.NonCombatant || battle.March(other.Id) is not { } march) continue;
+            int present=march.LocalFighters(u.LastExchangePoint);
+            if (other.Army==u.Army) friendly+=present;
+            else hostile+=present;
+        }
+        return u.IsolationPressure=Math.Clamp(2*(hostile/(double)Math.Max(1,friendly)-1),0,4);
+    }
+
     public void Update()
     {
         var r = battle.Rules; newlyRouted.Clear();
@@ -59,7 +81,13 @@ public sealed class MoraleSystem(BattleSimulation battle)
                 else if (distanceSquared < r.ThreatRadius * r.ThreatRadius && battle.Perceives(u, other))
                 { threatened = true; if (other.Effective) hostile += other.Strength; }
             }
-            var anchor=u.Morale<100 && u.State!=MoraleState.Routing?SpecialistSystem.Support(battle,u):null;
+            double pressureFromIsolation=Isolation(u);
+            if (pressureFromIsolation>0)
+            {
+                threatened=true;
+                u.Morale-=Rules.Dt*pressureFromIsolation;
+            }
+            var anchor=pressureFromIsolation==0 && u.Morale<100 && u.State!=MoraleState.Routing?SpecialistSystem.Support(battle,u):null;
             u.MoraleSupported=anchor is not null;
             if(anchor is not null){u.Morale=Math.Min(100,u.Morale+Rules.Dt*Math.Min(.45,CommanderSystem.Aura(anchor,u.State==MoraleState.Rallying)));SpecialistSystem.Activate(battle,anchor,(UpgradeSystem.Has(anchor,"rallying_presence")?"Rallying Presence":SpecialistSystem.Has(anchor,"prestige")?"Royal Prestige":"Inspirer")+": visible friends supported within 125 m (non-stacking)");}
             var previous = u.State;
@@ -87,11 +115,11 @@ public sealed class MoraleSystem(BattleSimulation battle)
             }
             else
             {
-                bool outnumbered=threatened && hostile>support*1.6;
+                bool outnumbered=pressureFromIsolation==0 && threatened && hostile>support*1.6;
                 if (u.Morale <= r.RoutThreshold)
                 {
                     StartRoute(u); newlyRouted.Add(u); battle.Metrics.Routs++;u.RoutEvents++;UpgradeSystem.OnRout(battle,u);
-                    string pressureReason=outnumbered?$" · outnumbered nearby ({hostile:F0} enemy vs {support:F0} friendly)":string.Empty;
+                    string pressureReason=pressureFromIsolation>0 ? " · isolated in melee" : outnumbered?$" · outnumbered nearby ({hostile:F0} enemy vs {support:F0} friendly)":string.Empty;
                     Emit(u, "rout", $"Broke: morale {u.Morale:F0}, cohesion {u.Cohesion:F0}{pressureReason}");
                 }
                 else if (u.Morale < 40) u.State = MoraleState.Wavering;

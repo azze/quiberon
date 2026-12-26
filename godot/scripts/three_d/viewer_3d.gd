@@ -12,7 +12,10 @@ const Rig=preload("res://scripts/three_d/tactical_camera.gd")
 const HUD=preload("res://scripts/three_d/replay_hud.gd")
 const World=preload("res://scripts/three_d/world_3d.gd")
 const Live=preload("res://scripts/simulation_adapter/live_source.gd")
+const LAST_BATTLE=preload("res://scripts/main_menu.gd").LAST_BATTLE
 const FlatView=preload("res://scripts/battlefield_2d.gd")
+signal return_to_designer
+var designer_draft := ""
 var flat_view: FlatView
 var view_2d: bool=false
 const Frame=preload("res://scripts/battle_frame.gd")
@@ -28,6 +31,9 @@ var deployment_overlay: DeploymentOverlay
 var presentation: Resource=preload("res://resources/presentation_3d.tres").duplicate(true)
 var playback: RefCounted
 var is_live: bool=false
+# is_live selects the C# frame provider. A recorded session has no command authority.
+var native_replay: bool:
+    get:return is_live and playback!=null and playback.scenario=="native-replay"
 var live_count: int=8
 var live_terrain: bool=false
 var live_scenario: String="ai-player"
@@ -36,6 +42,8 @@ var live_seed: int=17
 var custom_recipe: String=""
 var setup_from_menu := false
 var report_shown: bool=false
+var pending_marker: Dictionary={}
+var marked_regiment: int=-1
 var order_notice: String=""
 var order_notice_left: float=0
 var recording_path: String="res://recordings/combined-arms/metadata.json"
@@ -105,6 +113,12 @@ func _ready() -> void:
     mission_panel=Label.new();mission_panel.position=Vector2(22,170);mission_panel.mouse_filter=Control.MOUSE_FILTER_IGNORE;mission_panel.add_theme_color_override("font_shadow_color",Color.BLACK);mission_panel.add_theme_constant_override("shadow_offset_x",2);mission_panel.add_theme_constant_override("shadow_offset_y",2);add_child(mission_panel)
     mission_overlay=preload("res://scripts/three_d/mission_overlay.gd").new();world.add_child(mission_overlay)
     hud.action_requested.connect(action);hud.recording_selected.connect(load_recording);hud.seek_requested.connect(seek)
+    hud.mark_dialog.confirmed.connect(confirm_marker)
+    hud.native_dialog.file_selected.connect(func(file_path: String):
+        if hud.native_dialog.file_mode==FileDialog.FILE_MODE_SAVE_FILE:save_replay(file_path)
+        else:load_native_replay(file_path))
+    hud.native_dialog.canceled.connect(func():
+        if playback==null:action("menu"))
     viewport.size_changed.connect(rig.viewport_resized);viewport.size_changed.connect(flat_view.viewport_resized)
     hud.setup_dialog.back_requested.connect(func():
         if setup_from_menu:action("menu")
@@ -118,6 +132,7 @@ func _ready() -> void:
     var campaign_stage:=0
     var campaign_branch:="rescue"
     var config_path:=""
+    var native_path:=""
     var export_scenario:=""
     var start_live_mode: bool=false;var march: bool=false;var combat_argument: String="";var pre_roll: int=0;var live_speed: float=1
     for arg in OS.get_cmdline_user_args():
@@ -126,6 +141,7 @@ func _ready() -> void:
         elif arg.begins_with("--battle-config="):config_path=arg.trim_prefix("--battle-config=")
         elif arg.begins_with("--benchmark-export-scenario="):export_scenario=arg.trim_prefix("--benchmark-export-scenario=")
         elif arg.begins_with("--recording="):path=arg.trim_prefix("--recording=")
+        elif arg.begins_with("--replay="):native_path=arg.trim_prefix("--replay=")
         elif arg=="--paused":paused=true
         elif arg.begins_with("--seek="):at=float(arg.trim_prefix("--seek="))
         elif arg.begins_with("--screenshot="):screenshot_path=arg.trim_prefix("--screenshot=")
@@ -150,7 +166,11 @@ func _ready() -> void:
             presentation.cap_shared_march=true
     await get_tree().process_frame # Container has established the 3D viewport aspect.
     if combat_argument!="":live_scenario=combat_argument
-    if campaign_stage>0:
+    if not designer_draft.is_empty():
+        hud.menu_button.text="← Designer"
+        paused=true
+        start_live()
+    elif campaign_stage>0:
         var lab=load("res://scripts/simulation_adapter/CampaignBridge.cs").new()
         if not lab.PrepareLaboratory(campaign_stage,"1796",campaign_branch,"--starting-roster" not in OS.get_cmdline_user_args()):
             push_error(lab.Error);lab.free();get_tree().quit(1);return
@@ -165,8 +185,11 @@ func _ready() -> void:
         if custom_recipe.is_empty() or not start_live() or not playback.start_deployed_battle():
             push_error("Could not start battle configuration: "+config_path+" "+load_error);get_tree().quit(1);return
         playback.synchronize()
+    elif native_path!="":
+        if not load_native_replay(native_path):
+            push_error(load_error);get_tree().quit(1);return
     elif start_live_mode:start_live(march)
-    elif get_tree().root.get_meta("menu_mode","")!="custom":load_recording(path)
+    elif get_tree().root.get_meta("menu_mode","") not in ["custom","native-replay","last-battle"]:load_recording(path)
     if "--setup" in OS.get_cmdline_user_args():action("setup")
     if playback!=null:
         if is_live:
@@ -180,7 +203,7 @@ func _ready() -> void:
             var index: int=[.25,.5,1.,2.,4.,10.].find(live_speed)
             if index>=0:hud.speeds.select(index)
         playback.playing=not paused
-        if at>=0 and not is_live:playback.seek(at)
+        if at>=0 and (not is_live or native_replay):seek(at)
         # Select explicitly: --perspective must not toggle the new default off.
         if projection_override!=null:
             rig.perspective=projection_override;rig.fit(true)
@@ -198,15 +221,60 @@ func _ready() -> void:
         if menu_mode=="campaign":live_scenario="campaign";start_live();playback.playing=false
         elif menu_mode=="live":start_live()
         elif menu_mode=="custom":setup_from_menu=true;action("setup")
+        elif menu_mode=="native-replay":action("open-native")
+        elif menu_mode=="last-battle":
+            if not load_native_replay(LAST_BATTLE):action("open-native")
         elif menu_mode=="unit-test":action("unit-test")
     if benchmark_frames>0:
         Engine.max_fps=0
         if DisplayServer.get_name()!="headless":DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+func save_last_battle() -> void:
+    if not is_live or playback==null or not playback.backend.CanSaveReplay():return
+    if not playback.backend.SaveLastBattle():
+        load_error="Could not save last battle. "+playback.backend.SetupError
+        push_warning(load_error)
+
+func _exit_tree() -> void:
+    save_last_battle()
+
+func confirm_marker() -> void:
+    if not is_live or not playback.backend.CanSaveReplay():return
+    if playback.backend.MarkMoment(marked_regiment,hud.mark_note.text):
+        order_notice="Bookmarked "+HUD.tick_label(playback.tick)+" · "+hud.mark_note.text
+        if playback.result!="":save_last_battle()
+    else:order_notice=playback.backend.SetupError
+    order_notice_left=6
+    refresh_ui()
+
+func save_replay(path: String) -> bool:
+    if not is_live or not playback.backend.CanSaveReplay():return false
+    if path.get_extension().to_lower()!="qbr":path+=".qbr"
+    var saved: bool=playback.backend.SaveReplay(path)
+    order_notice="Replay saved to "+path if saved else "Cannot save replay. "+playback.backend.SetupError
+    order_notice_left=8
+    if hud.results_dialog.visible:hud.results_dialog.detail.text=order_notice
+    refresh_ui()
+    return saved
+
+func load_native_replay(path: String) -> bool:
+    var next:=Live.new()
+    if not next.attach(8,false,false,"native-replay",true,0,path):
+        load_error="Cannot open replay. "+next.error
+        hud.status.text=load_error;hud.status.tooltip_text=load_error
+        return false
+    if is_live and playback.backend.IsCustom():custom_recipe=playback.backend.GetConfiguration()
+    save_last_battle()
+    playback=next;is_live=true
+    install_presentation()
+    refresh_frame();refresh_ui()
+    return true
+
 func load_recording(path: String) -> bool:
     var start:=Time.get_ticks_usec();var source:=Source.new()
     if not source.load_recording(path):load_error=source.error;hud.status.text=load_error;return false
     var next:=Playback.new()
     if not next.attach(source):load_error=source.error;hud.status.text=load_error;return false
+    save_last_battle()
     playback=next;recording_path=path;is_live=false;install_presentation()
     load_ms=(Time.get_ticks_usec()-start)/1000.0;refresh_frame();refresh_ui();return true
 func start_live(march: bool=false) -> bool:
@@ -214,8 +282,12 @@ func start_live(march: bool=false) -> bool:
     var testing:=HUD.UnitPicker.is_test_scenario(live_scenario)
     if testing:live_dynamics=true
     var start:=Time.get_ticks_usec();var next:=Live.new()
-    if not next.attach(live_count,live_terrain,march,live_scenario,live_dynamics,live_seed,custom_recipe):
+    var draft := ""
+    if testing and not designer_draft.is_empty() and live_scenario.split(":")[1]==JSON.parse_string(designer_draft).unit.id:
+        draft=designer_draft
+    if not next.attach(live_count,live_terrain,march,live_scenario,live_dynamics,live_seed,custom_recipe,draft):
         load_error=next.error;hud.status.text=load_error;hud.mode_selector.select(1 if is_live else 0);return false
+    save_last_battle()
     playback=next;is_live=true;install_presentation()
     if testing:
         playback.playing=false
@@ -225,7 +297,10 @@ const TerrainTrial = preload("res://scripts/three_d/terrain3d_trial.gd")
 var trial_ground: Node3D
 
 func install_presentation() -> void:
+    pending_marker={}
     rig.cancel_secondary()
+    flat_view.cancel_secondary()
+    hud.status.tooltip_text=""
     var source=playback.source
     report_shown=false;hud.results_dialog.hide();load_error="";order_notice="";order_notice_left=0;surface=Surface.new();surface.configure(source.terrain,presentation.terrain_spacing,presentation.terrain_vertex_budget)
     terrain_view.configure(surface);forests.configure(surface,presentation);units.configure(surface,presentation,source.armies);units.selected=-1;effects.surface=surface
@@ -253,6 +328,9 @@ func install_presentation() -> void:
     var campaign_battle: bool=is_live and playback.backend.IsCampaign()
     hud.test_button.visible=not campaign_battle
     if campaign_battle:hud.mode_selector.disabled=true;hud.scenario_selector.disabled=true
+    if native_replay:
+        hud.set_native_replay(playback.source.times[-1],playback.bookmarks,playback.infos,playback.backend.ReplayDescription())
+        viewport.get_parent().offset_bottom=-96
     if not is_live:hud.bind_range(source.times[0],source.times[-1])
     hud.speeds.select(2)
     last_process=Time.get_ticks_usec() # Loading/setup time is not live battle time.
@@ -274,10 +352,13 @@ func toggle_2d() -> void:
     refresh_frame();refresh_ui()
 func select_at(pixel: Vector2) -> void:
     if playback==null or hud.blocked():return
+    if not view_2d and markers.melee_debug and markers.melee.pin_at(pixel):
+        markers.queue_redraw()
+        return
     var hit: Variant=ground_under(pixel)
     var uid:=pick_at(pixel,hit)
     units.selected=uid
-    if is_live and not playback.backend.IsDeployment() and not playback.ai_enabled and uid>=0 and playback.current.units[uid].info.army!=playback.backend.GetPlayerArmy():units.selected=-1
+    if is_live and not native_replay and not playback.backend.IsDeployment() and not playback.ai_enabled and uid>=0 and playback.current.units[uid].info.army!=playback.backend.GetPlayerArmy():units.selected=-1
     if rig.follow_id>=0:rig.follow_id=units.selected;rig.follow_offset=Vector2.ZERO;rig.velocity=Vector2.ZERO
     if flat_view.follow_id>=0:flat_view.follow_id=units.selected
     refresh_frame();refresh_ui()
@@ -289,7 +370,7 @@ func cancel_order() -> void:
     if order_preview!=null:order_preview.hide_preview()
 func begin_order(pixel: Vector2) -> void:
     cancel_order()
-    if not is_live or playback==null or hud.blocked() or units.selected<0 or playback.result!="":return
+    if not is_live or native_replay or playback==null or hud.blocked() or units.selected<0 or playback.result!="":return
     var u: Object=playback.current.units.get(units.selected)
     if u==null or not u.effective:return
     var deployment: bool=playback.backend.IsDeployment()
@@ -354,13 +435,73 @@ func finish_order(pixel: Vector2) -> void:
         if not accepted and not u.march_positions.is_empty():order_notice=playback.backend.SetupError
     order_notice_left=5;refresh_frame();refresh_ui()
 func seek(time: float) -> void:
+    if native_replay:
+        if playback.source.error!="":return
+        pending_marker={}
+        playback.begin_seek(roundi(time*10))
+        return
     if playback==null or is_live:return
     units.reset_falls()
     if not playback.seek(time):load_error=playback.source.error
     refresh_frame();refresh_ui()
+
+func pump_replay_seek(cancel: bool=false) -> void:
+    if not cancel and hud.scrubbing:
+        hud.clock_label.text="Seek to "+HUD.tick_label(playback.seek_target)
+        return
+    if not playback.pump_seek(cancel):
+        hud.clock_label.text="Seeking "+HUD.tick_label(playback.backend.ReplaySeekProgress())+" / "+HUD.tick_label(playback.seek_target)
+        hud.notices.text="Reconstructing battle · Esc to stop here"
+        return
+    units.reset_falls()
+    load_error=playback.source.error
+    if cancel or load_error!="":pending_marker={}
+    if not pending_marker.is_empty():
+        units.selected=pending_marker.regiment
+        rig.follow_id=-1;flat_view.follow_id=-1
+    last_process=Time.get_ticks_usec()
+    refresh_frame()
+    if not pending_marker.is_empty() and units.selected>=0:action("focus")
+    refresh_ui()
+
 func action(key: String) -> void:
+    if key=="mark":
+        if not is_live or not playback.backend.CanSaveReplay():return
+        rig.cancel_secondary();flat_view.cancel_secondary()
+        playback.playing=false
+        marked_regiment=units.selected
+        hud.mark_note.clear()
+        hud.mark_dialog.title="Mark "+HUD.tick_label(playback.tick)
+        if playback.infos.has(marked_regiment):hud.mark_dialog.title+=" · "+playback.infos[marked_regiment].name
+        hud.mark_dialog.popup_centered()
+        hud.mark_note.grab_focus()
+        return
+    if native_replay and key.begins_with("bookmark:"):
+        if playback.source.error!="":return
+        var index:=int(key.trim_prefix("bookmark:"))
+        if index<0 or index>=playback.bookmarks.size():return
+        pending_marker=playback.bookmarks[index]
+        playback.begin_seek(pending_marker.tick-50,pending_marker.tick)
+        return
+    if native_replay and playback.seek_target>=0 and key not in ["menu","restart","mode:live","mode:replay","open","open-native"]:
+        if key=="pause":pump_replay_seek(true)
+        return
+    if key=="open" and not native_replay and playback!=null:
+        hud.dialog.popup_centered_ratio(.8);return
+    if key in ["open","open-native","save-replay"]:
+        if is_live and playback.backend.IsCampaign():return
+        if key=="save-replay" and (not is_live or not playback.backend.CanSaveReplay()):return
+        rig.cancel_secondary();flat_view.cancel_secondary()
+        if playback!=null:playback.playing=false
+        hud.mode_selector.select(2 if native_replay or playback==null else 1 if is_live else 0)
+        hud.choose_native_file(key=="save-replay")
+        return
+    if native_replay and not key.begins_with("speed:") and key not in [
+        "pause","restart","live:step","fit","focus","follow","overhead","projection",
+        "results","menu","2d","mode:live","mode:replay"]:return
     if key.begins_with("route:") and is_live:playback.preferred_crossing=key.trim_prefix("route:");return
     if key in ["restart","rematch","deploy:start","deploy:reset","setup","unit-test","menu","2d"]:rig.cancel_secondary();flat_view.cancel_secondary()
+    if key=="menu" and not designer_draft.is_empty():return_to_designer.emit();return
     if key=="menu":get_tree().change_scene_to_file("res://scenes/main_menu.tscn");return
     if key=="unit-test":
         if is_live and playback.backend.IsCampaign():return
@@ -369,7 +510,13 @@ func action(key: String) -> void:
         if catalog_script==null or not catalog_script.can_instantiate():
             hud.status.text="Unit testing requires the built Godot .NET simulation.";return
         var catalog_bridge: Object=catalog_script.new()
-        hud.test_picker.open_test_picker(catalog_bridge.GetArchetypes());return
+        var catalogue: Array=catalog_bridge.GetArchetypes()
+        if not designer_draft.is_empty():
+            var draft: Dictionary=catalog_bridge.DraftEntry(designer_draft)
+            catalogue=catalogue.filter(func(entry):return entry.id!=draft.id)
+            catalogue.push_front(draft)
+        hud.test_picker.open_test_picker(catalogue)
+        return
     if key=="setup" or key=="deploy:save":
         if playback!=null:playback.playing=false
         var native: Object=playback.backend if is_live else null
@@ -383,6 +530,7 @@ func action(key: String) -> void:
     if key.begins_with("custom:"):
         var next:=Live.new()
         if not next.attach(8,false,false,"custom",true,live_seed,key.trim_prefix("custom:")):hud.setup_dialog.message.text=next.error;return
+        save_last_battle()
         setup_from_menu=false
         custom_recipe=next.backend.GetConfiguration();hud.setup_dialog.hide();playback=next;is_live=true;live_scenario="custom";playback.playing=false;install_presentation();refresh_frame();refresh_ui();return
     if is_live and playback.backend.IsCampaign():
@@ -392,8 +540,10 @@ func action(key: String) -> void:
         if key in ["restart","rematch","setup"] or key.begins_with("historical:") or key.begins_with("army_commander:"):return
     if key=="results" and is_live:
         if playback.backend.IsDeployment():return
-        playback.playing=false;hud.results_dialog.open_report(playback.backend.GetBattleReportJson());hud.results_dialog.set_campaign(playback.backend.IsCampaign(),playback.result!="");return
+        playback.playing=false;hud.results_dialog.open_report(playback.backend.GetBattleReportJson())
+        hud.results_dialog.set_campaign(playback.backend.IsCampaign(),playback.result!="",playback.backend.CanSaveReplay(),native_replay);return
     if key=="rematch" and is_live:
+        save_last_battle()
         live_seed=playback.backend.GetSeed()+1;playback.backend.Rematch(live_seed);playback.seed=live_seed;playback.source.seed_text=str(live_seed);playback.cached_tick=-1;playback.refresh();playback.playing=false;report_shown=false;refresh_frame();refresh_ui();return
     if key.begins_with("upgrades:") and is_live:
         var keys=JSON.parse_string(key.trim_prefix("upgrades:"))
@@ -442,11 +592,18 @@ func action(key: String) -> void:
     match key:
         "pause":
             if is_live and playback.backend.IsDeployment():action("deploy:start");return
+            if native_replay and playback.replay_finished():action("restart");return
             if not is_live and playback.time>=playback.source.times[-1]:playback.restart()
             elif is_live and playback.result!="":pass
-            else:playback.playing=not playback.playing
+            else:
+                if native_replay and not playback.playing and playback.pause_target<0:pending_marker={}
+                playback.playing=not playback.playing
         "restart":
+            save_last_battle()
+            pending_marker={}
+            units.reset_falls()
             playback.restart();report_shown=false
+            if native_replay:load_error="";last_process=Time.get_ticks_usec()
             if is_live and live_scenario.begins_with(HUD.UnitPicker.LINE_TEST):
                 playback.playing=false;units.selected=0
         "fit":rig.fit()
@@ -463,7 +620,9 @@ func action(key: String) -> void:
             elif is_live and key.begins_with("live:"):
                 var order:=key.trim_prefix("live:")
                 if order=="step":
-                    if not playback.playing:playback.single_step()
+                    if not playback.playing:
+                        pending_marker={}
+                        playback.single_step()
                 elif units.selected>=0:
                     if playback.backend.IsDeployment() and order in ["line","column","skirmish","square"]:
                         var u: Object=playback.current.units[units.selected]
@@ -509,7 +668,7 @@ func refresh_frame() -> void:
     deployment_overlay.visible=is_live and playback.backend.IsDeployment()
     if units.selected>=0 and (not playback.current.units.has(units.selected) or not playback.current.units[units.selected].observed):units.selected=-1
     var march: Frame.UnitState=playback.following.units.get(units.selected)
-    if march!=null and march.march_target!=null and gesture.is_empty():
+    if march!=null and not march.dispersed_riders() and march.march_target!=null and gesture.is_empty():
         march_destination_preview.display(march,march.march_target,march.march_target_facing,true,"",units,march.march_slots)
     else:
         march_destination_preview.hide_preview()
@@ -526,6 +685,8 @@ func refresh_frame() -> void:
     forests.update_visibility(units.ground_position(units.selected),rig.span)
     range_indicator.display(playback.current.units.get(units.selected),units.poses.get(units.selected,{}),surface)
     if is_live:update_order_preview()
+    if not is_live:markers.melee_debug=false
+    markers.inspect_melee(playback.backend if is_live else null)
     markers.queue_redraw()
 func refresh_ui() -> void:
     if playback!=null and is_live:
@@ -542,10 +703,12 @@ func refresh_ui() -> void:
     elif mission_panel!=null:mission_panel.visible=false;mission_overlay.visible=false
     if playback==null:return
     var frame: Frame=playback.current
-    hud.status.text="%s · %s | seed %s | %d regiments | %d balls | FPS %d" % ["LIVE" if is_live else "REPLAY",playback.source.title,playback.source.seed_text,frame.units.size(),frame.shots.size(),Engine.get_frames_per_second()]
+    var mode: String="NATIVE REPLAY" if native_replay else "LIVE" if is_live else "REPLAY"
+    hud.status.text="%s · %s | seed %s | %d regiments | %d balls | FPS %d" % [mode,playback.source.title,playback.source.seed_text,frame.units.size(),frame.shots.size(),Engine.get_frames_per_second()]
     if is_live and playback.backend.IsCustom():
         hud.status.text += " | Playing as " + ("Blue" if playback.backend.GetPlayerArmy() == 0 else "Red")
-    if is_live:hud.status.text+=" | tick %d · %.2f ms · debt %.2f s" % [playback.tick,playback.tick_ms,maxf(0,playback.backlog-.1)]
+    if native_replay:hud.status.text+=" | tick %d · verified through %d" % [playback.tick,playback.backend.ReplayVerifiedTick()]
+    elif is_live:hud.status.text+=" | tick %d · %.2f ms · debt %.2f s" % [playback.tick,playback.tick_ms,maxf(0,playback.backlog-.1)]
     if playback.source.terrain.environment.get("weather","clear")!="clear":hud.status.text+=" | Weather: "+str(playback.source.terrain.environment.weather).capitalize()
     if load_error!="":hud.status.text=load_error
     hud.play_button.text="Pause [Space]" if playback.playing else "Play [Space]"
@@ -554,7 +717,16 @@ func refresh_ui() -> void:
     hud.projection_button.text="Orthographic [P]" if rig.perspective else "Perspective [P]"
     hud.camera_status.text="WASD pan · Q/E yaw · Alt+middle orbit · Wheel moves closer/further | %.0f° · distance %.0f m · %s %s" % [rad_to_deg(rig.pitch),rig.view_distance(),"PERSP" if rig.perspective else "ORTHO","FOLLOW" if rig.follow_id>=0 else "OVERHEAD" if rig.overhead else "FREE"]
     if view_2d:hud.camera_status.text="2D · WASD pan · Middle drag · Wheel zoom · Home: fit · F: focus · C: follow · 3D view: return to the same battle"
-    if is_live:
+    hud.save_replay.visible=is_live and playback.backend.CanSaveReplay()
+    hud.mark_button.visible=hud.save_replay.visible
+    if native_replay:
+        hud.deployment_controls(false)
+        hud.clock_label.text="%s / %s · %s×" % [HUD.tick_label(playback.tick),HUD.tick_label(playback.replay_end),playback.speed]
+        if not hud.scrubbing and playback.seek_target<0:
+            hud.updating=true;hud.timeline.value=playback.tick*.1;hud.updating=false
+        hud.replay_step.disabled=playback.playing or playback.replay_finished()
+        if playback.replay_finished():hud.play_button.text="Replay [Space]"
+    elif is_live:
         hud.deployment_controls(playback.backend.IsDeployment())
         hud.clock_label.text="Live %.1f s · %.0f×" % [playback.time,playback.speed]
         var selected=frame.units.get(units.selected)
@@ -573,10 +745,17 @@ func refresh_ui() -> void:
     var text: String="Recorded outcomes · camera uses real time"
     for event in playback.events:
         if event.message!="":text=event.message
-    if is_live:
+    if native_replay:
+        text="Drag to seek · F4 melee activity · Period steps one tick while paused"
+        if playback.replay_finished():
+            text="End of recording · "+(playback.result if playback.result!="" else "Partial battle")+" · Space to replay"
+        if not pending_marker.is_empty():
+            text="Bookmark "+HUD.tick_label(pending_marker.tick)+" · "+pending_marker.note
+        if playback.source.error!="":text=playback.source.error
+    elif is_live:
         if playback.backend.IsDeployment():text="DEPLOYMENT · Enemy AI positions hidden · Right click: place · Rotate selected / L J K: formation · Start battle when ready"
-        elif playback.result!="":text="Battle complete: "+playback.result+" · "+playback.completion_rule+" · R to reset"
         elif order_notice_left>0:text=order_notice
+        elif playback.result!="":text="Battle complete: "+playback.result+" · "+playback.completion_rule+" · R to reset"
         elif effects.debug_enabled:
             var summary: Array=[]
             for p in playback.following.shots.values():
@@ -584,7 +763,7 @@ func refresh_ui() -> void:
                 summary.append("#%d E %.2f b%d" % [p.id,p.energy,p.bounces])
             text="Ballistics debug · %d active · " % playback.following.shots.size()+", ".join(summary)
         elif playback.events.is_empty():text="Right click: attack/move · B: infantry charge · 5/6/7: cavalry gait · U: pursue · X: disengage · G: reform · Morale/routing active" if playback.morale_enabled else "Right click enemy: attack · ground: move · H: hold/fire · V: advance · No morale, cavalry combat or artillery fire" if playback.combat_enabled else "Movement sandbox · Right click: move · L/J/K: formation · H: hold · .: step paused"
-    hud.configure_ai(is_live and playback.ai_enabled if is_live else false,playback.tick==0 and not playback.backend.IsCampaign() if is_live else false,frame.units.get(units.selected),playback.backend if is_live else null)
+    hud.configure_ai(is_live and not native_replay and playback.ai_enabled,playback.tick==0 and not playback.backend.IsCampaign() if is_live else false,frame.units.get(units.selected),playback.backend if is_live else null)
     if is_live:playback.rules["simulation_time"]=playback.time
     if order_preview.active:
         text="Release right mouse: %s · (%.1f, %.1f) m · facing %.0f°" % ["place formation" if playback.backend.IsDeployment() else "move",order_preview.destination.x,order_preview.destination.y,fposmod(rad_to_deg(order_preview.facing),360)] if order_preview.valid else "Invalid placement: "+order_preview.reason
@@ -592,7 +771,11 @@ func refresh_ui() -> void:
 func _process(delta: float) -> void:
     var now:=Time.get_ticks_usec();var wall: float=(now-last_process)/1000.0 if last_process else 0;last_process=now
     if playback==null or hud.setup_dialog.visible:return
-    if is_live and playback.result!="" and not report_shown:
+    if native_replay and playback.seek_target>=0:
+        pump_replay_seek()
+        return
+    if is_live and not native_replay and playback.result!="" and not report_shown:
+        save_last_battle()
         if playback.backend.IsCampaign():playback.backend.CompleteCampaign()
         report_shown=true;action("results")
     # Godot can cap, smooth or scale _process delta under load. Authority must
@@ -644,10 +827,26 @@ func _notification(what: int) -> void:
     if what==NOTIFICATION_WM_WINDOW_FOCUS_OUT and rig!=null:rig.end_drag();rig.cancel_secondary();flat_view.dragging=false;flat_view.cancel_secondary()
 func _handle_key(event: InputEvent) -> void:
     if hud==null or hud.blocked() or not event.is_pressed() or event.is_echo():return
+    if event is InputEventKey:
+        if event.ctrl_pressed and event.keycode==KEY_M:
+            action("mark");get_viewport().set_input_as_handled();return
+        if native_replay and playback.seek_target>=0 and event.keycode==KEY_ESCAPE:
+            pump_replay_seek(true);get_viewport().set_input_as_handled();return
     for pair in [["camera_fit","fit"],["camera_focus","focus"],["camera_follow","follow"],["camera_overhead","overhead"],["camera_projection","projection"]]:
         if event.is_action_pressed(pair[0]):action(pair[1]);return
     if event is InputEventKey:
         if is_live:
+            if markers.melee_debug and not view_2d and event.keycode in [KEY_F2, KEY_F3]:
+                if event.keycode==KEY_F2:markers.melee.show_ids=not markers.melee.show_ids
+                else:markers.melee.show_links=not markers.melee.show_links
+                markers.queue_redraw()
+                get_viewport().set_input_as_handled()
+                return
+            if event.keycode==KEY_F4 and not view_2d:
+                markers.melee_debug=not markers.melee_debug
+                refresh_frame()
+                get_viewport().set_input_as_handled()
+                return
             if event.keycode==KEY_F8:effects.debug_enabled=not effects.debug_enabled;refresh_frame();get_viewport().set_input_as_handled();return
             var live_keys: Dictionary={KEY_L:"line",KEY_J:"column",KEY_K:"skirmish",KEY_M:"square",KEY_H:"hold",KEY_Z:"about_turn",KEY_V:"advance",KEY_N:"formed_advance",KEY_8:"fire_march",KEY_PERIOD:"step",KEY_B:"charge",KEY_U:"pursue",KEY_X:"disengage",KEY_G:"reform",KEY_Y:"cease",KEY_I:"fire",KEY_O:"skirmish_order",KEY_5:"walk",KEY_6:"trot",KEY_7:"gallop",KEY_F9:"ammo_automatic",KEY_F10:"ammo_round_shot",KEY_F11:"ammo_canister"}
             if live_keys.has(event.keycode):action("live:"+live_keys[event.keycode]);return

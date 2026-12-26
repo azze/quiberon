@@ -143,6 +143,81 @@ public class ArtilleryTests
         Assert.NotEmpty(battle.Artillery.Projectiles);
     }
 
+    [Theory]
+    [InlineData("rocket")]
+    [InlineData("shell")]
+    public void ExplosivesCanFlyBetweenFilesAndBurstOnActualContact(string type)
+    {
+        var battle=Battle();
+        var march=battle.March(1)!;
+        var file=march.Snapshot()[2].Position;
+        Projectile Fire(double y)
+        {
+            var p=battle.Artillery.Add(new(){Type=type,OwnerId=0,
+                Position=new(file.X-40,y),Velocity=new(1000,0),Height=1});
+            battle.Artillery.AdvancePiece(p,.1,false);
+            return p;
+        }
+        var miss=Fire(file.Y+.38);
+        Assert.True(miss.Position.X>file.X+50);
+        Assert.Equal(1,miss.Energy);
+        Assert.Empty(battle.Events);
+        var hit=Fire(file.Y);
+        Assert.Equal(0,hit.Energy);
+        Assert.Single(battle.Events,e=>e.Kind==type+"_burst");
+        Assert.InRange((hit.Position-file).Length,0,2);
+    }
+
+    [Theory]
+    [InlineData("rocket",33,4)]
+    [InlineData("shell",18,8)]
+    public void BlastRemovesOnlyNearbyIdentitiesAndLeavesAnEmptyFlankAlone(string type,double radius,int cap)
+    {
+        var battle=Battle();
+        var march=battle.March(1)!;
+        var before=march.Snapshot();
+        var point=before.MinBy(m=>m.Position.Y)!.Position;
+        void Burst()
+        {
+            var p=battle.Artillery.Add(new(){Type=type,OwnerId=0,Position=point,Height=1,VerticalSpeed=-20});
+            battle.Artillery.AdvancePiece(p,.1,false);
+        }
+        Burst();
+        var remaining=march.Snapshot().Select(s=>s.Identity).ToHashSet();
+        var killed=before.Where(s=>!remaining.Contains(s.Identity)).ToArray();
+        Assert.Equal(cap,killed.Length);
+        Assert.All(killed,m=>Assert.True((m.Position-point).Length<radius));
+        Assert.Equal(before.Length-cap,battle.Unit(1)!.Strength);
+        // Clear all remaining files near the burst, keeping the same unit rectangle.
+        foreach (var m in march.Snapshot().Where(m=>(m.Position-point).Length<radius))
+        {
+            Assert.True(march.RemoveSoldier(m.Identity));
+            battle.Unit(1)!.Strength--;
+        }
+        double morale=battle.Unit(1)!.Morale;
+        var survivors=march.Snapshot();
+        Burst();
+        Assert.Equal(survivors,march.Snapshot());
+        Assert.Equal(survivors.Length,battle.Unit(1)!.Strength);
+        Assert.Equal(morale,battle.Unit(1)!.Morale);
+    }
+
+    [Theory]
+    [InlineData("rocket","artillery")]
+    [InlineData("shell","hanover_rocket_artillery")]
+    public void ExplosionsRemoveTheActualGunnerAtTheBurst(string type,string target)
+    {
+        var battle=new BattleSimulation([Unit(0,"artillery",300),Unit(1,target,600,army:1)],Ruleset());
+        var march=battle.March(1)!;
+        var crew=march.BatteryCrew()!;
+        var gunner=crew[0];
+        var p=battle.Artillery.Add(new(){Type=type,OwnerId=0,Position=gunner.Position,Height=1});
+        battle.Artillery.AdvancePiece(p,.1,false);
+        Assert.DoesNotContain(march.BatteryCrew()!,s=>s.Identity==gunner.Identity);
+        Assert.Equal(battle.Unit(1)!.Strength,march.BatteryCrew()!.Length);
+        Assert.Equal(0,battle.Unit(1)!.DisabledGuns);
+    }
+
     [Fact]
     public void RocketGroundBurstShocksBothSidesWithoutRicocheting()
     {

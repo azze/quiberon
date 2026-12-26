@@ -3,7 +3,7 @@ namespace Quiberon.Simulation;
 // The cap is the regiment's pace before acceleration, individual steering and local crossing limits.
 public readonly record struct MarchPace(double BaseSpeed, double AdjustedCap, double FormationFactor,
     double FatigueFactor, double WoodlandFactor, double FriendlyContact);
-public readonly record struct MarchSoldierSnapshot(Vec2 Position, double Facing, bool Yielding = false, int Identity = 0);
+public readonly record struct MarchSoldierSnapshot(Vec2 Position, double Facing, bool Yielding = false, int Identity = 0, CompanyPost Post = CompanyPost.Private);
 public sealed record MarchDestinationSnapshot(Vec2 Position, double Facing, IReadOnlyList<Vec2> Slots)
 {
     internal double[]? CompanyTurns { get; init; }
@@ -59,7 +59,14 @@ internal sealed partial class FlexibleMarch
         public Vec2 MeleeOrigin, MeleeAxis, AssaultGoal;
         public Vec2 DefenceOffset, RideOffset;
         public int DefenceSide;
-        public int ExchangeTick = -1;
+        public int ExchangeTick = -1, BlockedFightTick = -1;
+        // Observation only. Store IDs, never a reference keeping a fallen opponent alive.
+        public int ExchangeRegiment, ExchangeIdentity, ExchangeRank;
+        public FighterAttack? LastAttack;
+        public DuelOdds ExchangeOdds;
+        public int ExchangeDue;
+        public int TurnHeldTick = -1;
+        public string? LastObstacle;
         public int LastFightContact = -100, FightStarted, CasualtyTick = -1;
         public double OpeningFacing;
         public AttackSlots Incoming;
@@ -67,7 +74,7 @@ internal sealed partial class FlexibleMarch
         public bool Supporting;
         public Vec2 Position = position;
         public Vec2 Start;
-        public Vec2 SharedStart = position;
+        public Vec2 SharedStart = position, LastStride;
         public Vec2 Rest = position, Displacement, Interval;
         public int StuckTicks, GhostTicks;
         public Vec2 PreviousPosition = position;
@@ -91,6 +98,14 @@ internal sealed partial class FlexibleMarch
         this.sharedSpace = sharedSpace;
         this.battle = battle;
         plannedFormation = unit.Formation;
+        if (unit.Archetype.RifleDetachment)
+            posts = AssignPosts(unit.Strength, CompanyPost.Bugler, 1);
+        else if (unit.UsesCompanies && ScenarioDefinition.IsCompanyInfantry(unit.Archetype))
+        {
+            var musician = unit.Archetype.Tags?.Contains("grenadier") == true
+                ? CompanyPost.Fifer : CompanyPost.Drummer;
+            posts = AssignPosts(unit.Strength, musician);
+        }
         soldiers = Slots(unit.Position, unit.Facing).Select((p, id) =>
         {
             int company=CompanyOf(id,AgentCount(unit));
@@ -106,7 +121,7 @@ internal sealed partial class FlexibleMarch
     }
 
     public MarchSoldierSnapshot[] Snapshot() =>
-        soldiers.Select(s => new MarchSoldierSnapshot(s.Position, s.Facing, s.YieldTicks > 0, s.Identity)).ToArray();
+        soldiers.Select(s => new MarchSoldierSnapshot(s.Position, s.Facing, s.YieldTicks > 0, s.Identity, Post(s.Id))).ToArray();
 
     internal void UpdateStrength()
     {
@@ -189,14 +204,26 @@ internal sealed partial class FlexibleMarch
     }
 
     private Vec2? approachGoal;
+    private int? retryFiringPost;
+    internal bool ClosingToFire => approachGoal.HasValue && destination.HasValue && !blocked && !formed &&
+        planned==unit.Order && (destination.Value-unit.Position).LengthSquared>1;
     private MoraleState plannedMorale;
     public void BeginSharedTick(double? aim = null, Vec2? approach = null)
     {
-        foreach (var soldier in soldiers) soldier.SharedStart = soldier.Position;
+        foreach (var soldier in soldiers)
+        {
+            soldier.LastStride=soldier.Position-soldier.SharedStart;
+            soldier.SharedStart = soldier.Position;
+            soldier.LastObstacle=null;
+        }
         // Battery marchers are guns. Riders steer towards the crew, whose
         // positions must stay fixed for all movement queries in this tick.
         if (crewIdentities != null)
-            foreach (var gunner in Fighters) gunner.SharedStart = gunner.Position;
+            foreach (var gunner in Fighters)
+            {
+                gunner.LastStride=gunner.Position-gunner.SharedStart;
+                gunner.SharedStart=gunner.Position;
+            }
         // Losing the end files can move the flank without moving the enemy
         // centre far enough to trigger the usual approach refresh.
         if (flankPlan is { } flank && assault == null && approach.HasValue &&
@@ -213,6 +240,7 @@ internal sealed partial class FlexibleMarch
             approachGoal = null;
             replan = true;
         }
+        if (retryFiringPost is { } retryAt && battle?.Tick>=retryAt) replan=true;
         bool haltToFire = aim.HasValue && approachGoal is null && unit.Archetype.Category == UnitCategory.Infantry;
         bool formationChanged = plannedFormation != unit.Formation;
         // A dressed line can shoot within its arc without reshuffling the ranks.
@@ -242,10 +270,11 @@ internal sealed partial class FlexibleMarch
         }
         if (reformAfterAssault)
         {
-            if (!unit.CompanyLine || !unit.Effective || unit.Order.Kind is not (OrderKind.Hold or OrderKind.Charge) ||
-                firingHeading.HasValue)
+            bool finishHere = unit.Order.Kind is OrderKind.Hold or OrderKind.Charge ||
+                Mounted && unit.Order.Kind is OrderKind.Attack or OrderKind.Pursue or OrderKind.Advance;
+            if (!unit.CompanyLine || !unit.Effective || !finishHere || firingHeading.HasValue)
                 reformAfterAssault=false;
-            else if (approachGoal == null && !unit.Companies!.Any(c=>c.MeleeTargetId.HasValue))
+            else if (!FollowingFugitives && approachGoal == null && !unit.Companies!.Any(c=>c.MeleeTargetId.HasValue))
                 replan=true;
         }
         if (replan && aim.HasValue && firingHeading.HasValue) firingHeading = aim;
@@ -300,6 +329,12 @@ internal sealed partial class FlexibleMarch
         RefreshCompanies();
     }
 
+    internal void RegroupHere()
+    {
+        reformAfterAssault = unit.CompanyLine;
+        replan = true;
+    }
+
     public void Replan()
     {
         replan = true;
@@ -328,6 +363,7 @@ internal sealed partial class FlexibleMarch
     }
 
     public string State => unit.TransitionLeft > 0 ? "changing formation" :
+        !Mounted && FollowingFugitives ? "pursuing" :
         blocked ? "blocked" : ReformingToFire ? (dressingAtHalt && firingHeading is null ? "reforming" : "reforming to fire") :
         destination is null ? "holding" : formed ? "arrived" :
         phase switch
@@ -346,6 +382,25 @@ internal sealed partial class FlexibleMarch
         double depth = travel.HasValue ? Formations.Get(travel.Value).Depth : unit.Depth;
         int count = AgentCount(unit);
         var side = Vec2.Direction(heading + Math.PI / 2);
+        if (unit.Archetype.RifleDetachment && travel is null && unit.Formation != Formation.Skirmish)
+        {
+            var slots = new Vec2[count];
+            var direction = Vec2.Direction(heading);
+            if (unit.Formation == Formation.Line)
+                DressLine(0, Enumerable.Range(0,count).ToArray(), slots, anchor, direction, side);
+            else
+            {
+                int ranks = (count + 2) / 3;
+                for (int i = 0; i < count; i++)
+                {
+                    int rank = i / 3;
+                    int files = Math.Min(3, count - rank*3);
+                    slots[i] = anchor + direction*((ranks-1)*.5-rank)*RankSpacing
+                        + side*(i%3-(files-1)*.5)*FileSpacing;
+                }
+            }
+            return slots;
+        }
         if (unit.Archetype.Category == UnitCategory.Artillery)
             return Enumerable.Range(0, count)
                 .Select(i => anchor + side * (((i + .5) / count - .5) * width * .88)).ToArray();
@@ -429,7 +484,14 @@ internal sealed partial class FlexibleMarch
     // order, preferring the near side of the obstruction at each distance.
     private MarchDestinationSnapshot? NearbyFit(Vec2 centre, double heading, Vec2? contact = null, Regiment? enemy = null, int minimumRadius = 0)
     {
-        double range = enemy == null ? unit.FiringRange : battle!.Combat.EngagementRange(unit);
+        bool project = enemy!=null && battle!.Combat.CompanyAttack(unit);
+        // Prefer a margin, but allow a legal post closer to the range limit
+        // when a building or water blocks the ideal line.
+        double range = enemy == null || project ? unit.FiringRange : battle!.Combat.EngagementRange(unit);
+        int living = project ? unit.Companies!.Count(c=>c.Strength>0) : 0;
+        int bestCount=0, budget=16;
+        Vec2 bestPoint=default;
+        double bestAngle=0;
         var approach = (centre - unit.Position).LengthSquared < .01 ? heading : Vec2.AngleTo(unit.Position, centre);
         for (int radius = minimumRadius; radius <= 32; radius += 2)
         for (int i = 0; i < (radius == 0 ? 1 : 16); i++)
@@ -447,13 +509,23 @@ internal sealed partial class FlexibleMarch
                     // A building cut sight. Only the last observed point is known.
                     if (!battle!.Visibility.Query(point, mark).Visible) continue;
                 }
+                else if (project)
+                {
+                    if (OrientedRect.Touching(new(point, angle, unit.Width, unit.Depth), enemy.Rect, 2)) continue;
+                    int count=battle!.Combat.FiringCompaniesAt(unit,enemy,point,angle,LinePitch);
+                    if (count>bestCount) (bestCount,bestPoint,bestAngle)=(count,point,angle);
+                    // Bound expensive lane checks after finding a usable post.
+                    if (bestCount==living || bestCount>0 && --budget==0)
+                        return new(bestPoint,bestAngle,Array.AsReadOnly(Slots(bestPoint,bestAngle)));
+                    continue;
+                }
                 else if (OrientedRect.Touching(new(point, angle, unit.Width, unit.Depth), enemy.Rect, 2) ||
                     !battle!.Combat.SightFrom(unit, enemy, point).Visible ||
                     battle.Combat.FiringBlocker(unit, enemy, point) != null) continue;
             }
             return new(point, angle, Array.AsReadOnly(Slots(point, angle)));
         }
-        return null;
+        return bestCount==0 ? null : new(bestPoint,bestAngle,Array.AsReadOnly(Slots(bestPoint,bestAngle)));
     }
 
     private MarchDestinationSnapshot? FiringPosition(Vec2 target, bool turning, Vec2? retryFrom = null)
@@ -467,7 +539,7 @@ internal sealed partial class FlexibleMarch
         var delta = mark - unit.Position;
         var range = battle.Combat.EngagementRange(unit);
         var centre = turning || delta.Length <= range ? unit.Position :
-            mark - delta.Normalized * Math.Min(range * .97, unit.FiringRange * .85);
+            mark - delta.Normalized * (battle.Combat.CompanyAttack(unit) ? range : Math.Min(range * .97, unit.FiringRange * .85));
         return NearbyFit(retryFrom ?? centre, Vec2.AngleTo(centre, mark), mark, enemy, retryFrom == null ? 0 : 4);
     }
 
@@ -540,12 +612,13 @@ internal sealed partial class FlexibleMarch
         // visible enemy prompts an aim order. Keep a halt on a bridge legal.
         bool closeSquare = unit.CompanySquare && !formed && unit.Effective && unit.Order.Kind == OrderKind.Hold &&
             terrain.Environment.Passable(unit.Rect,unit.Archetype.Category,crossings:false);
-        bool closeLine = reformAfterAssault && destination == null &&
+        bool closeLine = reformAfterAssault && !FollowingFugitives && destination == null &&
             !unit.Companies!.Any(c=>c.MeleeTargetId.HasValue);
         if (closeLine) reformAfterAssault=false;
         dressingAtHalt = (formationChanged || closeSquare || closeLine) && unit.Archetype.Category == UnitCategory.Infantry && destination is null;
         if (destination is null && (formationChanged || closeSquare || closeLine)) destination = unit.Position;
         blocked = false;
+        retryFiringPost = null;
         followingFormation = false;
         turnIntoAttack = false;
         Destination = null;
@@ -584,8 +657,18 @@ internal sealed partial class FlexibleMarch
         // On an approach, try a firing line short of the contact before
         // testing whether the attacker could fit over the enemy itself.
         var firingPosition = retry == null && !aiming && approachGoal.HasValue && unit.Effective &&
-            (terrain.Environment.HasMovementObstacles || (target - unit.Position).Length <= unit.FiringRange)
+            (battle?.Combat.CompanyAttack(unit)==true || terrain.Environment.HasMovementObstacles || (target - unit.Position).Length <= unit.FiringRange)
             ? FiringPosition(target, false) : null;
+        if (firingPosition==null && retry==null && !aiming && approachGoal.HasValue &&
+            unit.Effective && battle?.Combat.CompanyAttack(unit)==true &&
+            unit.TargetId is { } id && battle.Unit(id)?.Position==target)
+        {
+            // A screened target is not a movement destination. A moving screen
+            // can clear the lane even when the target itself hasn't moved.
+            Block("No clear company firing position nearby");
+            retryFiringPost=battle.Tick+20;
+            return;
+        }
         bool canAdjust = unit.Effective && !aiming && unit.Order.Kind is
             OrderKind.Move or OrderKind.Advance or OrderKind.Attack or OrderKind.Defend or OrderKind.Disengage or OrderKind.Skirmish;
         var preview = retry ?? firingPosition ?? AssaultFront(target) ?? (canAdjust ? PreviewMove(target, arrival) : Preview(target, arrival));
@@ -607,7 +690,8 @@ internal sealed partial class FlexibleMarch
         double turn = Math.Abs(Vec2.AngleDelta(unit.Facing, facing));
         pivotOnArrival = !unit.UsesCompanies && !firingHeading.HasValue && inFormation && turn >= Math.PI - AboutFaceTolerance;
         bool straightMarch = inFormation && turn < 1e-8;
-        var slots = unit.UsesCompanies || unit.Archetype.Category == UnitCategory.Artillery
+        var slots = unit.UsesCompanies || unit.Archetype.Category == UnitCategory.Artillery ||
+            (unit.Archetype.RifleDetachment && unit.Formation == Formation.Line)
             ? preview.Slots.ToArray() : straightMarch && sharedSpace is null ? soldiers.Select(s => target + (s.Position - unit.Position)).ToArray()
             : AssignFinalSlots(preview.Slots, target);
         inFormation = straightMarch;
@@ -910,7 +994,7 @@ internal sealed partial class FlexibleMarch
 
     private void Recover()
     {
-        if (!unit.Effective || unit.Companies != null) return; // Local recovery runs after combat.
+        if (!unit.Effective || unit.Companies != null || unit.LastExchangeTick==battle?.Tick-1 || unit.CombatState==CombatState.Melee) return;
         double rate = unit.Speed < .1 ? rules.CohesionRestRecovery : rules.CohesionMoveRecovery;
         unit.Cohesion = Math.Min(100, unit.Cohesion + Rules.Dt * rate *
             Math.Min(1.5, unit.Archetype.Recovery * CommanderSystem.Recovery(unit)));
@@ -950,6 +1034,8 @@ internal sealed partial class FlexibleMarch
 
     public void Step(double? rushSpeed = null, double turnMultiplier = 1, double? acceleration = null)
     {
+        if (sharedSpace==null)
+            foreach (var s in soldiers) s.SharedStart=s.Position;
         waitingForPassage = onCrossing = false;
         baseSpeed = adjustedCap = 0;
         formationFactor = fatigueFactor = 1;
@@ -975,6 +1061,24 @@ internal sealed partial class FlexibleMarch
         {
             foreach (var s in soldiers) TurnSoldier(s, pivotHeading, Math.PI / MovementSystem.AboutTurnDuration(unit));
             if (--unit.AboutTurnTicks == 0) unit.Facing=pivotHeading;
+            return;
+        }
+        // A scatter of pursuers has no formation to wheel or dress. Keep
+        // company ground costs, fatigue and collision checks in the shared step.
+        if (!Mounted && pursuitEnemy is { } runners)
+        {
+            Destination=null;
+            inFormation=formed=false;
+            unit.Navigation.Status="Pursuing fleeing soldiers";
+            var heading=runners.unit.RoutHeading ?? (pursuitCentre-unit.Position).Normalized;
+            var ground=terrain.MovementEffect(unit,heading);
+            unit.TerrainSpeed=ground.Speed;
+            unit.ForestCover=ground.Forest;
+            unit.GroundSlope=ground.Slope;
+            baseSpeed=unit.Archetype.Speed;
+            fatigueFactor=1-unit.Fatigue*.003;
+            adjustedCap=baseSpeed*ground.Speed*fatigueFactor;
+            StepSharedMarch(adjustedCap*Rules.Dt,ground.LossPerMetre,null,previousSpeed);
             return;
         }
         if (blocked || destination is not { } target || formed)

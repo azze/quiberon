@@ -1,0 +1,12 @@
+{
+  "name": "Crossing riders",
+  "width": 1100, "height": 900, "seed": 17, "duration": 32,
+  "combatEnabled": true, "moraleEnabled": true, "cavalryEnabled": true,
+  "battalionCompanies": true, "independentCompanies": true, "flexibleCustomMovement": true,
+  "units": [
+    { "id": 0, "army": 0, "name": "Blue 1", "archetype": "cavalry", "position": { "x": 350, "y": 400 }, "facing": 0, "formation": "line" },
+    { "id": 1, "army": 1, "name": "Red 1",  "archetype": "cavalry", "position": { "x": 500, "y": 490 }, "facing": 3.141592653589793, "formation": "line" },
+    { "id": 2, "army": 0, "name": "Blue 2", "archetype": "cavalry", "position": { "x": 350, "y": 490 }, "facing": 0, "formation": "line" },
+    { "id": 3, "army": 1, "name": "Red 2",  "archetype": "cavalry", "position": { "x": 500, "y": 400 }, "facing": 3.141592653589793, "formation": "line" }
+  ]
+}

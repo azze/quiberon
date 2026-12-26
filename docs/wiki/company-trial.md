@@ -16,6 +16,29 @@ infantry and grenadiers can use **Advance by Fire** in Line. Cavalry
 uses squadrons and keeps its gait controls. Light infantry, militia,
 Scythemen, guns and transports retain their own movement rules.
 
+For [line infantry company staff](../../godot/SANDBOX.md#line-infantry-company-staff),
+zoom in on a company in Line. The [slot rules](../../godot/Simulation/Movement/FlexibleMarch.Officers.cs)
+assign posts by soldier identity. The live bridge passes them in `march_posts`
+to both views. [CompanyOfficerTests](../../godot/Simulation.Tests/CompanyOfficerTests.cs)
+checks facing, placement and survival through formation changes.
+
+The [battalion HQ and colours](../../godot/SANDBOX.md#battalion-hq-and-colours)
+follow their parent companies through the same movement and casualty system.
+
+![Commonwealth standards, pike guards and mounted headquarters in Line](company-officers.png)
+
+French Royal, Prussian and Russian grenadiers use the same posts, with
+one fifer per company. The fifer wears an ivory sash and carries a
+transverse fife.
+
+![French Royal Grenadier fifer behind the ranks](grenadier-fifer.png)
+
+British Riflemen and Austrian Girardoni Jägers use a single company with
+a bugler. Switch between Loose (K), Line (L) and Column (J) to see the
+same six staff take their positions.
+
+![Girardoni bugler in Line](rifle-bugler.png)
+
 Custom Battle saves the **Independent companies / squadrons** checkbox as
 `independent_companies`. An omitted key defaults to on. An explicit false
 keeps shared combat, and disabling **Company and squadron movement** also

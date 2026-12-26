@@ -23,11 +23,13 @@ func run() -> void:
     check(setup.counts[0].infantry.get_parent().visible,"Chosen archetypes remain editable")
     setup.add_buttons[0].pressed.emit();var picker=setup.unit_picker
     check(picker.visible and v.hud.blocked(),"Add units opens a separate selection screen and blocks battlefield input")
-    picker.set_filter("cavalry");check(picker.filtered.size()==5 and picker.filtered.all(func(a):return a.category=="cavalry"),"Cavalry filter")
-    picker.set_filter("artillery");check(picker.filtered.size()==3 and picker.filtered.all(func(a):return a.category=="artillery"),"Artillery filter")
-    picker.set_filter("infantry");check(picker.filtered.size()==12,"Infantry filter includes light infantry and rifles")
+    # Custom templates extend the official catalogue in every category.
+    for category in ["cavalry","artillery","infantry"]:
+        picker.set_filter(category)
+        var expected: Array=setup.catalogue.filter(func(a):return a.category==category)
+        check(not expected.is_empty() and picker.filtered==expected,category+" filter includes every matching template")
     picker.search.text="Haudenosaunee";picker.search.text_changed.emit(picker.search.text);check(picker.filtered.size()==1,"Search filters the selected category")
-    check(picker.details.text.contains("Forest cover boosts aim"),"Picker describes actual archetype abilities")
+    check(picker.filtered[0].id=="haudenosaunee_skirmishers" and not picker.filtered[0].ability.is_empty() and picker.details.text.contains(picker.filtered[0].ability),"Picker describes actual archetype abilities")
     picker.amount.value=2;picker.confirm_add()
     check(setup.counts[0].haudenosaunee_skirmishers.value==2 and setup.counts[1].haudenosaunee_skirmishers.value==2,"Adding respects symmetric armies")
     check(setup.counts[0].haudenosaunee_skirmishers.get_parent().visible,"New selection appears in roster")
@@ -69,8 +71,9 @@ func run() -> void:
     mouse(v,MOUSE_BUTTON_RIGHT,false,Vector2(-100,-100));await process_frame
     check(not v.order_preview.active and v.gesture.is_empty(),"Releasing over UI or outside battlefield cancels the preview")
     v.playback.single_step();check(v.playback.current.units[0].destination==old_goal,"Cancelled gesture does not queue an order")
+    var auto_angle: float=(Vector2(490,310)-v.playback.current.units[0].position).angle()
     begin=screen(v,Vector2(490,310));mouse(v,MOUSE_BUTTON_RIGHT,true,begin);mouse(v,MOUSE_BUTTON_RIGHT,false,begin);await process_frame;v.playback.single_step()
-    check(v.playback.current.units[0].arrival_facing==null,"A plain right click keeps automatic movement facing")
+    check(absf(angle_difference(v.playback.current.units[0].arrival_facing,auto_angle))<.01,"A plain right click automatically faces flexible troops along their move")
     v.rig.yaw=.9;v.rig.target_yaw=.9;v.rig.update_pose();destination=Vector2(480,330);begin=screen(v,destination);end=screen(v,destination+Vector2(-25,0))
     mouse(v,MOUSE_BUTTON_RIGHT,true,begin);await process_frame;motion(v,end,begin);await process_frame;v.refresh_frame()
     check(absf(angle_difference(v.order_preview.facing,PI))<.01,"Dragged heading stays in world coordinates under camera rotation")

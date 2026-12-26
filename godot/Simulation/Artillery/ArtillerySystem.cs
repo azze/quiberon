@@ -1,6 +1,6 @@
 namespace Quiberon.Simulation;
 
-/// <summary>Absolute elevation, swept OBB hits, analytic terrain normals; never Godot physics.</summary>
+/// <summary>Absolute elevation, swept model hits, analytic terrain normals; never Godot physics.</summary>
 public sealed class Projectile
 {
     public long Id { get; internal set; }
@@ -18,14 +18,14 @@ public sealed class Projectile
     internal HashSet<(int Unit,int Identity)>? Tested;
     public double Distance { get; internal set; }
 }
-public sealed record ProjectileSnapshot(long Id,int OwnerId,int Army,Vec2 Position,Vec2 Velocity,double Height,double VerticalSpeed,double Energy,int Bounces,double Age,string Type="round_shot");
+public sealed record ProjectileSnapshot(long Id,int OwnerId,int Army,Vec2 Position,Vec2 Velocity,double Height,double VerticalSpeed,double Energy,int Bounces,double Age,string Type="round_shot", Vec2 Origin=default);
 
 public sealed partial class ArtillerySystem(BattleSimulation battle)
 {
     private readonly List<Projectile> shots=new();
-    private enum HitKind { Formation, Soldier, Crew, Gun }
+    private enum HitKind { Soldier, Crew, Gun }
     private readonly List<(double Entry, Regiment Unit, HitKind Kind, int Identity)> hits = new();
-    internal const double ShellBlastRadius=18;
+    internal const double RocketBlastRadius=33, ShellBlastRadius=18;
     private long nextId;
     private const int BounceLimit = 2;
     public IReadOnlyList<Projectile> Projectiles=>shots.AsReadOnly();
@@ -97,7 +97,7 @@ public sealed partial class ArtillerySystem(BattleSimulation battle)
         {
             var origin=battery.PositionAt(i) + Vec2.Direction(battery.FacingAt(i)) * 1.4;
             if(!canister){Launch(u,target,origin);continue;}
-            // The one visible projectile tracks this gun's expanding canister front.
+            // One simulation projectile drives this gun's entire canister fan.
             Add(new(){OwnerId=u.Id,Position=origin,Velocity=(target.Position-origin).Normalized*100,
                 Height=battle.Terrain.Elevation(origin)+1.2,Energy=u.Archetype.ProjectilePower,Type="canister"});
             battle.Metrics.ArtilleryShots++;battle.Emit("gun_fired",u,target,origin,1,0,$"{u.Name}: canister");
@@ -105,6 +105,7 @@ public sealed partial class ArtillerySystem(BattleSimulation battle)
         string ammunition=AmmunitionName(canister?"canister":SolidShotType(u));
         battle.Emit("artillery_fire",u,target,u.Position,3,0,$"{u.Name}: {count}-gun {ammunition} salvo");
     }
+    // Conservative pre-shot estimate for AI only. Detonations use living models.
     internal static double BlastDistance(Vec2 point,Regiment unit)
     {
         var offset=point-unit.Position;
@@ -113,29 +114,34 @@ public sealed partial class ArtillerySystem(BattleSimulation battle)
         double lateral=Math.Max(0,Math.Abs(offset.Dot(rect.Side))-rect.Width/2);
         return Math.Sqrt(forward*forward+lateral*lateral);
     }
-    private void Detonate(Projectile projectile,Vec2 point)
+    private void Detonate(Projectile projectile, Vec2 point, double height)
     {
         bool rocket=projectile.Type=="rocket";
-        double radius=rocket?33:ShellBlastRadius;
+        double radius=rocket?RocketBlastRadius:ShellBlastRadius;
         var owner=battle.Unit(projectile.OwnerId)!;
         string blast=rocket?"rocket blast":"shell blast";
         battle.Emit(rocket?"rocket_burst":"shell_burst",owner,null,point,1.3,0,rocket?"Rocket burst":"Shell burst");
-        foreach (var unit in battle.Combat.Nearby(point,radius+70).Where(u=>u.Active).OrderBy(u=>u.Id))
+        // Stable ID order, including friendlies. The model bounds also include
+        // dispersed companies and battery crews well outside the unit rectangle.
+        var area=new Bounds2(point.X-radius,point.Y-radius,point.X+radius,point.Y+radius);
+        Span<double> victims=stackalloc double[4];
+        foreach (var unit in battle.Units)
         {
-            double falloff=1-BlastDistance(point,unit)/radius;
-            if(falloff<=0)continue;
-            if(!rocket && battle.Terrain.Forests.Count>0)
-                falloff*=1-.45*battle.Terrain.ForestDensity(unit.Position);
-            int before=unit.Strength;
-            int losses=battle.Combat.ScaleCasualties(rocket?4:8,falloff);
-            battle.Combat.Damage(unit,losses,owner,(rocket?13:5)*falloff,blast,ranged:true);
-            if(unit.Army==owner.Army && unit.Strength<before)
+            if (!unit.Active || battle.March(unit.Id) is not { } march || !march.NextStepBounds.Overlaps(area)) continue;
+            march.UpdateStrength();
+            victims.Clear();
+            var (losses,falloff)=march.BlastLosses(battle,point,height,radius,rocket,victims);
+            if (falloff<=0) continue;
+            battle.Combat.Damage(unit,losses,owner,(rocket?13:5)*falloff,blast,ranged:true,companyWeights:victims);
+            battle.Metrics.ProjectileHits+=losses;
+            if(unit.Army==owner.Army && losses>0)
             {
                 battle.Metrics.FriendlyFireHits++;
-                battle.Emit("friendly_fire",owner,unit,point,.8,before-unit.Strength,$"Friendly {blast}");
+                battle.Emit("friendly_fire",owner,unit,point,.8,losses,$"Friendly {blast}");
             }
         }
         projectile.Position=point;
+        projectile.Height=height;
         projectile.Energy=0;
     }
     private double Surface(Vec2 point)=>Math.Max(battle.Terrain.Elevation(point),battle.Terrain.Environment.CrossingAt(point)?.Definition.Kind==CrossingKind.Bridge?double.NegativeInfinity:battle.Terrain.Environment.WaterHeight(point)??double.NegativeInfinity);
@@ -273,18 +279,7 @@ public sealed partial class ArtillerySystem(BattleSimulation battle)
             ? t.ForestDensity(middle) * travelled * r.ProjectileForestDrag
             : 0;
         p.Distance+=travelled;p.Position=end;p.Height=endZ;p.VerticalSpeed=vertical-r.Gravity*dt*fraction;hits.Clear();
-        bool roundShot = p.Type == "round_shot";
-        if (roundShot) GatherSoldierHits(p, old, oldZ, end, endZ, hitTree || structure is not null);
-        else foreach(var u in battle.Combat.SegmentCandidates(old,end))
-        {
-            if(!u.Active || u.Id==p.OwnerId)continue;
-
-            battle.Metrics.ProjectileCollisionChecks++;
-            if(OrientedRect.Segment(old,end,u.Rect)is not { } entry)continue;
-            if ((hitTree || structure is not null) && entry >= 1 - 1e-9) continue;
-            var point=old+(end-old)*entry;double z=oldZ+(endZ-oldZ)*entry;
-            if(z<=t.Elevation(point)+3)hits.Add((entry,u,HitKind.Formation,-1));
-        }
+        GatherSoldierHits(p, old, oldZ, end, endZ, hitTree || structure is not null);
         hits.Sort((a,b) =>
         {
             int order = a.Entry.CompareTo(b.Entry);
@@ -296,8 +291,8 @@ public sealed partial class ArtillerySystem(BattleSimulation battle)
         });
         if (Explosive(p))
         {
-            if(hits.Count>0)Detonate(p,old+(end-old)*hits[0].Entry);
-            else if(collision || hitTree || structure is not null)Detonate(p,end);
+            if(hits.Count>0)Detonate(p,old+(end-old)*hits[0].Entry,oldZ+(endZ-oldZ)*hits[0].Entry);
+            else if(collision || hitTree || structure is not null)Detonate(p,end,endZ);
             return;
         }
         Span<double> victims = stackalloc double[4];
@@ -372,5 +367,5 @@ public sealed partial class ArtillerySystem(BattleSimulation battle)
         }
     }
     public void Clear()=>shots.Clear();
-    public ProjectileSnapshot[] Snapshot()=>shots.Select(p=>new ProjectileSnapshot(p.Id,p.OwnerId,p.Army,p.Position,p.Velocity,p.Height,p.VerticalSpeed,p.Energy,p.Bounces,p.Age,p.Type)).ToArray();
+    public ProjectileSnapshot[] Snapshot()=>shots.Select(p=>new ProjectileSnapshot(p.Id,p.OwnerId,p.Army,p.Position,p.Velocity,p.Height,p.VerticalSpeed,p.Energy,p.Bounces,p.Age,p.Type,p.Origin)).ToArray();
 }

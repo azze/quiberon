@@ -36,9 +36,15 @@ round shot when manually selected. Hanover's rocket battery uses rockets.
 ## Canister spread
 
 Each operational gun sends one [cone](Simulation/Artillery/Canister.cs) from
-its own muzzle toward the target centre. One visible tracer tracks its front
-at 100 m/s. The half-angle is 0.12 radians (6.88°), giving a spread about
+its own muzzle toward the target centre at 100 m/s.
+The half-angle is 0.12 radians (6.88°), giving a spread about
 12 m wide at 50 m. The outer boundary is the gun's canister range.
+
+The [2D and 3D spray](scripts/canister_fan.gd) draws 28 short streaks per
+gun. The simulation supplies the muzzle position, moving front, half-angle
+and range. The shot ID and pellet index determine the visual scatter, so
+pausing or seeking reproduces the same pattern without combat RNG draws.
+The 3D renderer batches the streaks and adds a puff at each muzzle.
 
 For each living model swept by the front, roll once per gun. At distance
 `d` within range `R`, the chance is
@@ -75,7 +81,7 @@ round shot, and high shots can clear the canopy.
 Ground response uses the analytic normal, .78 horizontal damping,
 1.26 reflected normal component, and .72 energy retention. Round shot is
 removed on its second bounce or when its energy reaches .15.
-Formation orientation determines swept intersection.
+The shot can pass through an empty gap in a formation.
 
 In three matched Forest Road runs (seeds 17, 31 and 1796), the Commonwealth
 field battery went from 751 credited casualties in 35 salvos to 421 in 31.
@@ -87,18 +93,19 @@ shot power .65. Initially stationary batteries are already deployed in Python.
 Travelling batteries reset setup, never fire limbered, and retain reload progress.
 Explicit artillery targets ignore terrain LOS but obey range/arc; automatic fire
 requires own/friendly perception. Once launched, friendly formations are physical
-obstacles regardless of targeting. Crew melee remains ×.10.
+obstacles regardless of targeting. Crews have [melee skill 4](COMBAT.md#opposed-duels).
 
 Prussian Drill: factor clamp((cohesion−40)/50); reload×(1−.25factor), formation
 change×(1−.4factor), turning cohesion loss×(1−.5factor), accuracy×(.85+.30factor).
 Woodland skirmishers: native stats/forest movement, concealment1.55, forest sight
 opacity×(.7 at full cover), forest aim .5, outgoing forest penalty .25;
-woodland skill=clamp(cover/.4), forest accuracy up to3.2×, melee power4.5×,
-base melee damage/shock1.2×, forest shock2×. Open-field melee power .55.
-Grenadiers: morale 96, discipline 1.2, melee 1.5, recovery1.25, shock resistance.78;
+woodland skill=clamp(cover/.4), forest accuracy up to 3.2×, melee skill 7
+with up to +2 in woods. Infantry impact power .55 with up to 4.5× in forest,
+impact loss scale 1.2, melee shock 1.2× and forest shock 2×.
+Royal Grenadiers: morale 96, discipline 1.2, melee skill 15, recovery1.25, shock resistance.78;
 steady visible friends within 125 m gain .22 morale/s or .35 rallying, strongest
 source only, no stacking; nearby rout shock resistance×.85.
-Uhlans: 80 strength, speed 9, charge speed1.05, pursuit1.25, melee.7; impact×1.65
+Uhlans: 80 strength, speed 9, charge speed1.05, pursuit1.25, melee skill 9. Impact×1.65
 only against broken/disordered unprepared defenders with attacker speed>3.
 Rifles: range 235, reload 22, accuracy 1.65; stationary non-melee aimed bonus up to
 1.35, scaled by cohesion and visibility. No aiming wind-up exists in Python.
@@ -205,10 +212,19 @@ deployment, targeting, and reload orders with a 25-second base reload and
 650 m nominal range. Its 0.24 weapon accuracy gives roughly 4.2 times baseline
 artillery scatter before the distance cap and commander modifiers.
 
-Each rocket bursts on contact with a regiment, terrain, water, tree, or building.
-The blast deals up to four casualties and applies a raw morale shock of up to
-13 through the standard damage system. Both effects fall off over 33 m,
-measured from the blast to the nearest point of each formation's footprint.
+Rockets and Licorne shells use the same swept soldier, rider, crew and gun
+contacts as round shot. The first contact, including terrain, water, tree or
+building, triggers a [blast](Simulation/Artillery/Blast.cs). For each side's
+regiments the simulation finds living models inside the radius, counting
+elevation differences to the closest point on each upright body. Empty
+ground inside the battalion rectangle causes neither casualties nor shock.
+The nearest exposed model sets the linear falloff for that regiment.
+Only exposed identities can die, nearest first, with ties broken by ID.
+Terrain and buildings can trigger a burst but do not screen the subsequent
+blast. The AI still estimates friendly-fire risk from formations before firing.
+
+The rocket blast deals up to four casualties per regiment and applies a raw
+morale shock of up to 13. Both effects fall off over 33 m.
 Allies can also be affected. Rockets have no ricochet. Their corkscrew trail
 and expanding burst ring render from authoritative projectile and event data.
 
@@ -235,8 +251,8 @@ point. Scatter can still cause friendly fire.
 
 Each shell bursts on first contact. The compact blast has an 18 m radius, a
 maximum of eight casualties per regiment, and five base morale shock. Damage
-and shock fall off to the edge of the radius, measured against each formation's
-footprint. Woodland reduces both effects by up to 45% depending on density.
+and shock follow the same model-distance rule as rockets.
+Woodland reduces both effects by up to 45% depending on density.
 The game uses impact bursts as an abstraction for historical fused shells and
 compresses firing distances to fit its battlefields.
 
